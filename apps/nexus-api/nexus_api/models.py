@@ -1540,3 +1540,109 @@ class SocialAccountWarmupAction(Base):
     egg: Mapped[SocialAccountEgg] = relationship(
         "SocialAccountEgg", back_populates="actions"
     )
+
+
+# -- Evaluation judge stage -------------------------------------------------------
+#
+# A judge item of the credit autopilot (``apps/workers/.../credit_autopilot_judge.py``)
+# sends answers already stored in ``swarm_tasks`` to two model judges. Each case
+# and each judgement is stored here; a person rules on the cases marked
+# ``needs_person`` through ``/api/v1/evals``.
+
+
+class EvalCase(Base):
+    """One stored answer presented, blind, to the judges of one run."""
+
+    __tablename__ = "eval_cases"
+    __table_args__ = (
+        Index("ix_eval_cases_org_run", "org_id", "run_id"),
+        UniqueConstraint(
+            "run_id",
+            "source_task_id",
+            "presented_property_id",
+            name="uq_eval_cases_run_source_presented",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    org_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    # The judge item's parent swarm task.
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("swarm_tasks.id"), nullable=False
+    )
+    # The child swarm task holding the stored answer.
+    source_task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("swarm_tasks.id"), nullable=False
+    )
+    answering_model: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    property_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    wording: Mapped[str] = mapped_column(String(100), nullable=False)
+    is_control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    control_expected: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # The property the judges were asked about; differs from property_id for a control.
+    presented_property_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    # 'disagree' | 'audit' | NULL.
+    needs_person: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Judge ids in seat order, comma-separated; the first sits in seat "a".
+    seat_order: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 'judged' | 'not_judged'.
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="not_judged")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+class EvalJudgement(Base):
+    """One judge's verdict on one case (one row per judge per case)."""
+
+    __tablename__ = "eval_judgements"
+    __table_args__ = (
+        UniqueConstraint("case_id", "judge_id", name="uq_eval_judgements_case_judge"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    org_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("eval_cases.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    judge_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 'tests' | 'partly' | 'does_not'; NULL for a failed judgement.
+    verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    missing: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # 'ok' | 'failed'.
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    usage: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+
+
+class EvalRuling(Base):
+    """A person's ruling on a case. Append-only: the latest row counts."""
+
+    __tablename__ = "eval_rulings"
+    __table_args__ = (Index("ix_eval_rulings_case_created", "case_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    org_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("eval_cases.id"), nullable=False
+    )
+    # The ruling user's subject id.
+    ruled_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    verdict: Mapped[str] = mapped_column(String(20), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    opened_full: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )

@@ -187,6 +187,8 @@ class ItemRun:
         self.failed: dict[str, str] = {}
         self.skipped_budget: list[str] = []
         self.total_targets = 0
+        #: Mode-specific progress fields merged into ``progress()`` (judge mode).
+        self.progress_extra: dict[str, Any] = {}
         self._lock = asyncio.Lock()
 
     @property
@@ -279,7 +281,7 @@ class ItemRun:
             "spend_usd": round(self.tally.spent_usd, 4),
             "budget_usd": round(self.tally.budget_usd, 4),
             "budget_reached": self.tally.exhausted(),
-        }
+        } | self.progress_extra
 
     async def push_progress(self) -> None:
         from sqlalchemy import text
@@ -430,7 +432,7 @@ async def run_fanout(run: ItemRun) -> dict[str, Any]:
 
 
 async def run_item(engine: Any, org: str, sel: Selection, grant: Any) -> None:
-    """Run one generate/benchmark item end to end under a parent task."""
+    """Run one generate/benchmark/judge item end to end under a parent task."""
     parent_id, payload = await _create_task(engine, org, sel, grant.id, generate=True)
     run = ItemRun(engine, org, sel, grant, parent_id, payload)
     try:
@@ -439,6 +441,10 @@ async def run_item(engine: Any, org: str, sel: Selection, grant: Any) -> None:
             from .credit_autopilot_bench import run_benchmark
 
             result = await run_benchmark(run)
+        elif sel.item.mode == "judge":
+            from .credit_autopilot_judge import run_judge
+
+            result = await run_judge(run)
         else:
             result = await run_fanout(run)
     except Exception as exc:

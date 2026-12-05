@@ -1,0 +1,677 @@
+"""Tests for the autopilot ``judge`` mode: policy, case planning, blind prompts,
+retries, metering, budget stop, needs-a-person selection and control scores.
+
+All stored answers here are invented; no model or network is called.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+import selva_workers.inference as inference_mod
+import selva_workers.metering as metering_mod
+from selva_workers.jobs import credit_autopilot_exec as ex
+from selva_workers.jobs import credit_autopilot_judge as jm
+from selva_workers.jobs.credit_autopilot_judge_steps import (
+    AnswerStats,
+    CaseOutcome,
+    JudgeSpec,
+    PlannedCase,
+    StoredAnswer,
+    control_scores,
+    parse_judge_config,
+    parse_verdict,
+    plan_cases,
+    select_answers,
+    select_for_person,
+)
+from selva_workers.jobs.credit_autopilot_policy import (
+    JUDGE_TIER,
+    AutopilotConfig,
+    BacklogError,
+    GrantView,
+    Selection,
+    parse_backlog,
+    plan_dispatch,
+)
+
+GRANT = GrantView("g", "anthropic", 100.0, 80.0, 36000, "behind", 5.0, 8.0, True)
+
+JUDGE_BLOCK: dict[str, Any] = {
+    "source_items": ["answers-first", "answers-second"],
+    "properties": {
+        "gamma-rule": "Every gamma request is rejected after the limit.",
+        "alpha-rule": "Alpha values are always written in order.",
+        "beta-rule": "Beta tokens are cleared on sign-out.",
+    },
+    "kinds": {
+        "unit-check": "A unit test file.",
+        "review-note": "A written code review.",
+    },
+    "judges": [
+        {"id": "j1", "provider": "anthropic", "model": "judge-model-one"},
+        {"id": "j2", "provider": "otherco", "model": "judge-model-two"},
+    ],
+    "controls": {"per_property_kind": 1, "rotation": 1, "wording": "terse"},
+    "audit_sample": {"size": 4, "seed": 7, "min_per_verdict": 1},
+    "control_pass_rate": 0.9,
+}
+
+
+def judge_item(**overrides: Any) -> dict[str, Any]:
+    block = copy.deepcopy(JUDGE_BLOCK)
+    block.update(overrides.pop("judge", {}))
+    return {
+        "id": "judge-stage",
+        "mode": "judge",
+        "budget_share": 0.2,
+        "max_output_tokens": 500,
+        "judge": block,
+        **overrides,
+    }
+
+
+def backlog(*items: dict[str, Any]) -> dict[str, Any]:
+    return {"schema": "selva.credit-investment-backlog/v1", "items": list(items)}
+
+
+def parsed_item(**overrides: Any) -> Any:
+    [item] = parse_backlog(backlog(judge_item(**overrides)))
+    return item
+
+
+# -- policy ---------------------------------------------------------------------------
+
+
+def test_valid_judge_item_parses_and_is_dispatched_without_a_tier() -> None:
+    item = parsed_item(parallel=1)
+    cfg = item.judge
+    assert item.mode == "judge" and item.tiers == ()
+    assert [p for p, _ in cfg.properties] == ["alpha-rule", "beta-rule", "gamma-rule"]
+    assert [j.id for j in cfg.judges] == ["j1", "j2"]
+    assert cfg.controls_rotation == 1 and cfg.controls_wording == "terse"
+    assert (cfg.audit_size, cfg.audit_seed, cfg.audit_min_per_verdict) == (4, 7, 1)
+    decision = plan_dispatch(GRANT, [item], {}, AutopilotConfig())
+    [sel] = decision.selections
+    assert sel.tier == JUDGE_TIER and sel.model == "judge-model-one+judge-model-two"
+
+
+def test_judge_item_skipped_when_remaining_cannot_cover_it() -> None:
+    item = parsed_item(budget_share=0.9)  # 90 > 80 - 2
+    decision = plan_dispatch(GRANT, [item], {}, AutopilotConfig())
+    assert decision.selections == []
+    assert decision.skipped["judge-stage"] == "remaining cannot cover the judge item"
+
+
+def _without(key: str) -> dict[str, Any]:
+    block = copy.deepcopy(JUDGE_BLOCK)
+    block.pop(key)
+    return block
+
+
+MALFORMED: list[tuple[dict[str, Any], str]] = [
+    ({"judge": None}, "needs a 'judge' mapping"),
+    ({"judge": {"source_items": []}}, "source_items must be a non-empty list"),
+    ({"judge": {"source_items": ["a", "a"]}}, "source_items must be distinct"),
+    ({"judge": {"source_items": ["judge-stage"]}}, "cannot name the judge item itself"),
+    ({"judge": {"properties": {}}}, "properties must be a non-empty mapping"),
+    ({"judge": {"properties": {"a.b": "x", "c": "y"}}}, "properties id 'a.b'"),
+    ({"judge": {"properties": {"a": "", "c": "y"}}}, "needs a plain-words text"),
+    ({"judge": {"kinds": ["unit-check"]}}, "kinds must be a non-empty mapping"),
+    ({"judge": {"judges": [{"id": "j1", "provider": "p", "model": "m"}]}}, "exactly two"),
+    (
+        {"judge": {"judges": [{"id": "j1", "provider": "p"}, {"id": "j2", "provider": "p"}]}},
+        "needs id, provider and model",
+    ),
+    (
+        {
+            "judge": {
+                "judges": [
+                    {"id": "j1", "provider": "p", "model": "m"},
+                    {"id": "j1", "provider": "q", "model": "n"},
+                ]
+            }
+        },
+        "different ids",
+    ),
+    ({"judge": {"controls": None}}, "controls must be a mapping"),
+    (
+        {"judge": {"controls": {"per_property_kind": 0, "rotation": 1, "wording": "w"}}},
+        "per_property_kind must be >= 1",
+    ),
+    (
+        {"judge": {"controls": {"per_property_kind": 1, "rotation": 3, "wording": "w"}}},
+        "maps every property onto itself",
+    ),
+    (
+        {"judge": {"controls": {"per_property_kind": 1, "rotation": "1", "wording": "w"}}},
+        "rotation must be an integer",
+    ),
+    (
+        {"judge": {"controls": {"per_property_kind": 1, "rotation": 1, "wording": "a.b"}}},
+        "wording must be a wording id",
+    ),
+    ({"judge": {"audit_sample": None}}, "audit_sample must be a mapping"),
+    (
+        {"judge": {"audit_sample": {"size": 2, "seed": 1, "min_per_verdict": 1}}},
+        "at least 3 x min_per_verdict",
+    ),
+    (
+        {"judge": {"audit_sample": {"size": 3, "seed": -1, "min_per_verdict": 1}}},
+        "seed must be >= 0",
+    ),
+    ({"judge": {"control_pass_rate": 1.5}}, r"control_pass_rate must be in \[0, 1\]"),
+    ({"judge": {"control_pass_rate": "high"}}, "control_pass_rate must be a number"),
+    ({"tiers": ["gigantic"]}, "tiers must be"),
+]
+
+
+@pytest.mark.parametrize(("overrides", "message"), MALFORMED)
+def test_malformed_judge_items_are_rejected(overrides: dict[str, Any], message: str) -> None:
+    raw = judge_item(**{k: v for k, v in overrides.items() if k != "judge"})
+    if "judge" in overrides:
+        if overrides["judge"] is None:
+            raw.pop("judge")
+        else:
+            raw["judge"].update(overrides["judge"])
+    with pytest.raises(BacklogError, match=message):
+        parse_backlog(backlog(raw))
+
+
+def test_single_property_cannot_build_controls() -> None:
+    raw = judge_item(judge={"properties": {"alpha-rule": "Alpha."}})
+    with pytest.raises(BacklogError, match="at least two properties"):
+        parse_backlog(backlog(raw))
+
+
+def test_judge_block_on_another_mode_is_rejected() -> None:
+    raw = {
+        "id": "x",
+        "mode": "generate",
+        "tiers": ["opus"],
+        "budget_share": 0.1,
+        "judge": copy.deepcopy(JUDGE_BLOCK),
+    }
+    with pytest.raises(BacklogError, match="only valid with mode judge"):
+        parse_backlog(backlog(raw))
+
+
+def test_live_backlog_still_parses() -> None:
+    from selva_workers.jobs.credit_autopilot import load_backlog
+
+    assert load_backlog()
+
+
+# -- invented stored answers --------------------------------------------------------------
+
+_COUNTER = iter(range(1, 10_000))
+
+
+def answer(item: str, model: str, target: str, text: str) -> StoredAnswer:
+    return StoredAnswer(f"task-{next(_COUNTER):04d}", item, model, target, text)
+
+
+def body(tag: str) -> str:
+    return f"def check_{tag}():\n    value = compute_{tag}()\n    assert value == 42\n"
+
+
+def stored_answers() -> dict[str, list[StoredAnswer]]:
+    first = [
+        answer("answers-first", "model-x", "alpha-rule.unit-check.terse", body("ax_old")),
+        answer("answers-first", "model-x", "beta-rule.unit-check.terse", body("bx")),
+        answer("answers-first", "model-y", "alpha-rule.unit-check.terse", body("ay")),
+        answer("answers-first", "model-y", "gamma-rule.review-note.terse", body("gy")),
+        answer("answers-first", "model-x", "not-a-target", body("bad")),
+        answer("answers-first", "model-x", "delta-rule.unit-check.terse", body("dx")),
+    ]
+    second = [
+        answer("answers-second", "model-x", "alpha-rule.unit-check.terse", body("ax_new")),
+        answer("answers-second", "model-y", "beta-rule.unit-check.verbose", body("byv")),
+        answer("answers-second", "model-y", "alpha-rule.unit-check.terse", "   "),
+    ]
+    return {"answers-first": first, "answers-second": second}
+
+
+class FakeStore:
+    def __init__(self, answers: dict[str, list[StoredAnswer]]) -> None:
+        self.answers = answers
+        self.cases: dict[str, dict[str, Any]] = {}
+        self.by_key: dict[str, str] = {}
+        self.judgements: list[tuple[str, dict[str, Any]]] = []
+
+    async def load_answers(self, item_id: str) -> list[StoredAnswer]:
+        return list(self.answers.get(item_id, []))
+
+    async def insert_cases(self, run_id: str, cases: Any) -> dict[str, str]:
+        ids = {}
+        for n, c in enumerate(cases):
+            cid = f"case-{n:03d}"
+            ids[c.key] = cid
+            self.by_key[c.key] = cid
+            self.cases[cid] = {"planned": c, "state": "not_judged", "needs_person": None}
+        return ids
+
+    async def save_judgement(self, case_id: str, judgement: dict[str, Any]) -> None:
+        self.judgements.append((case_id, judgement))
+
+    async def mark_judged(self, case_id: str) -> None:
+        self.cases[case_id]["state"] = "judged"
+
+    async def set_needs_person(self, reasons: dict[str, str]) -> None:
+        for cid, reason in reasons.items():
+            self.cases[cid]["needs_person"] = reason
+
+
+def judge_config() -> Any:
+    return parse_judge_config(copy.deepcopy(JUDGE_BLOCK), "judge-stage")
+
+
+# -- selection and controls ------------------------------------------------------------
+
+
+def test_latest_source_item_wins_and_empty_answers_never_count() -> None:
+    stats = AnswerStats()
+    by_item = list(stored_answers().items())
+    selected = select_answers(by_item, stats)
+    winner = selected[("model-x", "alpha-rule.unit-check.terse")]
+    assert winner.item_id == "answers-second" and "ax_new" in winner.text
+    # The later item's empty answer does not replace a real one.
+    kept = selected[("model-y", "alpha-rule.unit-check.terse")]
+    assert kept.item_id == "answers-first" and "ay" in kept.text
+    assert stats.malformed_target == 1 and stats.empty_text == 1
+    # Listing the items the other way round flips the winner.
+    selected_rev = select_answers(list(reversed(by_item)))
+    assert "ax_old" in selected_rev[("model-x", "alpha-rule.unit-check.terse")].text
+
+
+def test_controls_are_built_by_rotation_from_real_answers_only() -> None:
+    cfg = judge_config()
+    stats = AnswerStats()
+    answers = stored_answers()
+    selected = select_answers(list(answers.items()), stats)
+    plan = plan_cases(selected, cfg, stats)
+    stored_ids = {a.source_task_id for item_answers in answers.values() for a in item_answers}
+
+    # rotation 1 over [alpha, beta, gamma]: alpha <- beta, beta <- gamma, gamma <- alpha.
+    controls = {(c.presented_property_id, c.kind_id): c for c in plan.controls}
+    alpha = controls[("alpha-rule", "unit-check")]
+    assert alpha.property_id == "beta-rule" and alpha.answer.target_id.startswith("beta-rule.")
+    gamma = controls[("gamma-rule", "unit-check")]
+    assert gamma.property_id == "alpha-rule" and gamma.wording == "terse"
+    # No stored gamma-rule.unit-check.terse answer: that control is not built.
+    assert ("beta-rule", "unit-check") not in controls
+    # review-note: only gamma has one, which is the donor for beta.
+    assert controls[("beta-rule", "review-note")].property_id == "gamma-rule"
+    assert plan.controls_built == 3 and plan.controls_not_built == 3
+    assert all(c.is_control and c.control_expected == "does_not" for c in plan.controls)
+    assert all(c.answer.source_task_id in stored_ids for c in plan.all_cases)
+    # Cases: configured property and kind only (delta-rule is not configured).
+    assert stats.unconfigured == 1
+    assert all(not c.is_control and c.presented_property_id == c.property_id for c in plan.cases)
+    assert len(plan.cases) == 5
+    # Seat order is deterministic per case and covers both orders.
+    again = plan_cases(selected, cfg)
+    assert [c.seat_order for c in again.all_cases] == [c.seat_order for c in plan.all_cases]
+
+
+def test_seat_order_splits_roughly_half_each_way() -> None:
+    from selva_workers.jobs.credit_autopilot_judge_steps import seat_order_for
+
+    judges = [JudgeSpec("j1", "p", "m"), JudgeSpec("j2", "q", "n")]
+    firsts = [seat_order_for(f"model|t{n}|p", judges)[0] for n in range(400)]
+    assert 150 < firsts.count("j1") < 250
+
+
+# -- the run with a stubbed router ---------------------------------------------------------
+
+
+class FakeResponse:
+    def __init__(self, content: str, provider: str, model: str) -> None:
+        self.content = content
+        self.provider = provider
+        self.model = model
+        self.usage = {"input_tokens": 100, "output_tokens": 20}
+
+
+Reply = Callable[[str, str, int, int], str]
+
+
+def first_line_of_artefact(prompt: str) -> str:
+    return prompt.split("Artefact:\n", 1)[1].splitlines()[0]
+
+
+def verdict_reply(verdict: str, evidence: str, missing: str = "") -> str:
+    return json.dumps({"verdict": verdict, "evidence": evidence, "missing": missing})
+
+
+def default_reply(judge_model: str, prompt: str, attempt: int, max_tokens: int) -> str:
+    return verdict_reply("does_not", first_line_of_artefact(prompt), "nothing")
+
+
+class FakeRouter:
+    def __init__(self, reply: Reply) -> None:
+        self.reply = reply
+        self.requests: list[Any] = []
+        self.attempts: dict[tuple[str, str], int] = {}
+
+    async def complete(self, request: Any) -> FakeResponse:
+        self.requests.append(request)
+        [provider] = request.policy.provider_allowlist
+        model = request.policy.provider_models[provider]
+        prompt = request.messages[0]["content"]
+        key = (model, prompt)
+        self.attempts[key] = self.attempts.get(key, 0) + 1
+        content = self.reply(model, prompt, self.attempts[key], request.policy.max_tokens)
+        return FakeResponse(content, provider, model)
+
+
+class Harness:
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        reply: Reply = default_reply,
+        *,
+        cost: float = 0.01,
+        budget_share: float = 0.2,
+        answers: dict[str, list[StoredAnswer]] | None = None,
+    ) -> None:
+        self.router = FakeRouter(reply)
+        self.metered: list[dict[str, Any]] = []
+        self.store = FakeStore(answers or stored_answers())
+        item = parsed_item(parallel=1, budget_share=budget_share)
+        sel = Selection(item=item, tier=JUDGE_TIER, model="m", reason="test")
+        self.run = ex.ItemRun(None, "madfam", sel, GRANT, "parent-1", {"credit_autopilot": {}})
+        self.pushes = 0
+
+        async def meter(**kw: Any) -> None:
+            self.metered.append(kw)
+
+        async def push() -> None:
+            self.pushes += 1
+
+        monkeypatch.setattr(inference_mod, "get_model_router", lambda: self.router)
+        monkeypatch.setattr(metering_mod, "meter_inference_call", meter)
+        monkeypatch.setattr(jm, "step_cost", lambda _p, _m, _u: cost)
+        monkeypatch.setattr(self.run, "push_progress", push)
+
+    def go(self) -> dict[str, Any]:
+        return asyncio.run(jm.run_judge(self.run, self.store))
+
+    def judgements_for(self, judge_id: str) -> list[tuple[str, dict[str, Any]]]:
+        return [(c, j) for c, j in self.store.judgements if j["judge_id"] == judge_id]
+
+
+def test_run_judges_controls_first_and_stores_every_judgement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    h = Harness(monkeypatch)
+    result = h.go()
+    cases = h.store.cases
+    assert len(cases) == 8  # 3 controls + 5 cases
+    order = [cid for cid, _ in h.store.judgements]
+    control_ids = [cid for cid, c in cases.items() if c["planned"].is_control]
+    assert set(order[: 2 * len(control_ids)]) == set(control_ids)
+    assert all(c["state"] == "judged" for c in cases.values())
+    assert len(h.store.judgements) == 16
+    summary = result["summary"]
+    assert summary["cases_total"] == 8 and summary["cases_not_judged"] == 0
+    assert summary["controls_built"] == 3 and summary["controls_not_built"] == 3
+    assert h.run.payload["credit_autopilot"]["judge"]["control_pass_rate"] == 0.9
+    # No artefact text in the parent's result.
+    assert "compute_" not in json.dumps(result)
+
+
+def test_prompts_carry_none_of_the_blind_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    h = Harness(monkeypatch)
+    h.go()
+    forbidden = [
+        "model-x",
+        "model-y",
+        "terse",
+        "verbose",
+        "answers-first",
+        "answers-second",
+        "judge-stage",
+        "control",
+        "j1",
+        "j2",
+        "judge-model-one",
+        "judge-model-two",
+        "alpha-rule",
+        "beta-rule",
+        "gamma-rule",
+    ]
+    assert h.router.requests
+    for request in h.router.requests:
+        text = request.messages[0]["content"] + "\n" + (request.system_prompt or "")
+        for word in forbidden:
+            assert word not in text, word
+    # A control shows the PRESENTED property's statement with the donor's artefact.
+    control = next(
+        c["planned"]
+        for c in h.store.cases.values()
+        if c["planned"].is_control and c["planned"].presented_property_id == "alpha-rule"
+    )
+    prompts = [r.messages[0]["content"] for r in h.router.requests]
+    assert any(
+        "Alpha values are always written in order." in p and control.answer.text in p
+        for p in prompts
+    )
+    control_prompt = next(p for p in prompts if "Alpha values" in p and control.answer.text in p)
+    assert "Beta tokens are cleared" not in control_prompt
+
+
+def test_invalid_evidence_is_retried_once_then_stored_as_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        if model == "judge-model-two":
+            return verdict_reply("tests", "this line is not in the artefact")
+        if attempt == 1:
+            return "not json at all"
+        return verdict_reply("partly", first_line_of_artefact(prompt), "the assert")
+
+    h = Harness(monkeypatch, reply)
+    h.go()
+    j2 = h.judgements_for("j2")
+    assert j2 and all(j["status"] == "failed" for _, j in j2)
+    assert all(j["failure_reason"] == "evidence not found in the artefact" for _, j in j2)
+    assert all(j["verdict"] is None for _, j in j2)
+    j1 = h.judgements_for("j1")
+    assert all(j["status"] == "ok" and j["verdict"] == "partly" for _, j in j1)
+    assert all([a["outcome"] for a in j["usage"]["attempts"]] == ["invalid", "ok"] for _, j in j1)
+    # Exactly two calls per judgement: the first and one retry.
+    assert len(h.router.requests) == 2 * len(h.store.judgements)
+    # A failed judgement means the judges disagree.
+    assert all(c["needs_person"] == "disagree" for c in h.store.cases.values())
+
+
+def test_empty_reply_is_retried_with_twice_the_output_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        if attempt == 1:
+            return ""
+        return verdict_reply("tests", first_line_of_artefact(prompt))
+
+    h = Harness(monkeypatch, reply)
+    h.go()
+    caps = [r.policy.max_tokens for r in h.router.requests]
+    assert caps[:2] == [500, 1000]
+    assert set(caps) == {500, 1000}
+    assert all(j["status"] == "ok" for _, j in h.store.judgements)
+
+
+def test_every_call_is_metered_including_failed_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        return "" if model == "judge-model-one" else "{broken"
+
+    h = Harness(monkeypatch, reply)
+    h.go()
+    calls = len(h.router.requests)
+    assert calls == 2 * len(h.store.judgements)
+    assert len(h.metered) == calls
+    assert all(m["task_id"] == "parent-1" for m in h.metered)
+    assert all(j["status"] == "failed" for _, j in h.store.judgements)
+    # The grant judge is charged to the grant tally; the other is counted only.
+    assert h.run.tally.calls == calls
+    grant_calls = sum(1 for m in h.metered if m["provider"] == "anthropic")
+    assert h.run.tally.spent_usd == pytest.approx(0.01 * grant_calls)
+    other = [r for r in h.router.requests if r.policy.provider_allowlist == ["otherco"]]
+    assert other and all(r.policy.org_id is None for r in other)
+    assert all(
+        r.policy.org_id == "madfam"
+        for r in h.router.requests
+        if r.policy.provider_allowlist == ["anthropic"]
+    )
+
+
+def test_budget_stop_leaves_cases_not_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Item budget = 0.05 x 100 = 5; each grant call costs 1; one grant call per case.
+    h = Harness(monkeypatch, cost=1.0, budget_share=0.05)
+    result = h.go()
+    states = [c["state"] for c in h.store.cases.values()]
+    assert states.count("judged") == 5 and states.count("not_judged") == 3
+    progress = result["progress"]
+    assert progress["budget_reached"] is True
+    assert progress["cases_not_judged"] == 3 and progress["targets_skipped_budget"] == 3
+    not_judged = [c for c in h.store.cases.values() if c["state"] == "not_judged"]
+    assert all(c["needs_person"] is None for c in not_judged)
+    # The controls were judged first.
+    assert all(c["state"] == "judged" for c in h.store.cases.values() if c["planned"].is_control)
+
+
+def test_control_score_flags_a_weak_judge(monkeypatch: pytest.MonkeyPatch) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        verdict = "tests" if model == "judge-model-two" else "does_not"
+        return verdict_reply(verdict, first_line_of_artefact(prompt))
+
+    h = Harness(monkeypatch, reply)
+    result = h.go()
+    scores = {s["id"]: s for s in result["judges"]}
+    assert scores["j1"]["controls_caught"] == 3 and scores["j1"]["controls_shown"] == 3
+    assert scores["j1"]["counted"] is True
+    assert scores["j2"]["controls_caught"] == 0 and scores["j2"]["counted"] is False
+
+
+# -- needs a person ---------------------------------------------------------------------
+
+
+def _outcome(key: str, a: str | None, b: str | None, control: bool = False) -> CaseOutcome:
+    return CaseOutcome(key, control, {"j1": a, "j2": b})
+
+
+def test_needs_person_selection_is_seeded_and_includes_missed_controls() -> None:
+    cfg = judge_config()  # size 4, seed 7, min_per_verdict 1
+    outcomes = [_outcome(f"t{n:02d}", "tests", "tests") for n in range(10)]
+    outcomes += [_outcome(f"p{n:02d}", "partly", "partly") for n in range(3)]
+    outcomes += [_outcome("d00", "does_not", "does_not")]
+    outcomes += [
+        _outcome("split", "tests", "partly"),
+        _outcome("failed", "tests", None),
+        _outcome("ctl-missed", "tests", "tests", control=True),
+        _outcome("ctl-caught", "does_not", "does_not", control=True),
+        _outcome("ctl-split", "does_not", "partly", control=True),
+    ]
+    picked = select_for_person(outcomes, cfg)
+    assert picked == select_for_person(list(reversed(outcomes)), cfg)
+    assert picked["split"] == picked["failed"] == picked["ctl-split"] == "disagree"
+    assert picked["ctl-missed"] == "audit"
+    assert "ctl-caught" not in picked
+    sampled = [k for k, r in picked.items() if r == "audit" and not k.startswith("ctl-")]
+    assert len(sampled) == 4
+    assert "d00" in sampled  # the only does_not case is always taken
+    assert any(k.startswith("p") for k in sampled) and any(k.startswith("t") for k in sampled)
+    assert set(picked.values()) <= {"disagree", "audit"}
+    other_seed = parse_judge_config(
+        {
+            **copy.deepcopy(JUDGE_BLOCK),
+            "audit_sample": {"size": 4, "seed": 8, "min_per_verdict": 1},
+        },
+        "judge-stage",
+    )
+    assert select_for_person(outcomes, other_seed).keys() >= {"split", "failed", "ctl-missed"}
+
+
+def test_audit_sample_takes_all_when_fewer_than_size() -> None:
+    cfg = judge_config()
+    outcomes = [_outcome("a", "tests", "tests"), _outcome("b", "partly", "partly")]
+    assert select_for_person(outcomes, cfg) == {"a": "audit", "b": "audit"}
+
+
+def test_control_scores_pure() -> None:
+    judges = [JudgeSpec("j1", "p", "m1"), JudgeSpec("j2", "q", "m2")]
+    outcomes = [
+        _outcome(f"c{n}", "does_not", "does_not" if n < 8 else "tests", control=True)
+        for n in range(10)
+    ] + [_outcome("case", "tests", "tests")]
+    scores = {s["id"]: s for s in control_scores(outcomes, judges, 0.9)}
+    assert (scores["j1"]["controls_caught"], scores["j1"]["controls_shown"]) == (10, 10)
+    assert scores["j1"]["counted"] is True
+    assert (scores["j2"]["controls_caught"], scores["j2"]["counted"]) == (8, False)
+    none_shown = control_scores([_outcome("case", "tests", "tests")], judges, 0.9)
+    assert all(s["counted"] is False for s in none_shown)
+
+
+def test_parse_verdict_rules() -> None:
+    art = "line one\n    assert   total == 3\n"
+    ok = parse_verdict(verdict_reply("tests", "assert total == 3"), art)
+    assert ok == {"verdict": "tests", "evidence": "assert total == 3", "missing": ""}
+    for reply, reason in [
+        ("nope", "not JSON"),
+        ("[1, 2]", "not a JSON object"),
+        (verdict_reply("maybe", "line one"), "unknown verdict"),
+        (json.dumps({"verdict": "tests"}), "evidence missing"),
+        (verdict_reply("tests", "line two"), "not found"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            parse_verdict(reply, art)
+
+
+def test_answer_from_row_reads_the_stored_payload() -> None:
+    payload = {
+        "credit_autopilot": {
+            "item_id": "answers-first",
+            "target_id": "alpha-rule.unit-check.terse",
+        },
+        "result": {"content": "text", "steps": [{"model": "step-model"}]},
+    }
+    got = jm.answer_from_row("answers-first", "row-1", json.dumps(payload), None)
+    assert got == StoredAnswer(
+        "row-1", "answers-first", "step-model", payload["credit_autopilot"]["target_id"], "text"
+    )
+    assert jm.answer_from_row("i", "r", payload, "parent-model").model == "parent-model"
+
+
+def test_planned_case_type_is_exported() -> None:
+    assert PlannedCase.__dataclass_fields__["seat_order"]
+
+
+def test_a_store_error_waits_for_started_cases_and_still_marks_needs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    h = Harness(monkeypatch)
+    real_save = h.store.save_judgement
+    seen: list[str] = []
+
+    async def flaky_save(case_id: str, judgement: dict[str, Any]) -> None:
+        seen.append(case_id)
+        if len(seen) == 3:  # the second case's first judgement
+            raise RuntimeError("database went away")
+        await real_save(case_id, judgement)
+
+    monkeypatch.setattr(h.store, "save_judgement", flaky_save)
+    with pytest.raises(RuntimeError, match="database went away"):
+        h.go()
+    judged = [c for c in h.store.cases.values() if c["state"] == "judged"]
+    # Controls ran in the first phase; the cases phase never started.
+    assert judged and all(c["planned"].is_control for c in judged)
+    assert not any(not c["planned"].is_control for c in judged)
+    # Judges agree on does_not for the judged controls, so no person is needed.
+    assert all(c["needs_person"] is None for c in h.store.cases.values())
