@@ -53,8 +53,9 @@ next evaluation is measured against.
 ## Brand Commitments
 
 - The name Selva Office, and the office's 16-bit game world (`PRD.md`).
-- The admin panel's existing look: a dark slate ground, pixel-stepped borders, a pixel display
-  face for titles and a plain sans for everything read at length (`apps/admin/src/app`).
+- The admin panel's existing look: a dark slate ground, pixel-stepped borders, monospace
+  uppercase titles in indigo, and a plain sans for everything read at length
+  (`apps/admin/src/app`).
 
 ## Evidence on Hand
 
