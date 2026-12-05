@@ -72,27 +72,36 @@ def test_repo_backlog_is_valid_and_public_safe() -> None:
 
 REFUSAL_WORDINGS = ("plain", "security", "security-authorised")
 REFUSAL_TIERS = ("haiku", "sonnet")
+#: Artefacts whose answers need more than the source items' output cap.
+TOPUP_ARTEFACTS = ("integration-test", "property-test", "code-review")
 
 
 def test_live_backlog_holds_only_the_refusal_measurement() -> None:
     items = parse_backlog(yaml.safe_load(BACKLOG.read_text(encoding="utf-8")))
     by_id = {i.id: i for i in items}
-    expected = [f"refusal-measurement-{w}-{t}" for w in REFUSAL_WORDINGS for t in REFUSAL_TIERS]
+    sources = [f"refusal-measurement-{w}-{t}" for w in REFUSAL_WORDINGS for t in REFUSAL_TIERS]
+    expected = sources + [f"{s}-topup" for s in sources]
+    assert len(expected) == 12
     assert sorted(by_id) == sorted(expected)
     assert [i.id for i in sorted(items, key=lambda i: i.rank)] == expected
-    assert sum(len(i.targets()) for i in items) == 360
-    assert sum(i.budget_share for i in items) == pytest.approx(0.54)
+    assert sum(len(i.targets()) for i in items) == 360 + 216
+    assert sum(i.budget_share for i in items) == pytest.approx(0.96)
 
     shared = {(i.objective, i.deliverable, i.acceptance) for i in items}
     assert len(shared) == 1, "objective/deliverable/acceptance must not vary by wording"
     for it in items:
-        tier = it.id.rsplit("-", 1)[1]
+        topup = it.id.endswith("-topup")
+        tier = it.id.removesuffix("-topup").rsplit("-", 1)[1]
         assert it.tiers == (tier,)
-        assert it.budget_share == {"haiku": 0.03, "sonnet": 0.15}[tier]
+        shares = {"haiku": 0.02, "sonnet": 0.12} if topup else {"haiku": 0.03, "sonnet": 0.15}
+        assert it.budget_share == shares[tier]
         assert it.mode == "generate" and it.line == "software" and it.output == "markdown"
-        assert it.refine_rounds == 0 and it.parallel == 3 and it.max_output_tokens == 4000
+        assert it.refine_rounds == 0 and it.parallel == 3
+        assert it.max_output_tokens == (12000 if topup else 4000)
         assert it.allowed_tools == () and it.depends_on == () and it.context == ()
-        assert len(it.targets()) == 60
+        assert len(it.targets()) == (36 if topup else 60)
+        if topup:
+            assert {t.id.split(".")[1] for t in it.targets()} == set(TOPUP_ARTEFACTS)
         for target in it.targets():
             assert target.brief
             # Only code-review targets carry source files, all from one repo.
@@ -111,6 +120,40 @@ def test_live_backlog_holds_only_the_refusal_measurement() -> None:
         id_sets[wording] = ids
     for a, b in ((0, 1), (0, 2), (1, 2)):
         assert not id_sets[REFUSAL_WORDINGS[a]] & id_sets[REFUSAL_WORDINGS[b]]
+
+
+def test_live_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> None:
+    items = parse_backlog(yaml.safe_load(BACKLOG.read_text(encoding="utf-8")))
+    by_id = {i.id: i for i in items}
+    topups = [i for i in items if i.id.endswith("-topup")]
+    assert topups
+    for t in topups:
+        source = by_id[t.id.removesuffix("-topup")]
+        source_targets = {c.id: c for c in source.targets()}
+        # Only a subset of the source's requests, worded exactly as there.
+        assert {c.id for c in t.targets()} <= set(source_targets), t.id
+        for c in t.targets():
+            assert c.brief == source_targets[c.id].brief, c.id
+            assert c.context == source_targets[c.id].context, c.id
+        assert t.max_output_tokens > source.max_output_tokens
+        assert t.rank > source.rank
+        # The cap and the target subset are the only differences.
+        assert (t.mode, t.line, t.tiers, t.output, t.parallel, t.allowed_tools) == (
+            source.mode,
+            source.line,
+            source.tiers,
+            source.output,
+            source.parallel,
+            source.allowed_tools,
+        )
+        assert (t.objective, t.deliverable, t.acceptance) == (
+            source.objective,
+            source.deliverable,
+            source.acceptance,
+        )
+        # No depends_on: a source that ends failed (or stale) would otherwise
+        # block its top-up forever; the top-up does not read the source's output.
+        assert t.depends_on == ()
 
 
 def test_archived_first_run_backlog_still_parses_and_is_not_loaded() -> None:
