@@ -10,16 +10,16 @@ recursively for ``SKILL.md``) or a single ``SKILL.md`` file.
 
 Blocking rules (an unwaived finding fails the skill):
 
-- ``G0-1`` the frontmatter parses: ``---`` fences and a YAML mapping, split the
+- ``SL-1`` the frontmatter parses: ``---`` fences and a YAML mapping, split the
   same way :mod:`selva_skills.parser` splits it at runtime.
-- ``G0-2`` ``name`` is present, at most 64 characters, lowercase letters, digits
+- ``SL-2`` ``name`` is present, at most 64 characters, lowercase letters, digits
   and single hyphens, and equal to the skill's directory name.
-- ``G0-3`` ``description`` is present, non-empty and at most 1,024 characters.
-- ``G0-4`` the body is under 500 lines.
-- ``G0-5`` every file the body references under ``scripts/``, ``references/`` or
+- ``SL-3`` ``description`` is present, non-empty and at most 1,024 characters.
+- ``SL-4`` the body is under 500 lines.
+- ``SL-5`` every file the body references under ``scripts/``, ``references/`` or
   ``assets/`` exists beside the skill.
-- ``G0-6`` the body holds no hard-coded home-directory path.
-- ``G0-9`` when a skill declares ``forbidden_tools``, none of them is also in its
+- ``SL-6`` the body holds no hard-coded home-directory path.
+- ``SL-9`` when a skill declares ``forbidden_tools``, none of them is also in its
   ``allowed_tools``. Both lists are read at the top level and under
   ``metadata``, as a YAML list or a space-separated string (the open format's
   hyphenated ``allowed-tools`` spelling is read too). No ``forbidden_tools``
@@ -27,9 +27,9 @@ Blocking rules (an unwaived finding fails the skill):
 
 Advisory observations (counted, never failing):
 
-- ``G0-7`` the body has at least one numbered step.
-- ``G0-8`` the body has an error-recovery table.
-- ``G0-10`` the skill declares a tool list (``allowed_tools``).
+- ``SL-7`` the body has at least one numbered step.
+- ``SL-8`` the body has an error-recovery table.
+- ``SL-10`` the skill declares a tool list (``allowed_tools``).
 
 Known findings that cannot be fixed in this repository (upstream community or
 vendored content) are waived in :mod:`selva_skills.lint_waivers`. A waived
@@ -68,18 +68,18 @@ BODY_MAX_LINES = 500  # the body must be strictly under this many lines
 NAME_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 BLOCKING_RULES: dict[str, str] = {
-    "G0-1": "frontmatter",
-    "G0-2": "name",
-    "G0-3": "description",
-    "G0-4": "body-length",
-    "G0-5": "missing-reference",
-    "G0-6": "home-path",
-    "G0-9": "tool-conflict",
+    "SL-1": "frontmatter",
+    "SL-2": "name",
+    "SL-3": "description",
+    "SL-4": "body-length",
+    "SL-5": "missing-reference",
+    "SL-6": "home-path",
+    "SL-9": "tool-conflict",
 }
 ADVISORY_RULES: dict[str, str] = {
-    "G0-7": "no-numbered-steps",
-    "G0-8": "no-recovery-table",
-    "G0-10": "no-allowed-tools",
+    "SL-7": "no-numbered-steps",
+    "SL-8": "no-recovery-table",
+    "SL-10": "no-allowed-tools",
 }
 ALLOWED_TOOLS_KEYS = ("allowed_tools", "allowed-tools")
 FORBIDDEN_TOOLS_KEYS = ("forbidden_tools", "forbidden-tools")
@@ -176,9 +176,9 @@ class LintReport:
             f"skill_lint={self.status} roots={self.roots} skills={self.skills} "
             f"failed={len(self.failed_skills)} findings={len(self.findings)} "
             f"waived={self.waived} unused_waivers={len(self.unused_waivers)} "
-            f"no_numbered_steps={self.advisory_count('G0-7')} "
-            f"no_recovery_table={self.advisory_count('G0-8')} "
-            f"no_allowed_tools={self.advisory_count('G0-10')}"
+            f"no_numbered_steps={self.advisory_count('SL-7')} "
+            f"no_recovery_table={self.advisory_count('SL-8')} "
+            f"no_allowed_tools={self.advisory_count('SL-10')}"
         )
 
 
@@ -337,62 +337,62 @@ def check_skill(skill_md: Path, display: str) -> tuple[list[Finding], list[Findi
         text = skill_md.read_text(encoding="utf-8")
         frontmatter, body = split_frontmatter(text)
     except (OSError, UnicodeDecodeError, ValueError) as exc:
-        fail("G0-1", str(exc))
+        fail("SL-1", str(exc))
         return blocking, advisory
 
     skill_dir = skill_md.parent
 
-    # G0-2 name
+    # SL-2 name
     name = frontmatter.get("name")
     if not isinstance(name, str) or not name:
-        fail("G0-2", "name is missing or not a string")
+        fail("SL-2", "name is missing or not a string")
     else:
         if len(name) > NAME_MAX:
-            fail("G0-2", f"name is {len(name)} characters; the limit is {NAME_MAX}")
+            fail("SL-2", f"name is {len(name)} characters; the limit is {NAME_MAX}")
         if not NAME_PATTERN.match(name):
-            fail("G0-2", f"name '{name}' must be lowercase letters, digits and single hyphens")
+            fail("SL-2", f"name '{name}' must be lowercase letters, digits and single hyphens")
         if name != skill_dir.name:
-            fail("G0-2", f"name '{name}' does not match directory name '{skill_dir.name}'")
+            fail("SL-2", f"name '{name}' does not match directory name '{skill_dir.name}'")
 
-    # G0-3 description
+    # SL-3 description
     description = frontmatter.get("description")
     if not isinstance(description, str) or not description.strip():
-        fail("G0-3", "description is missing or empty")
+        fail("SL-3", "description is missing or empty")
     elif len(description) > DESCRIPTION_MAX:
         fail(
-            "G0-3",
+            "SL-3",
             f"description is {len(description)} characters; the limit is {DESCRIPTION_MAX}",
         )
 
-    # G0-4 body length
+    # SL-4 body length
     body_lines = len(body.splitlines())
     if body_lines >= BODY_MAX_LINES:
-        fail("G0-4", f"body is {body_lines} lines; it must be under {BODY_MAX_LINES}")
+        fail("SL-4", f"body is {body_lines} lines; it must be under {BODY_MAX_LINES}")
 
-    # G0-5 referenced files exist
+    # SL-5 referenced files exist
     for ref in referenced_files(body):
         if not (skill_dir / ref).is_file():
-            fail("G0-5", f"references '{ref}', which does not exist beside the skill")
+            fail("SL-5", f"references '{ref}', which does not exist beside the skill")
 
-    # G0-6 home-directory paths
+    # SL-6 home-directory paths
     for hit in home_paths(body):
-        fail("G0-6", f"hard-coded home-directory path '{hit}'")
+        fail("SL-6", f"hard-coded home-directory path '{hit}'")
 
-    # G0-9 allowed vs forbidden tools
+    # SL-9 allowed vs forbidden tools
     allowed = declared_tools(frontmatter, ALLOWED_TOOLS_KEYS)
     forbidden = declared_tools(frontmatter, FORBIDDEN_TOOLS_KEYS)
     if allowed and forbidden:
         overlap = sorted(allowed & forbidden)
         if overlap:
-            fail("G0-9", f"tools both allowed and forbidden: {', '.join(overlap)}")
+            fail("SL-9", f"tools both allowed and forbidden: {', '.join(overlap)}")
 
     # Advisory
     if not has_numbered_step(body):
-        advisory.append(Finding(display, "G0-7", "body has no numbered step"))
+        advisory.append(Finding(display, "SL-7", "body has no numbered step"))
     if not has_recovery_table(body):
-        advisory.append(Finding(display, "G0-8", "body has no error-recovery table"))
+        advisory.append(Finding(display, "SL-8", "body has no error-recovery table"))
     if allowed is None:
-        advisory.append(Finding(display, "G0-10", "declares no allowed_tools list"))
+        advisory.append(Finding(display, "SL-10", "declares no allowed_tools list"))
 
     return blocking, advisory
 
@@ -517,7 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--advisory",
         action="store_true",
-        help="also list each advisory observation (G0-7, G0-8, G0-10), not only the counts",
+        help="also list each advisory observation (SL-7, SL-8, SL-10), not only the counts",
     )
     args = parser.parse_args(argv)
     report = lint(args.paths or None)

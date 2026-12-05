@@ -71,7 +71,7 @@ def test_clean_skill_passes(tmp_path: Path) -> None:
     )
 
 
-# -- G0-1 frontmatter ---------------------------------------------------------
+# -- SL-1 frontmatter ---------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -86,12 +86,12 @@ def test_clean_skill_passes(tmp_path: Path) -> None:
 def test_g0_1_unparseable_frontmatter_fails(tmp_path: Path, raw: str) -> None:
     write_skill(tmp_path, "bad", raw=raw)
     report = run(tmp_path)
-    assert rules(report) == ["G0-1"]
+    assert rules(report) == ["SL-1"]
     assert report.status == "FAIL"
     assert report.exit_code == 1
 
 
-# -- G0-2 name ----------------------------------------------------------------
+# -- SL-2 name ----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -106,14 +106,14 @@ def test_g0_1_unparseable_frontmatter_fails(tmp_path: Path, raw: str) -> None:
 def test_g0_2_bad_name_fails(tmp_path: Path, dir_name: str, name: str) -> None:
     write_skill(tmp_path, dir_name, name=name)
     report = run(tmp_path)
-    assert "G0-2" in rules(report)
-    assert set(rules(report)) == {"G0-2"}
+    assert "SL-2" in rules(report)
+    assert set(rules(report)) == {"SL-2"}
     assert report.exit_code == 1
 
 
 def test_g0_2_missing_name_fails(tmp_path: Path) -> None:
     write_skill(tmp_path, "nameless", raw="---\ndescription: x\n---\n" + GOOD_BODY)
-    assert rules(run(tmp_path)) == ["G0-2"]
+    assert rules(run(tmp_path)) == ["SL-2"]
 
 
 def test_g0_2_name_at_limit_passes(tmp_path: Path) -> None:
@@ -123,34 +123,34 @@ def test_g0_2_name_at_limit_passes(tmp_path: Path) -> None:
     assert report.exit_code == 0
 
 
-# -- G0-3 description ---------------------------------------------------------
+# -- SL-3 description ---------------------------------------------------------
 
 
 def test_g0_3_missing_description_fails(tmp_path: Path) -> None:
     write_skill(tmp_path, "nodesc", raw="---\nname: nodesc\n---\n" + GOOD_BODY)
-    assert rules(run(tmp_path)) == ["G0-3"]
+    assert rules(run(tmp_path)) == ["SL-3"]
 
 
 def test_g0_3_empty_description_fails(tmp_path: Path) -> None:
     write_skill(tmp_path, description='""')
-    assert rules(run(tmp_path)) == ["G0-3"]
+    assert rules(run(tmp_path)) == ["SL-3"]
 
 
 def test_g0_3_long_description_fails_and_limit_passes(tmp_path: Path) -> None:
     write_skill(tmp_path / "over", description="x" * 1025)
-    assert rules(run(tmp_path / "over")) == ["G0-3"]
+    assert rules(run(tmp_path / "over")) == ["SL-3"]
     write_skill(tmp_path / "at", description="x" * 1024)
     assert run(tmp_path / "at").findings == []
 
 
-# -- G0-4 body length ---------------------------------------------------------
+# -- SL-4 body length ---------------------------------------------------------
 
 
 def test_g0_4_body_of_500_lines_fails(tmp_path: Path) -> None:
     body = GOOD_BODY + "\n".join(f"line {i}" for i in range(500))
     write_skill(tmp_path, body=body)
     report = run(tmp_path)
-    assert rules(report) == ["G0-4"]
+    assert rules(report) == ["SL-4"]
 
 
 def test_g0_4_body_of_499_lines_passes(tmp_path: Path) -> None:
@@ -161,13 +161,13 @@ def test_g0_4_body_of_499_lines_passes(tmp_path: Path) -> None:
     assert run(tmp_path).findings == []
 
 
-# -- G0-5 referenced files ----------------------------------------------------
+# -- SL-5 referenced files ----------------------------------------------------
 
 
 def test_g0_5_missing_reference_fails(tmp_path: Path) -> None:
     write_skill(tmp_path, body=GOOD_BODY + "\nRead `references/guide.md` first.\n")
     report = run(tmp_path)
-    assert rules(report) == ["G0-5"]
+    assert rules(report) == ["SL-5"]
     assert "references/guide.md" in report.findings[0].message
 
 
@@ -186,7 +186,7 @@ def test_g0_5_existing_reference_passes(tmp_path: Path) -> None:
 
 def test_g0_5_script_run_in_fenced_code_is_checked(tmp_path: Path) -> None:
     write_skill(tmp_path, body=GOOD_BODY + "\n```bash\npython scripts/missing.py --x\n```\n")
-    assert rules(run(tmp_path)) == ["G0-5"]
+    assert rules(run(tmp_path)) == ["SL-5"]
 
 
 def test_g0_5_ignores_examples_urls_comments_and_foreign_paths(tmp_path: Path) -> None:
@@ -201,7 +201,7 @@ def test_g0_5_ignores_examples_urls_comments_and_foreign_paths(tmp_path: Path) -
     assert run(tmp_path).findings == []
 
 
-# -- G0-6 home-directory paths ------------------------------------------------
+# -- SL-6 home-directory paths ------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -210,12 +210,12 @@ def test_g0_5_ignores_examples_urls_comments_and_foreign_paths(tmp_path: Path) -
 )
 def test_g0_6_home_path_fails(tmp_path: Path, path: str) -> None:
     write_skill(tmp_path, body=GOOD_BODY + f"\nOpen `{path}`.\n")
-    assert rules(run(tmp_path)) == ["G0-6"]
+    assert rules(run(tmp_path)) == ["SL-6"]
 
 
 def test_g0_6_home_path_in_code_block_fails(tmp_path: Path) -> None:
     write_skill(tmp_path, body=GOOD_BODY + "\n```\ncd /home/someone\n```\n")
-    assert rules(run(tmp_path)) == ["G0-6"]
+    assert rules(run(tmp_path)) == ["SL-6"]
 
 
 def test_g0_6_relative_and_placeholder_paths_pass(tmp_path: Path) -> None:
@@ -226,7 +226,7 @@ def test_g0_6_relative_and_placeholder_paths_pass(tmp_path: Path) -> None:
     assert run(tmp_path).findings == []
 
 
-# -- G0-9 allowed vs forbidden tools -----------------------------------------
+# -- SL-9 allowed vs forbidden tools -----------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -245,7 +245,7 @@ def test_g0_6_relative_and_placeholder_paths_pass(tmp_path: Path) -> None:
 def test_g0_9_forbidden_tool_also_allowed_fails(tmp_path: Path, frontmatter: str) -> None:
     write_skill(tmp_path, tools=frontmatter)
     report = run(tmp_path)
-    assert rules(report) == ["G0-9"]
+    assert rules(report) == ["SL-9"]
     assert "shell" in report.findings[0].message
 
 
@@ -269,7 +269,7 @@ def test_g0_10_no_tool_list_is_advisory_only(tmp_path: Path) -> None:
     report = run(tmp_path / "none")
     assert report.findings == []
     assert report.exit_code == 0
-    assert [f.rule for f in report.advisories] == ["G0-10"]
+    assert [f.rule for f in report.advisories] == ["SL-10"]
     assert report.summary().endswith("no_allowed_tools=1")
     write_skill(tmp_path / "meta", tools="metadata:\n  allowed_tools: file_read\n")
     assert run(tmp_path / "meta").advisories == []
@@ -283,7 +283,7 @@ def test_advisories_counted_but_never_fail(tmp_path: Path) -> None:
     report = run(tmp_path)
     assert report.findings == []
     assert report.exit_code == 0
-    assert {f.rule for f in report.advisories} == {"G0-7", "G0-8", "G0-10"}
+    assert {f.rule for f in report.advisories} == {"SL-7", "SL-8", "SL-10"}
     assert "no_numbered_steps=1 no_recovery_table=1 no_allowed_tools=1" in report.summary()
 
 
@@ -301,7 +301,7 @@ def test_spanish_recovery_table_and_numbered_heading_count(tmp_path: Path) -> No
 
 def test_waived_finding_is_counted_and_does_not_fail(tmp_path: Path) -> None:
     write_skill(tmp_path, "renamed", name="original-name")
-    waivers = (Waiver("renamed", "G0-2", "upstream name", "2026-12-05"),)
+    waivers = (Waiver("renamed", "SL-2", "upstream name", "2026-12-05"),)
     report = run(tmp_path, waivers)
     assert len(report.findings) == 1
     assert report.findings[0].waived
@@ -310,22 +310,22 @@ def test_waived_finding_is_counted_and_does_not_fail(tmp_path: Path) -> None:
     assert report.status == "OK"
     assert report.exit_code == 0
     lines = format_report(report)
-    assert lines[0].startswith("[skill-lint] renamed/SKILL.md  G0-2  ")
+    assert lines[0].startswith("[skill-lint] renamed/SKILL.md  SL-2  ")
     assert lines[0].endswith("(waived)")
     assert "findings=1 waived=1 unused_waivers=0" in lines[-1]
 
 
 def test_waiver_covers_only_its_rule(tmp_path: Path) -> None:
     write_skill(tmp_path, "renamed", name="original-name", description='""')
-    waivers = (Waiver("renamed", "G0-2", "upstream name", "2026-12-05"),)
+    waivers = (Waiver("renamed", "SL-2", "upstream name", "2026-12-05"),)
     report = run(tmp_path, waivers)
     assert report.status == "FAIL"
-    assert [(f.rule, f.waived) for f in report.findings] == [("G0-2", True), ("G0-3", False)]
+    assert [(f.rule, f.waived) for f in report.findings] == [("SL-2", True), ("SL-3", False)]
 
 
 def test_unused_waiver_is_reported(tmp_path: Path) -> None:
     write_skill(tmp_path)
-    stale = Waiver("good-skill", "G0-4", "was long once", "2026-12-05")
+    stale = Waiver("good-skill", "SL-4", "was long once", "2026-12-05")
     report = run(tmp_path, (stale,))
     assert report.unused_waivers == [stale]
     assert report.exit_code == 0
@@ -336,8 +336,8 @@ def test_unused_waiver_is_reported(tmp_path: Path) -> None:
 
 def test_waiver_outside_scanned_roots_is_not_reported_unused(tmp_path: Path) -> None:
     write_skill(tmp_path / "scanned")
-    elsewhere = Waiver("other-root/some-skill", "G0-4", "not scanned here", "2026-12-05")
-    inside = Waiver("scanned/gone-skill", "G0-4", "skill was removed", "2026-12-05")
+    elsewhere = Waiver("other-root/some-skill", "SL-4", "not scanned here", "2026-12-05")
+    inside = Waiver("scanned/gone-skill", "SL-4", "skill was removed", "2026-12-05")
     report = lint([tmp_path / "scanned"], waivers=(elsewhere, inside), base=tmp_path)
     assert report.unused_waivers == [inside]
 

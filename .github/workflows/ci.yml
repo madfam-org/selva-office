@@ -465,7 +465,7 @@ jobs:
         env:
           ENVIRONMENT: development
 
-      # Static SKILL.md checks (G0): deterministic, offline. The last line is
+      # Static SKILL.md checks: deterministic, offline. The last line is
       # always a `skill_lint=OK|FAIL|UNDETERMINED ...` summary; exit 0 only
       # when skills were read and none failed.
       - name: Skill static check (SKILL.md lint)

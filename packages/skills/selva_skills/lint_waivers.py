@@ -18,7 +18,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Waiver:
     path: str  # skill directory relative to packages/skills, e.g. "community-skills/foo"
-    rule: str  # rule id, e.g. "G0-4"
+    rule: str  # rule id, e.g. "SL-4"
     reason: str  # one line: why the finding is accepted
     date: str  # ISO date the waiver was added
 
@@ -26,19 +26,19 @@ class Waiver:
 WAIVERS: tuple[Waiver, ...] = (
     Waiver(
         path="community-skills/video-downloader",
-        rule="G0-2",
+        rule="SL-2",
         reason="upstream skill declares name 'youtube-downloader'; community content is not edited",
         date="2026-12-05",
     ),
     Waiver(
         path="community-skills/content-research-writer",
-        rule="G0-4",
+        rule="SL-4",
         reason="upstream body is 532 lines; community content is not edited",
         date="2026-12-05",
     ),
     Waiver(
         path="community-skills/slack-gif-creator",
-        rule="G0-4",
+        rule="SL-4",
         reason="upstream body is 640 lines; community content is not edited",
         date="2026-12-05",
     ),
