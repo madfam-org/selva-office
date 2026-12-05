@@ -331,6 +331,12 @@ describe('result', () => {
     );
   });
 
+  it('says so when the run is still being judged', async () => {
+    mockApi({ result: () => fail(409, { detail: 'the run is still judging', needs_ruling: 0 }) });
+    render(<EvalResultPage />);
+    expect(await screen.findByText('The run is still being judged.')).toBeInTheDocument();
+  });
+
   it('shows every figure with what it is out of, and flags what was not judged', async () => {
     const result: EvalResult = {
       run: { ...run, status: 'complete', needs_ruling: 0, ruled: 3 },

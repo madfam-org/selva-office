@@ -105,6 +105,7 @@ export default function EvalResultPage() {
   const { runId } = useParams<{ runId: string }>();
   const [result, setResult] = useState<EvalResult | null>(null);
   const [owed, setOwed] = useState<number | null>(null);
+  const [stillJudging, setStillJudging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reviewHref = `/evals/${encodeURIComponent(runId)}/review`;
 
@@ -118,6 +119,7 @@ export default function EvalResultPage() {
         if (cancelled) return;
         if (err instanceof EvalApiError && err.status === 409) {
           setOwed(err.needsRuling ?? 0);
+          setStillJudging(/judging/i.test(err.message));
         } else {
           setError(err instanceof Error ? err.message : 'The result could not be loaded.');
         }
@@ -149,13 +151,16 @@ export default function EvalResultPage() {
         {owed !== null && (
           <div className="mt-6 max-w-xl bg-slate-800 px-5 py-4 pixel-border">
             <p className="text-lg font-semibold text-white">
-              {owed > 0
-                ? `${owed} ${owed === 1 ? 'case still needs' : 'cases still need'} a ruling.`
-                : 'Some cases still need a ruling.'}
+              {stillJudging
+                ? 'The run is still being judged.'
+                : owed > 0
+                  ? `${owed} ${owed === 1 ? 'case still needs' : 'cases still need'} a ruling.`
+                  : 'Some cases still need a ruling.'}
             </p>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-200">
-              The result is held back until every case that needs a person has one, so that no
-              figure is read with a ruling missing.
+              {stillJudging
+                ? 'The result appears once judging has ended and every case that needs a person has a ruling.'
+                : 'The result is held back until every case that needs a person has one, so that no figure is read with a ruling missing.'}
             </p>
             <Link
               href={reviewHref}
