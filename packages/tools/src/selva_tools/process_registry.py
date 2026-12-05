@@ -14,6 +14,7 @@ from typing import Any
 
 from .audience import Audience
 from .base import BaseTool, ToolResult
+from .subprocess_env import build_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ class StartBackgroundProcessTool(BaseTool):
             proc = subprocess.Popen(
                 command_parts,
                 cwd=cwd,
+                env=build_subprocess_env(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,

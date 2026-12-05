@@ -24,6 +24,8 @@ import httpx
 
 from ..audience import Audience
 from ..base import BaseTool, ToolResult
+from ..subprocess_env import build_subprocess_env
+from .git import gh_auth_env
 
 logger = logging.getLogger(__name__)
 
@@ -297,6 +299,7 @@ class NpmRotateTokenTool(BaseTool):
                     capture_output=True,
                     text=True,
                     timeout=30,
+                    env=build_subprocess_env(gh_auth_env(), allow_sensitive=True),
                 )
                 results["repos"][repo] = "OK" if proc.returncode == 0 else proc.stderr.strip()
             except Exception as e:
@@ -378,6 +381,7 @@ class NpmUpdateGitHubSecretsTool(BaseTool):
                     capture_output=True,
                     text=True,
                     timeout=30,
+                    env=build_subprocess_env(gh_auth_env(), allow_sensitive=True),
                 )
                 results[repo] = "OK" if proc.returncode == 0 else proc.stderr.strip()
             except Exception as e:

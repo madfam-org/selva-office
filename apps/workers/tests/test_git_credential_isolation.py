@@ -35,10 +35,12 @@ async def test_create_pr_passes_token_via_env():
     git_tool = GitTool()
 
     captured_env = {}
+    captured_allow = []
 
-    async def mock_execute(command, *, env=None):
+    async def mock_execute(command, *, env=None, allow_sensitive=False):
         if "gh pr create" in command:
             captured_env.update(env or {})
+            captured_allow.append(allow_sensitive)
         return BashResult(command=command, stdout="", stderr="", return_code=0)
 
     git_tool.bash.execute = mock_execute
@@ -52,6 +54,7 @@ async def test_create_pr_passes_token_via_env():
     )
 
     assert captured_env.get("GH_TOKEN") == "ghp_test_token_123"
+    assert captured_allow == [True]
     assert os.environ.get("GH_TOKEN") != "ghp_test_token_123"
 
 
@@ -62,8 +65,9 @@ async def test_create_pr_without_token():
 
     captured_env = {"sentinel": True}
 
-    async def mock_execute(command, *, env=None):
+    async def mock_execute(command, *, env=None, allow_sensitive=False):
         if "gh pr create" in command:
+            assert allow_sensitive is False
             captured_env.clear()
             if env:
                 captured_env.update(env)

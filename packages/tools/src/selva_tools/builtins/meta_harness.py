@@ -41,6 +41,7 @@ from typing import Any
 
 from ..audience import Audience
 from ..base import BaseTool, ToolResult
+from ..subprocess_env import build_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -95,10 +96,7 @@ async def _run_cli(args: list[str]) -> tuple[int, str, str]:
     except (FileNotFoundError, ValueError) as exc:
         return 127, "", str(exc)
     cmd = [py, "-m", "meta_harness_madfam.runner", *args]
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(harness_dir / "src"),
-    }
+    env = build_subprocess_env({"PYTHONPATH": str(harness_dir / "src")})
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -152,6 +153,15 @@ class GitBranchTool(BaseTool):
         return ToolResult(success=False, error=result["stderr"])
 
 
+#: The variables ``gh`` reads its credential from.
+GH_AUTH_ENV_VARS = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
+def gh_auth_env() -> dict[str, str]:
+    """Return gh's credential variables that are set in the worker, by name."""
+    return {name: os.environ[name] for name in GH_AUTH_ENV_VARS if os.environ.get(name)}
+
+
 class GitCreatePRTool(BaseTool):
     """Create a PR via `gh pr create` with pre-flight validation.
 
@@ -272,7 +282,13 @@ class GitCreatePRTool(BaseTool):
         for reviewer in all_reviewers:
             cmd_parts.extend(["--reviewer", reviewer])
 
-        result = await sandbox.run_command(cmd_parts, cwd=repo_path, timeout=60.0)
+        result = await sandbox.run_command(
+            cmd_parts,
+            cwd=repo_path,
+            timeout=60.0,
+            env=gh_auth_env(),
+            allow_sensitive=True,
+        )
         if not result["success"]:
             return ToolResult(
                 success=False,

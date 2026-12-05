@@ -8,6 +8,8 @@ import re
 import shlex
 from dataclasses import dataclass, field
 
+from selva_tools.subprocess_env import SensitiveEnvError, build_subprocess_env
+
 logger = logging.getLogger(__name__)
 
 # Commands that are unconditionally blocked regardless of permissions.
@@ -80,6 +82,7 @@ class BashTool:
         command: str,
         *,
         env: dict[str, str] | None = None,
+        allow_sensitive: bool = False,
     ) -> BashResult:
         """Execute a shell command in a sandboxed subprocess.
 
@@ -89,8 +92,11 @@ class BashTool:
 
         Args:
             command: Shell command to execute.
-            env: Optional extra environment variables merged with
-                ``os.environ``.  Keys in *env* override inherited values.
+            env: Optional extra variables for the child.  The child never
+                inherits the worker's environment: it gets the allowlist from
+                ``selva_tools.subprocess_env.build_subprocess_env`` plus these.
+            allow_sensitive: Must be True when *env* holds a credential-like
+                variable name (for example ``GH_TOKEN``).
 
         Returns a ``BashResult`` with stdout, stderr, and return code.
         """
@@ -129,11 +135,16 @@ class BashTool:
             )
 
         # -- Build subprocess environment ------------------------------------
-        import os
-
-        subprocess_env: dict[str, str] | None = None
-        if env:
-            subprocess_env = {**os.environ, **env}
+        try:
+            subprocess_env = build_subprocess_env(env, allow_sensitive=allow_sensitive)
+        except SensitiveEnvError as exc:
+            logger.warning("Command blocked by environment policy: %s", exc)
+            return BashResult(
+                command=command,
+                stdout="",
+                stderr=f"Command blocked by environment policy: {exc}",
+                return_code=126,
+            )
 
         # -- Parse into argv list --------------------------------------------
         try:

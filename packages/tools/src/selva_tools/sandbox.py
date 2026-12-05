@@ -11,6 +11,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from .subprocess_env import build_subprocess_env
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,11 +51,14 @@ class ToolSandbox:
         timeout: float = 30.0,
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
+        allow_sensitive: bool = False,
     ) -> dict[str, Any]:
         """Run a shell command within the sandbox.
 
-        ``env`` replaces the inherited environment entirely when given (the
-        child sees only those variables); ``None`` inherits the worker's.
+        The child never inherits the worker's environment: it gets the
+        allowlist from :func:`selva_tools.subprocess_env.build_subprocess_env`
+        plus ``env``. ``allow_sensitive`` must be True when ``env`` holds a
+        credential-like name.
         """
         work_cwd = cwd or str(self.workdir) if self.level != SandboxLevel.NONE else cwd
 
@@ -65,12 +70,13 @@ class ToolSandbox:
             )
             if not cmd:
                 raise ValueError("empty command")
+            child_env = build_subprocess_env(env, allow_sensitive=allow_sensitive)
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=work_cwd,
-                env=dict(env) if env is not None else None,
+                env=child_env,
             )
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             return {

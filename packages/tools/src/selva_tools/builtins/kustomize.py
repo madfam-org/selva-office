@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover — yaml is a runtime dep
 
 from ..audience import Audience
 from ..base import BaseTool, ToolResult
+from ..subprocess_env import build_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +206,7 @@ class KustomizeBuildTool(BaseTool):
                 text=True,
                 timeout=60,
                 check=False,
+                env=build_subprocess_env(),
             )
             if out.returncode != 0:
                 return ToolResult(

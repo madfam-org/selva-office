@@ -9,6 +9,7 @@ import shutil
 from typing import Any
 
 from ..base import BaseTool, ToolResult
+from ..subprocess_env import build_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +125,16 @@ class McpTransport:
 class StdioMcpTransport(McpTransport):
     """MCP transport via subprocess stdin/stdout JSON-RPC."""
 
-    def __init__(self, command: list[str], env: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        command: list[str],
+        env: dict[str, str] | None = None,
+        *,
+        allow_sensitive: bool = False,
+    ) -> None:
         self._command = _validate_stdio_command(command)
-        self._env = env
+        # The server process gets the tool allowlist plus ``env`` only.
+        self._env = build_subprocess_env(env, allow_sensitive=allow_sensitive)
         self._process: Any = None
         self._request_id = 0
 
