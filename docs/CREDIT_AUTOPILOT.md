@@ -92,6 +92,20 @@ The grant guard (lane LG) remains the hard stop. Calls past the ceiling or after
 - **What each dollar bought:** `compute_token_ledger` rows carry `task_id`. Summing `cost_usd` by `task_id` gives the spend per item.
 - Artifact files are not used: worker artifact storage is pod-local `/tmp`. The task row is the durable record.
 
+## Backlog contents and archive
+
+The live backlog now holds evaluation items: the same requests run on one
+pinned model tier per item, with identical objective, deliverable and
+acceptance, so the only variable is the wording in each target's brief.
+
+The first run's items are archived at
+`data/credit-investment/archive/backlog-2026-10.yaml`. Archived items are not
+loaded: the autopilot reads only `data/credit-investment/backlog.yaml` (or the
+file `CREDIT_AUTOPILOT_BACKLOG_PATH` names), so a new grant cannot spend on
+them. Item state is looked up by item id across all grants, which is why
+moving an item out of the live file, not just waiting for a new grant, is what
+stops a failed item with attempts left from running again.
+
 ## Operating notes (first production run, 2026-10)
 
 What the first run taught, so the next grant goes further:
