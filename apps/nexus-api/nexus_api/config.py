@@ -215,6 +215,8 @@ class Settings(BaseSettings):
     # Native read-only COGS MCP at POST /mcp (RFC 0051). Off until the owner
     # turns it on; while off the route answers 404 before authentication.
     selva_mcp_enabled: bool = False
+    # One owner-approved Janua client@organization UUID. Empty keeps MCP held.
+    selva_mcp_read_client: str = ""
     # Tool calls per machine client per minute on /mcp (per process).
     selva_mcp_rate_per_minute: int = 60
     rate_limit_per_minute: int = 60

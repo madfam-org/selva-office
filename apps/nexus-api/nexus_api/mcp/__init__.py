@@ -2,17 +2,17 @@
 
 ``POST /mcp`` on the API host (``https://api.selva.town/mcp``), Streamable
 HTTP, JSON-RPC 2.0, stateless (no sessions, no SSE stream: every request gets
-one JSON answer). Behind ``SELVA_MCP_ENABLED`` (default off; the route answers
-404 until the owner turns it on).
+one JSON answer). The route answers 404 until the owner enables
+``SELVA_MCP_ENABLED`` and sets the single ``SELVA_MCP_READ_CLIENT`` binding.
 
 Who may call
 ============
-Janua machine tokens only (``client_credentials``, ``sub`` =
-``service-account:<client>``), audience = Selva's API audience
-(``JANUA_CLIENT_ID``, the same ``auth.verify_jwt`` decode as every route),
-scope ``selva-cogs:read``, and the client bound to a Janua organization
-(``org_id`` claim). The org is the token's; the ``org`` argument may only name
-it. People (Phase B, RFC 8707 protected resource) are refused for now.
+The Janua token must carry canonical machine claims (``client_credentials``,
+``service_account`` and matching ``sub`` and ``client_id``), exact Selva API
+audience (``JANUA_CLIENT_ID``) and scope ``selva-cogs:read``. The signed
+``client_id``, ``org_id`` and ``tenant_id`` must match the approved
+``client_id@organization_uuid`` binding. The tool's ``org`` argument may only
+name that organization. People (Phase B, RFC 8707) are refused.
 
 No back door
 ============
