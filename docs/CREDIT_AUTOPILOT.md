@@ -97,6 +97,8 @@ The grant guard (lane LG) remains the hard stop. Calls past the ceiling or after
 The live backlog now holds evaluation items: the same requests run on one
 pinned model tier per item, with identical objective, deliverable and
 acceptance, so the only variable is the wording in each target's brief.
+Top-up items (`<source id>-topup`) rerun only the three artefacts that need
+long answers (integration tests, property tests, code reviews) with a higher output cap.
 
 The first run's items are archived at
 `data/credit-investment/archive/backlog-2026-10.yaml`. Archived items are not
