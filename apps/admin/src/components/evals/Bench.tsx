@@ -83,7 +83,13 @@ function JudgeSeat({
                   onClick={() => setOpen((shown) => !shown)}
                   className="text-link text-indigo-200 underline underline-offset-2 hover:text-white lg:hidden"
                 >
-                  {open ? 'Hide the reason' : 'Read the reason'}
+                  {opinion.missing
+                    ? open
+                      ? 'Hide the reason'
+                      : 'Read the reason'
+                    : open
+                      ? 'Hide the quote'
+                      : 'Show the quote'}
                 </button>
               </>
             )}

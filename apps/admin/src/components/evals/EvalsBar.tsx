@@ -31,8 +31,8 @@ export function EvalsBar({
       )}
       <Link
         href="/"
-        className={`font-mono text-sm font-bold uppercase tracking-widest text-indigo-300 hover:text-white ${
-          back ? 'hidden lg:block' : ''
+        className={`whitespace-nowrap font-mono text-sm font-bold uppercase tracking-widest text-indigo-300 hover:text-white ${
+          back ? 'hidden lg:block' : title ? 'hidden sm:block' : ''
         }`}
       >
         Selva Admin
@@ -46,7 +46,7 @@ export function EvalsBar({
         Evals
       </Link>
       {title && (
-        <h1 className="font-mono text-sm font-bold uppercase tracking-widest text-white">
+        <h1 className="whitespace-nowrap font-mono text-sm font-bold uppercase tracking-widest text-white">
           {title}
         </h1>
       )}

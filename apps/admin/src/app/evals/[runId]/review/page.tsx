@@ -308,11 +308,11 @@ export default function EvalReviewPage() {
       <EvalsBar
         title="Review"
         label={queue?.run.label}
-        back={caseId ? { href: reviewHref, label: 'Queue' } : undefined}
+        back={caseId ? { href: reviewHref, label: 'Queue' } : { href: '/evals', label: 'Evals' }}
       >
         {queue && (
           <>
-            <p className="font-mono text-xs tabular-nums text-indigo-100">
+            <p className="whitespace-nowrap font-mono text-xs tabular-nums text-indigo-100">
               {ruled} of {total} ruled
             </p>
             <RuledMeter ruled={ruled} total={total} />
@@ -441,7 +441,10 @@ export default function EvalReviewPage() {
               <CaseSkeleton />
             ) : (
               <>
-                <div ref={benchRef} className="shrink-0 space-y-3 px-4 pb-4 pt-4 sm:px-6">
+                <div
+                  ref={benchRef}
+                  className="scroll-area shrink-0 space-y-3 px-4 pb-4 pt-4 sm:px-6 lg:max-h-[46%] lg:overflow-y-auto"
+                >
                   <div>
                     <h2 className="max-w-[52ch] text-xl font-semibold leading-snug text-slate-50 [text-wrap:balance] sm:text-2xl">
                       {current.property.statement}
