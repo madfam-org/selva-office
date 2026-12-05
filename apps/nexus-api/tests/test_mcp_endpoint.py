@@ -38,6 +38,8 @@ _JWK = json.loads(RSAAlgorithm.to_jwk(_KEY.public_key())) | {
     "use": "sig",
 }
 _CLIENT = "synthetic-ops-agent"
+_ORG = "11111111-1111-4111-8111-111111111111"
+_OTHER_ORG = "22222222-2222-4222-8222-222222222222"
 
 
 def _token(**overrides: Any) -> str:
@@ -45,9 +47,11 @@ def _token(**overrides: Any) -> str:
     claims: dict[str, Any] = {
         "sub": f"service-account:{_CLIENT}",
         "client_id": _CLIENT,
-        "scope": "openid selva-cogs:read",
+        "scope": "selva-cogs:read",
         "token_use": "client_credentials",
-        "org_id": "org-a",
+        "actor_type": "service_account",
+        "org_id": _ORG,
+        "tenant_id": _ORG,
         "iss": _ISSUER,
         "aud": get_settings().janua_client_id,
         "iat": now,
@@ -65,6 +69,7 @@ def _token(**overrides: Any) -> str:
 def _mcp_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     settings = get_settings()
     monkeypatch.setattr(settings, "selva_mcp_enabled", True)
+    monkeypatch.setattr(settings, "selva_mcp_read_client", f"{_CLIENT}@{_ORG}")
     monkeypatch.setattr(settings, "janua_issuer_url", _ISSUER)
     monkeypatch.setattr(settings, "selva_mcp_rate_per_minute", 60)
     rate_limiter.reset()
@@ -90,7 +95,7 @@ async def _post(
     return await client.post("/mcp", content=raw, headers=sent)
 
 
-def _call(org: str = "org-a", month: str = "2026-09") -> dict[str, Any]:
+def _call(org: str = _ORG, month: str = "2026-09") -> dict[str, Any]:
     return _rpc(
         "tools/call", {"name": "inference_usage", "arguments": {"org": org, "month": month}}
     )
@@ -101,7 +106,7 @@ async def _seed(db: AsyncSession) -> None:
     db.add_all(
         [
             ComputeTokenLedger(
-                org_id="org-a",
+                org_id=_ORG,
                 action="inference_proxy",
                 amount=1200,
                 cost_usd=Decimal("0.012000"),
@@ -111,7 +116,7 @@ async def _seed(db: AsyncSession) -> None:
                 created_at=at,
             ),
             ComputeTokenLedger(
-                org_id="org-b",
+                org_id=_OTHER_ORG,
                 action="inference_proxy",
                 amount=99999,
                 cost_usd=Decimal("9.000000"),
@@ -138,6 +143,25 @@ class TestSwitch:
         from nexus_api.config import Settings
 
         assert Settings.model_fields["selva_mcp_enabled"].default is False
+        assert Settings.model_fields["selva_mcp_read_client"].default == ""
+
+    @pytest.mark.parametrize(
+        "binding",
+        [
+            "",
+            f"@{_ORG}",
+            f"{_CLIENT}@invalid-org",
+            f"{_CLIENT}@{_ORG},{_CLIENT}@{_OTHER_ORG}",
+            f"{_CLIENT},other@{_ORG}",
+        ],
+    )
+    async def test_missing_or_malformed_binding_keeps_route_held(
+        self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, binding: str
+    ) -> None:
+        monkeypatch.setattr(get_settings(), "selva_mcp_read_client", binding)
+        assert (await _post(client, _rpc("tools/list"))).status_code == 404
+        assert (await _post(client, _rpc("tools/list"), _token())).status_code == 404
+        assert (await client.get("/mcp")).status_code == 404
 
     async def test_get_is_405_when_on(self, client: httpx.AsyncClient) -> None:
         assert (await client.get("/mcp")).status_code == 405
@@ -180,11 +204,31 @@ class TestAuth:
         resp = await _post(client, _rpc("tools/list"), _token(sub="person-subject-1"))
         assert resp.status_code == 403
 
-    async def test_client_without_org_is_403(self, client: httpx.AsyncClient) -> None:
-        assert (await _post(client, _rpc("tools/list"), _token(org_id=None))).status_code == 403
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"client_id": None},
+            {"client_id": "different-client"},
+            {"client_id": "different-client", "sub": "service-account:different-client"},
+            {"actor_type": None},
+            {"actor_type": "user"},
+            {"token_use": None},
+            {"token_use": "authorization_code"},
+            {"aud": ["selva-office", "another-api"]},
+            {"org_id": None},
+            {"tenant_id": None},
+            {"tenant_id": _OTHER_ORG},
+            {"org_id": _OTHER_ORG, "tenant_id": _OTHER_ORG},
+        ],
+    )
+    async def test_noncanonical_or_unbound_reader_is_403(
+        self, client: httpx.AsyncClient, overrides: dict[str, Any]
+    ) -> None:
+        assert (await _post(client, _rpc("tools/list"), _token(**overrides))).status_code == 403
 
-    async def test_browser_origin_is_403(self, client: httpx.AsyncClient) -> None:
-        resp = await _post(client, _rpc("tools/list"), _token(), Origin="https://evil.test")
+    @pytest.mark.parametrize("origin", ["", "https://evil.test"])
+    async def test_browser_origin_is_403(self, client: httpx.AsyncClient, origin: str) -> None:
+        resp = await _post(client, _rpc("tools/list"), _token(), Origin=origin)
         assert resp.status_code == 403
 
 
@@ -243,7 +287,7 @@ class TestInferenceUsageTool:
         assert result["isError"] is False
         data = result["structuredContent"]
         jsonschema.validate(data, TOOLS["inference_usage"].output_schema)
-        assert data["org"] == "org-a"
+        assert data["org"] == _ORG
         assert data["tokens"]["total"] == 1200
         assert data["list_price_estimate_usd"] == "0.012000"
         assert data["estimate"]["basis"] == "list_price_estimate"
@@ -256,19 +300,22 @@ class TestInferenceUsageTool:
         self, client: httpx.AsyncClient, db_session: AsyncSession
     ) -> None:
         await _seed(db_session)
-        resp = await _post(client, _call(org="org-b"), _token())
+        resp = await _post(client, _call(org=_OTHER_ORG), _token())
         result = resp.json()["result"]
         assert result["isError"] is True
         assert result["content"][0]["text"].startswith("org_not_visible")
         assert "99999" not in resp.text
 
-    async def test_token_for_org_b_sees_only_org_b(
-        self, client: httpx.AsyncClient, db_session: AsyncSession
+    async def test_reader_can_only_see_the_approved_organization(
+        self, client: httpx.AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         await _seed(db_session)
-        resp = await _post(client, _call(org="org-b"), _token(org_id="org-b"))
+        monkeypatch.setattr(get_settings(), "selva_mcp_read_client", f"{_CLIENT}@{_OTHER_ORG}")
+        resp = await _post(
+            client, _call(org=_OTHER_ORG), _token(org_id=_OTHER_ORG, tenant_id=_OTHER_ORG)
+        )
         data = resp.json()["result"]["structuredContent"]
-        assert data["org"] == "org-b" and data["tokens"]["total"] == 99999
+        assert data["org"] == _OTHER_ORG and data["tokens"]["total"] == 99999
 
     @pytest.mark.parametrize(
         ("month", "code"),
@@ -284,9 +331,7 @@ class TestInferenceUsageTool:
         assert result["content"][0]["text"].startswith(code)
 
     async def test_missing_and_extra_arguments(self, client: httpx.AsyncClient) -> None:
-        body = _rpc(
-            "tools/call", {"name": "inference_usage", "arguments": {"org": "org-a", "x": 1}}
-        )
+        body = _rpc("tools/call", {"name": "inference_usage", "arguments": {"org": _ORG, "x": 1}})
         text = (await _post(client, body, _token())).json()["result"]["content"][0]["text"]
         assert "month: required" in text and "x: unknown argument" in text
 
@@ -318,7 +363,7 @@ class TestAuditAndRateLimit:
         self, client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level(logging.INFO, logger="selva.mcp.audit")
-        await _post(client, _call(org="org-a", month="2026-09"), _token())
+        await _post(client, _call(month="2026-09"), _token())
         lines = [r.getMessage() for r in caplog.records if r.name == "selva.mcp.audit"]
         assert len(lines) == 1
         line = json.loads(lines[0].removeprefix("mcp.call "))
@@ -326,8 +371,8 @@ class TestAuditAndRateLimit:
         assert line["client"] == _CLIENT
         assert line["tool"] == "inference_usage"
         assert line["outcome"] == "ok"
-        assert line["args_sha256"] == protocol.args_sha256({"org": "org-a", "month": "2026-09"})
-        assert "org-a" not in lines[0] and "2026-09" not in lines[0]
+        assert line["args_sha256"] == protocol.args_sha256({"org": _ORG, "month": "2026-09"})
+        assert _ORG not in lines[0] and "2026-09" not in lines[0]
 
     async def test_list_is_not_audited_as_a_call(
         self, client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
@@ -346,7 +391,7 @@ class TestAuditAndRateLimit:
         caplog.set_level(logging.INFO, logger="selva.mcp.audit")
         statuses = [(await _post(client, _rpc("ping"), _token())).status_code for _ in range(3)]
         assert statuses == [200, 200, 429]
-        other = _token(sub="service-account:synthetic-fleet")
-        assert (await _post(client, _rpc("ping"), other)).status_code == 200
+        other = _token(sub="service-account:synthetic-fleet", client_id="synthetic-fleet")
+        assert (await _post(client, _rpc("ping"), other)).status_code == 403
         limited = [r.getMessage() for r in caplog.records if r.name == "selva.mcp.audit"]
         assert len(limited) == 1 and '"outcome": "rate_limited"' in limited[0]
