@@ -17,6 +17,7 @@ export function initPostHog(): void {
     persistence: "localStorage+cookie",
     secure_cookie: true,
     disable_session_recording: true,
+    disable_product_tours: true,
   });
   initialized = true;
 }

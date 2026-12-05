@@ -122,10 +122,12 @@ Staging workers KEDA is pinned to 1 replica (`patch-keda-staging.yaml`) because
 - Route: `POST https://api.selva.town/mcp` in nexus-api (`apps/nexus-api/nexus_api/mcp/`),
   Streamable HTTP, JSON-RPC 2.0, stateless (`initialize`, `ping`, `tools/list`,
   `tools/call`; notifications 202; batches refused; GET 405).
-- Switch `SELVA_MCP_ENABLED` (default false, 404 while off). Owner-run.
-- Auth: Janua `client_credentials` token verified by `auth.verify_jwt` (audience
-  `selva-office`), scope `selva-cogs:read`, `org_id` claim required. Persons, the
-  worker shared secret and browser origins are refused.
+- The route returns 404 until the owner enables `SELVA_MCP_ENABLED` and supplies
+  one approved `client_id@organization_uuid` in `SELVA_MCP_READ_CLIENT`.
+- Auth: Janua `client_credentials` token verified by `auth.verify_jwt`, exact
+  audience `selva-office`, scope `selva-cogs:read` and canonical service account
+  claims. The signed `client_id`, `org_id` and `tenant_id` match the reader
+  binding. Persons, the worker shared secret and browser origins are refused.
 - Tool `inference_usage(org, month)` (title `inference.usage`), backed by
   `GET /api/v1/billing/inference-usage?month=YYYY-MM[&org=]` and
   `services/inference_usage_report.py`. Rows: ledger actions `inference_proxy` and
