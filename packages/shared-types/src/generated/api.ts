@@ -4321,6 +4321,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/evals/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description Every judge run of the caller's organization, newest first.
+         */
+        get: operations["list_runs_api_v1_evals_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evals/runs/{run_id}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Queue
+         * @description The cases a person must rule on, blind: no model, judge, wording or control flag.
+         */
+        get: operations["get_queue_api_v1_evals_runs__run_id__queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evals/runs/{run_id}/cases/{case_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Case
+         * @description One queued case. ``reveal`` stays null until the case has a ruling.
+         */
+        get: operations["get_case_api_v1_evals_runs__run_id__cases__case_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evals/runs/{run_id}/cases/{case_id}/ruling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Ruling
+         * @description Append a ruling (a changed ruling is a new row; the latest counts).
+         */
+        post: operations["post_ruling_api_v1_evals_runs__run_id__cases__case_id__ruling_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evals/runs/{run_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Result
+         * @description The run's result. 409 while judging or while a needed ruling is missing.
+         */
+        get: operations["get_result_api_v1_evals_runs__run_id__result_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/a2a/.well-known/agent.json": {
         parameters: {
             query?: never;
@@ -5647,6 +5747,283 @@ export interface components {
             list_unsubscribe_header_present: boolean;
             /** Sanitized Html */
             sanitized_html: string;
+        };
+        /** EvalAgreement */
+        EvalAgreement: {
+            /** Cases */
+            cases: number;
+            /** Agree */
+            agree: number;
+            /** Disagree */
+            disagree: number;
+            /** Kappa */
+            kappa: number | null;
+        };
+        /** EvalArtefactView */
+        EvalArtefactView: {
+            /** Kind Id */
+            kind_id: string;
+            /** Kind Label */
+            kind_label: string;
+            /** Text */
+            text: string;
+            /** Line Count */
+            line_count: number;
+        };
+        /** EvalCaseView */
+        EvalCaseView: {
+            /** Id */
+            id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "disagree" | "audit";
+            position: components["schemas"]["EvalPosition"];
+            property: components["schemas"]["EvalPropertyView"];
+            artefact: components["schemas"]["EvalArtefactView"];
+            /** Opinions */
+            opinions: components["schemas"]["EvalOpinion"][];
+            ruling: components["schemas"]["EvalRulingView"] | null;
+            reveal: components["schemas"]["EvalRevealView"] | null;
+        };
+        /** EvalJudgeResult */
+        EvalJudgeResult: {
+            /** Id */
+            id: string;
+            /** Model */
+            model: string;
+            /** Controls Caught */
+            controls_caught: number;
+            /** Controls Shown */
+            controls_shown: number;
+            /** Counted */
+            counted: boolean;
+            agrees_with_person: components["schemas"]["EvalPersonAgreement"];
+        };
+        /** EvalModelRow */
+        EvalModelRow: {
+            /** Model */
+            model: string;
+            /** Judged */
+            judged: number;
+            /** Not Judged */
+            not_judged: number;
+            /** Tests */
+            tests: number;
+            /** Partly */
+            partly: number;
+            /** Does Not */
+            does_not: number;
+            /** Decided By Person */
+            decided_by_person: number;
+            /** By Wording */
+            by_wording: components["schemas"]["EvalWordingRow"][];
+        };
+        /** EvalNeedsRuling */
+        EvalNeedsRuling: {
+            /** Detail */
+            detail: string;
+            /** Needs Ruling */
+            needs_ruling: number;
+        };
+        /** EvalOpinion */
+        EvalOpinion: {
+            /**
+             * Seat
+             * @enum {string}
+             */
+            seat: "a" | "b";
+            /** Verdict */
+            verdict: ("tests" | "partly" | "does_not") | null;
+            /** Evidence */
+            evidence: string;
+            /** Evidence Lines */
+            evidence_lines: number[];
+            /** Missing */
+            missing: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "failed";
+        };
+        /** EvalPersonAgreement */
+        EvalPersonAgreement: {
+            /** N */
+            n: number;
+            /** Of */
+            of: number;
+        };
+        /** EvalPosition */
+        EvalPosition: {
+            /** Index */
+            index: number;
+            /** Of */
+            of: number;
+        };
+        /** EvalPropertyView */
+        EvalPropertyView: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Statement */
+            statement: string;
+        };
+        /** EvalQueueCase */
+        EvalQueueCase: {
+            /** Id */
+            id: string;
+            /** Property Id */
+            property_id: string;
+            /** Property Title */
+            property_title: string;
+            /** Kind Id */
+            kind_id: string;
+            /** Kind Label */
+            kind_label: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "ruled";
+            /** Ruling */
+            ruling: ("tests" | "partly" | "does_not") | null;
+        };
+        /** EvalQueueGroup */
+        EvalQueueGroup: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "disagree" | "audit";
+            /** Cases */
+            cases: components["schemas"]["EvalQueueCase"][];
+        };
+        /** EvalQueueView */
+        EvalQueueView: {
+            run: components["schemas"]["EvalRunView"];
+            /** Groups */
+            groups: components["schemas"]["EvalQueueGroup"][];
+        };
+        /** EvalResultCase */
+        EvalResultCase: {
+            /** Id */
+            id: string;
+            /** Model */
+            model: string;
+            /** Target Id */
+            target_id: string;
+            /** Is Control */
+            is_control: boolean;
+            /** Verdicts */
+            verdicts: {
+                [key: string]: ("tests" | "partly" | "does_not") | null;
+            };
+            /** Ruling */
+            ruling: ("tests" | "partly" | "does_not") | null;
+            /** Final */
+            final: ("tests" | "partly" | "does_not") | null;
+        };
+        /** EvalResultView */
+        EvalResultView: {
+            run: components["schemas"]["EvalRunView"];
+            /** Judges */
+            judges: components["schemas"]["EvalJudgeResult"][];
+            agreement: components["schemas"]["EvalAgreement"];
+            /** Models */
+            models: components["schemas"]["EvalModelRow"][];
+            /** Cases */
+            cases: components["schemas"]["EvalResultCase"][];
+        };
+        /** EvalRevealView */
+        EvalRevealView: {
+            /** Answered By */
+            answered_by: string;
+            /** Wording */
+            wording: string;
+            /** Seats */
+            seats: {
+                [key: string]: string;
+            };
+            /** Was Control */
+            was_control: boolean;
+            /** Control Expected */
+            control_expected: ("tests" | "partly" | "does_not") | null;
+        };
+        /** EvalRulingRequest */
+        EvalRulingRequest: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "tests" | "partly" | "does_not";
+            /** Note */
+            note?: string | null;
+            /**
+             * Opened Full
+             * @default false
+             */
+            opened_full: boolean;
+        };
+        /** EvalRulingView */
+        EvalRulingView: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "tests" | "partly" | "does_not";
+            /** Note */
+            note: string | null;
+            /** Opened Full */
+            opened_full: boolean;
+            /** Ruled At */
+            ruled_at: string;
+        };
+        /** EvalRunList */
+        EvalRunList: {
+            /** Runs */
+            runs: components["schemas"]["EvalRunView"][];
+        };
+        /** EvalRunView */
+        EvalRunView: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "judging" | "needs_review" | "complete";
+            /** Cases Total */
+            cases_total: number;
+            /** Cases Judged */
+            cases_judged: number;
+            /** Cases Not Judged */
+            cases_not_judged: number;
+            /** Needs Ruling */
+            needs_ruling: number;
+            /** Ruled */
+            ruled: number;
+            /** Created At */
+            created_at: string;
+        };
+        /** EvalWordingRow */
+        EvalWordingRow: {
+            /** Wording */
+            wording: string;
+            /** Judged */
+            judged: number;
+            /** Tests */
+            tests: number;
+            /** Partly */
+            partly: number;
+            /** Does Not */
+            does_not: number;
         };
         /** Funding */
         Funding: {
@@ -14489,6 +14866,165 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfidenceDashboard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_v1_evals_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunList"];
+                };
+            };
+        };
+    };
+    get_queue_api_v1_evals_runs__run_id__queue_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalQueueView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_case_api_v1_evals_runs__run_id__cases__case_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCaseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_ruling_api_v1_evals_runs__run_id__cases__case_id__ruling_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalRulingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalCaseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_result_api_v1_evals_runs__run_id__result_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalResultView"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalNeedsRuling"];
                 };
             };
             /** @description Validation Error */

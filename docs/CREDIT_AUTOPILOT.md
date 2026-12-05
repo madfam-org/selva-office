@@ -20,7 +20,8 @@ data. The only things it writes are its own task records.
 | Backlog | `data/credit-investment/backlog.yaml` | Ranked work items. Each item has a `budget_share` of the grant ceiling, the model tiers it allows, and acceptance criteria. A `forbidden_tools` list applies to every item. |
 | Policy | `apps/workers/selva_workers/jobs/credit_autopilot_policy.py` | Pure pacing and tier-selection logic, covered by unit tests. |
 | Loop | `apps/workers/selva_workers/jobs/credit_autopilot.py` | A worker background job. One replica holds a Redis lock and runs a tick every 3 minutes. |
-| Executor | `jobs/credit_autopilot_exec.py`, `jobs/credit_autopilot_bench.py`, `jobs/credit_autopilot_steps.py` | Runs multi-step items: fan-out, refine and benchmark. Enforces each item's budget. |
+| Executor | `jobs/credit_autopilot_exec.py`, `jobs/credit_autopilot_bench.py`, `jobs/credit_autopilot_steps.py`, `jobs/credit_autopilot_judge.py`, `jobs/credit_autopilot_judge_steps.py` | Runs multi-step items: fan-out, refine, benchmark and judge. Enforces each item's budget. |
+| Review API | `apps/nexus-api/nexus_api/routers/evals.py` | The judge stage's review queue, rulings and result (`/api/v1/evals`). |
 
 ## Turning it on (platform admin)
 
@@ -80,6 +81,137 @@ The grant guard (lane LG) remains the hard stop. Calls past the ceiling or after
   - DeepInfra calls are recorded, but they are not charged to the grant tally.
 - **Per-item budget.** An item stops starting new steps once its tally reaches `budget_share × ceiling`, then completes with what it has. Each step's USD is added to that tally (cost-model estimate; worst-case price if the cost model is unavailable). Each call is also metered to `compute_token_ledger` with the parent task id. With parallel targets, an item can overshoot its budget by at most `parallel` in-flight steps.
 - **Resume.** A retried item skips targets that already have a completed child task, and starts its tally from those targets' recorded spend.
+- **`mode: judge`** (the judge stage). See the next section.
+
+## Judge stage (`mode: judge`)
+
+A judge item sends answers that earlier items **already stored** to two model
+judges, blind, stores every verdict, and marks the cases a person must rule
+on. Nothing is regenerated. Code: `jobs/credit_autopilot_judge.py` (I/O) and
+`jobs/credit_autopilot_judge_steps.py` (pure logic); tests in
+`apps/workers/tests/test_credit_autopilot_judge.py` and
+`apps/nexus-api/tests/test_evals_api.py`.
+
+### Item format
+
+```yaml
+- id: <item id>
+  mode: judge
+  budget_share: <0..1>
+  max_output_tokens: 2000            # cap per judge call
+  parallel: 2                        # optional, cases judged concurrently
+  judge:
+    source_items: [<item id>, ...]   # items whose stored answers are judged, in order
+    properties: {<property id>: "<the property in plain words>", ...}
+    kinds: {<kind id>: "<what the artefact is, one line>", ...}
+    judges:                          # exactly two
+      - {id: j1, provider: anthropic, model: <model id>}
+      - {id: j2, provider: <provider>, model: <model id>}
+    controls: {per_property_kind: 1, rotation: 5, wording: <wording id>}
+    audit_sample: {size: 30, seed: <integer>, min_per_verdict: 5}
+    control_pass_rate: 0.9
+```
+
+`tiers` is not used (the judges name their models). The policy rejects, with a
+`BacklogError` that names the field: a missing `judge` block, empty or
+repeated `source_items` or one naming the judge item itself, property, kind or
+wording ids with a dot or other characters outside `[A-Za-z0-9_-]`, empty
+statements, anything but exactly two judges with distinct ids and an id,
+provider and model each, `per_property_kind < 1`, fewer than two properties,
+a `rotation` that maps every property onto itself, an `audit_sample.size`
+below `3 × min_per_verdict`, non-integer counts, and a `control_pass_rate`
+outside `[0, 1]`. A `judge` block on an item of another mode is rejected too.
+
+### What a run does
+
+1. **Cases.** Target ids have the form `<property>.<kind>.<wording>`. Each
+   completed child task of each source item with non-empty
+   `payload.result.content` is a stored answer, keyed by (answering model, target
+   id); the answering model is the parent task's `payload.credit_autopilot.model`.
+   When the same key appears in more than one source item, the answer from the
+   item listed **later** is judged; within an item, the most recently completed
+   row wins. An empty answer never replaces a stored one. Answers whose property
+   or kind is not configured are skipped and counted (`skipped_answers`).
+2. **Controls.** For each (property P, kind K), `per_property_kind` stored
+   answers of kind K in the control `wording`, written for the property that
+   `rotation` places after P in the sorted property list (wrapping), are
+   presented under P with expected verdict `does_not`. They are real stored
+   answers; a pair with no such answer is counted as not built.
+3. **Blind prompt.** A judge sees the property in plain words, the kind line and
+   the artefact text, nothing else: never the answering model, the wording, the
+   item, whether the case is a control, or the other judge. The system prompt asks
+   for JSON only: `{"verdict": "tests"|"partly"|"does_not", "evidence": "<one line
+   quoted verbatim>", "missing": "..."}`.
+4. **Checks and retry.** A reply that does not parse, has an unknown verdict, or
+   whose `evidence` is not in the artefact (whitespace collapsed) is retried once;
+   if it fails again the judgement is stored with status `failed` and the reason.
+   An empty reply is retried once with twice the output cap.
+5. **Metering.** Every provider call is charged to the item tally and metered to
+   `compute_token_ledger` (parent task id) as soon as it returns, before the reply
+   is checked, so a billed empty or invalid reply is always recorded. Calls that
+   raise inside the router return no usage and cannot be metered here. A judge on
+   the grant's provider is charged to the grant tally; a judge on another
+   provider is called with `org=None` and metered, but not charged to the grant
+   tally (as in the benchmark mode).
+6. **Budget.** Controls are judged first, for both judges, then the cases. A case
+   that starts is judged by both judges; once the item budget is reached no new
+   case starts and the rest stay `not_judged` (counted in the progress, never
+   treated as agreed).
+7. **Needs a person.** After judging, a case is marked `disagree` when the two
+   verdicts differ or a judgement failed, or `audit` when drawn by the seeded
+   sample from non-control cases both judges agree on (`size` cases, at least
+   `min_per_verdict` per verdict where that many exist), plus every control both
+   judges agree on with a verdict other than `does_not`. The reason never says
+   that a case is a control. Marks are written even when judging stops early.
+8. **Control score.** Per judge: controls caught (`does_not`) over controls shown;
+   below `control_pass_rate`, or shown none, the judge is `counted: false`.
+
+The parent task's `payload.credit_autopilot.judge` records the configuration
+(properties, kinds, judges, pass rate); `payload.credit_autopilot.progress` adds
+`cases_total`, `cases_judged`, `cases_not_judged`, `controls_built`,
+`controls_not_built` and `judgements_failed`; `payload.result` carries `summary`
+(those counts, the needs-a-person counts and skipped answers) and `judges` (the
+control scores). No artefact text is copied into the parent task.
+
+A retried judge item is a new run: it judges every case again under its new
+parent task. A run whose worker dies stays `judging` until its parent task
+leaves the in-flight statuses.
+
+### Tables (migration 0043)
+
+Tenant tables with strict, forced RLS like the other tenant tables:
+
+- `eval_cases`: one row per case (`run_id` = the judge item's parent task,
+  `source_task_id` = the stored answer's task, answering model, target id,
+  property, kind, wording, `is_control`, `control_expected`,
+  `presented_property_id`, `needs_person`, `seat_order` = judge ids in seat order,
+  `state` `judged` | `not_judged`).
+- `eval_judgements`: one row per judge per case (verdict or NULL, evidence,
+  missing, `status` `ok` | `failed`, failure reason, usage, `cost_usd`).
+- `eval_rulings`: append-only (the runtime roles get SELECT and INSERT only); a
+  changed ruling is a new row and the latest counts.
+
+### Review routes (`/api/v1/evals`)
+
+All routes require an administrator of the caller's own organization
+(`require_org_admin`) and filter every query by that organization.
+
+- `GET /runs`: runs with `status` `judging` | `needs_review` | `complete` and counts.
+- `GET /runs/{run_id}/queue`: the `disagree` and `audit` groups, in that order,
+  each ordered by property id, kind id, case id. Blind.
+- `GET /runs/{run_id}/cases/{case_id}`: one queued case (property statement,
+  artefact text, both opinions by seat with the quoted evidence's line numbers).
+  `reveal` (answering model, wording, judge model per seat, control flag) is
+  null until the case has a ruling, and no other field carries those facts.
+  A case that is not in the queue answers 404.
+- `POST /runs/{run_id}/cases/{case_id}/ruling`: appends a ruling and returns the
+  case as the GET now shows it. 404 for another organization or run, 422 for a
+  bad verdict, 409 when the case does not need a person.
+- `GET /runs/{run_id}/result`: 409 with `needs_ruling` while the run is judging
+  or a needed ruling is missing; then per-judge control scores and agreement with
+  the person, inter-judge agreement with Cohen's kappa (non-control cases both
+  judges judged), per-model and per-wording verdict counts (controls excluded)
+  and every case's verdicts, ruling and final verdict. No artefact text.
 
 ## Where outputs show up
 
