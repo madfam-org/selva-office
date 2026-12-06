@@ -94,10 +94,10 @@ images:
 - digest: sha256:e88f78a2f7f90d87ad464b98e4f4b1195434f5a2a94689a2fc92b0fbd613606a
   name: ghcr.io/madfam-org/selva-gateway
   newName: ghcr.io/madfam-org/selva-gateway
-- digest: sha256:c5daa411c268b4b87bd1bfe37bdd1ab9eaad8c78a4babad81226e5d4867ce8b0
+- digest: sha256:ec6948f6256e0d2a5a58371c72b0d8af5017abb1ba04a940c9c125fc419ef631
   name: ghcr.io/madfam-org/selva-inference-gateway
   newName: ghcr.io/madfam-org/selva-inference-gateway
-- digest: sha256:69260782997541b2808886a2d1ea795bfb3205fb3157760a12b8bdf11135830c
+- digest: sha256:4511c004f0c9e3bdcd0d9d5e168baf4209f44bb7c967b7bbbbf31c93100fd6c6
   name: ghcr.io/madfam-org/selva-nexus-api
   newName: ghcr.io/madfam-org/selva-nexus-api
 - digest: sha256:23c84ad1bbcd7931493abb6633531717d35f8ee1caf84c06d6edeffa2580a0de

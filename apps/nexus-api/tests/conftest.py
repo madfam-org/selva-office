@@ -8,6 +8,7 @@ creates its engine at import time with PostgreSQL-specific pool arguments.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -179,10 +180,36 @@ def override_get_db() -> None:
 _CSRF_TOKEN = "test-csrf-token-fixed"
 
 
+class _AuditDrainingASGITransport(httpx.ASGITransport):
+    """ASGI transport that waits for the audit middleware's write to finish.
+
+    ``AuditMiddleware`` inserts its row from a fire-and-forget task named
+    ``audit-<METHOD>-<path>`` that is still running when the response
+    reaches the test. Every session in this suite shares ONE in-memory
+    SQLite connection (``StaticPool``), and that task's session returns the
+    connection to the pool with a ROLLBACK. If the ROLLBACK lands between a
+    test's own ``db_session`` INSERT and its COMMIT, the test's rows vanish
+    (seen as ``NoResultFound`` or a ``None`` identity field). Waiting for the
+    task before handing the response back keeps the test's writes out of
+    that window. Production is unaffected: there each session has its own
+    pooled Postgres connection.
+    """
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        before = asyncio.all_tasks()
+        response = await super().handle_async_request(request)
+        audit_writes = [
+            task for task in asyncio.all_tasks() - before if task.get_name().startswith("audit-")
+        ]
+        if audit_writes:
+            await asyncio.gather(*audit_writes)
+        return response
+
+
 @pytest.fixture()
 async def client(override_get_db: None) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Async HTTP test client wired to the FastAPI app with SQLite backing."""
-    transport = httpx.ASGITransport(app=_fastapi_app)
+    transport = _AuditDrainingASGITransport(app=_fastapi_app)
     async with httpx.AsyncClient(
         transport=transport,
         base_url="http://test",
