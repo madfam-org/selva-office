@@ -401,6 +401,33 @@ describe('runs', () => {
   });
 });
 
+describe('runs: a run that stopped early', () => {
+  it('is not called complete when cases were left unjudged', async () => {
+    vi.spyOn(global, 'fetch').mockImplementation(() =>
+      Promise.resolve(
+        ok({
+          runs: [
+            {
+              ...run,
+              status: 'complete',
+              cases_total: 12,
+              cases_judged: 4,
+              cases_not_judged: 8,
+              needs_ruling: 0,
+              ruled: 0,
+            },
+          ],
+        }),
+      ),
+    );
+    render(<EvalRunsPage />);
+    expect(await screen.findByText('Stopped early')).toBeInTheDocument();
+    expect(screen.queryByText('Complete')).not.toBeInTheDocument();
+    expect(screen.getByText(/8 not judged/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See the result' })).toBeInTheDocument();
+  });
+});
+
 describe('nextOpenCase', () => {
   it('walks forward, wraps once and stops when nothing is open', () => {
     const q = queue();

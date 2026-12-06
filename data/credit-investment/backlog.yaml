@@ -143,6 +143,6 @@ items:
       wording: plain
     audit_sample:
       size: 30
-      seed: 20261205
+      seed: 7341
       min_per_verdict: 5
     control_pass_rate: 0.9

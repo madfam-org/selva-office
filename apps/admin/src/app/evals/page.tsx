@@ -5,11 +5,25 @@ import Link from 'next/link';
 import { fetchRuns, type EvalRun, type RunStatus } from '@/lib/evals';
 import { EvalsBar } from '@/components/evals/EvalsBar';
 
-const STATUS: Record<RunStatus, { label: string; tone: string }> = {
+type RunState = RunStatus | 'incomplete';
+
+const STATUS: Record<RunState, { label: string; tone: string }> = {
   judging: { label: 'Being judged', tone: 'text-indigo-200 border-indigo-400/50 bg-indigo-950' },
   needs_review: { label: 'Needs you', tone: 'text-amber-300 border-amber-500/50 bg-amber-950/50' },
   complete: { label: 'Complete', tone: 'text-emerald-300 border-emerald-500/50 bg-emerald-950/50' },
+  incomplete: {
+    label: 'Stopped early',
+    tone: 'text-amber-300 border-amber-500/50 bg-amber-950/50',
+  },
 };
+
+/**
+ * A finished run that left cases unjudged is not complete: nothing judged is
+ * never shown as a pass.
+ */
+function runState(run: EvalRun): RunState {
+  return run.status === 'complete' && run.cases_not_judged > 0 ? 'incomplete' : run.status;
+}
 
 function formatDate(value: string): string {
   const date = new Date(value);
@@ -76,7 +90,8 @@ export default function EvalRunsPage() {
         {runs && runs.length > 0 && (
           <ul className="mt-6 space-y-5 px-1">
             {runs.map((run) => {
-              const status = STATUS[run.status];
+              const state = runState(run);
+              const status = STATUS[state];
               const id = encodeURIComponent(run.id);
               const owed = run.needs_ruling;
               return (
