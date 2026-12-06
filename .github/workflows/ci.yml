@@ -473,6 +473,29 @@ jobs:
           uv run pytest packages/skills/tests/test_lint.py -q
           uv run python -m selva_skills.lint
 
+      # Credit-investment autopilot: backlog parsing, grant selection and
+      # pacing, stop conditions, multi-step items, and the judge mode.
+      # Offline: every model answer is a stored fixture, no network call.
+      - name: Credit autopilot (policy + steps + judge)
+        run: |
+          cd apps/workers
+          uv run pytest \
+            tests/test_credit_autopilot.py \
+            tests/test_credit_autopilot_steps.py \
+            tests/test_credit_autopilot_judge.py \
+            -q
+        env:
+          ENVIRONMENT: development
+
+      # /api/v1/evals: owner-only, org-isolated, blind until ruled,
+      # append-only rulings. Runs on the suite's in-memory SQLite fixtures.
+      - name: Evals API (owner-only + org isolation)
+        run: |
+          cd apps/nexus-api
+          uv run pytest tests/test_evals_api.py -q
+        env:
+          ENVIRONMENT: development
+
       # Read-only platform reads (/metrics DB gauges, queue-stats in-flight
       # count) must see every org's rows under the strict, FORCEd RLS of
       # migration 0028 through the 'platform' marker, not admin_session().
