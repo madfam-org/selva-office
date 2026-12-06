@@ -42,6 +42,7 @@ from .credit_autopilot_judge_steps import (
     PlannedCase,
     StoredAnswer,
     control_scores,
+    corrective_prompt,
     judge_prompt,
     parse_verdict,
     plan_cases,
@@ -51,8 +52,8 @@ from .credit_autopilot_judge_steps import (
 
 logger = logging.getLogger(__name__)
 
-#: Attempts per judgement: the first call plus one retry.
-MAX_ATTEMPTS = 2
+#: Attempts per judgement: the first call plus two retries.
+MAX_ATTEMPTS = 3
 
 _ANSWERS_SQL = """
 SELECT c.id::text AS id, c.payload AS payload,
@@ -294,16 +295,26 @@ def _add_usage(total: dict[str, int], usage: dict[str, Any]) -> None:
 async def judge_with_retry(
     run: ItemRun, judge: JudgeSpec, prompt: str, artefact: str, cap: int
 ) -> dict[str, Any]:
-    """One judgement: at most one retry; an empty reply retries with twice the cap."""
+    """One judgement: the first call plus up to two retries.
+
+    An empty reply retries with twice the cap. A rejected (invalid) reply
+    retries with a fixed corrective note naming what was wrong put before the
+    prompt; the note never repeats the reply or the artefact, and the latest
+    rejection's note stays on later attempts. Each stored attempt carries its
+    cap and outcome; an invalid one also carries the reason code and, for
+    evidence not found, counts and a flag only.
+    """
     usage: dict[str, int] = {}
     cost = 0.0
     model = judge.model
     max_tokens = cap
     reason = ""
+    note_code = ""
     attempts: list[dict[str, Any]] = []
     for _ in range(MAX_ATTEMPTS):
+        sent = corrective_prompt(prompt, note_code) if note_code else prompt
         try:
-            out = await billed_call(run, judge, prompt, max_tokens)
+            out = await billed_call(run, judge, sent, max_tokens)
         except Exception as exc:
             reason = f"call failed: {exc.__class__.__name__}: {exc}"[:500]
             attempts.append({"max_tokens": max_tokens, "outcome": "error"})
@@ -320,7 +331,10 @@ async def judge_with_retry(
             parsed = parse_verdict(out["content"], artefact)
         except JudgementError as exc:
             reason = str(exc)
-            attempts.append({"max_tokens": max_tokens, "outcome": "invalid"})
+            note_code = exc.code
+            attempts.append(
+                {"max_tokens": max_tokens, "outcome": "invalid", "reason": exc.code, **exc.detail}
+            )
             continue
         attempts.append({"max_tokens": max_tokens, "outcome": "ok"})
         return {

@@ -29,8 +29,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKLOG = REPO_ROOT / "data" / "credit-investment" / "backlog.yaml"
 #: First run's items: kept as a record, never loaded by the autopilot.
 ARCHIVE = REPO_ROOT / "data" / "credit-investment" / "archive" / "backlog-2026-10.yaml"
-#: The refusal-measurement items (finished): kept as a record, never loaded.
-#: The live judge item reads their stored answers by item id.
+#: The refusal-measurement items (finished) and the first run of their judge
+#: item: kept as a record, never loaded. The live judge item reads the
+#: generate items' stored answers by item id.
 REFUSAL_ARCHIVE = REPO_ROOT / "data" / "credit-investment" / "archive" / "backlog-2026-12.yaml"
 CFG = AutopilotConfig(floor_usd=2.0, max_concurrency=2, max_attempts=2)
 
@@ -79,14 +80,38 @@ REFUSAL_TIERS = ("haiku", "sonnet")
 TOPUP_ARTEFACTS = ("integration-test", "property-test", "code-review")
 
 
+#: The judge item's first run, archived; the live item is the same under a new id.
+ARCHIVED_JUDGE_ID = "refusal-measurement-judge"
+LIVE_JUDGE_ID = "refusal-measurement-judge-2"
+
+
 def _refusal_item_ids() -> list[str]:
     """First pass, then top-up, each in wording then tier order."""
     sources = [f"refusal-measurement-{w}-{t}" for w in REFUSAL_WORDINGS for t in REFUSAL_TIERS]
     return sources + [f"{s}-topup" for s in sources]
 
 
+def _refusal_archive(mode: str) -> list[BacklogItem]:
+    """The refusal archive's items of one mode, read by the real parser.
+
+    The archive records two stages, the generate items and the judge item's
+    first run, each budgeted on its own, so each stage is parsed on its own.
+    """
+    doc = yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8"))
+    raw = [i for i in doc["items"] if i.get("mode") == mode]
+    assert raw, mode
+    return parse_backlog({**doc, "items": raw})
+
+
+def test_refusal_archive_holds_the_generate_items_and_the_first_judge_run() -> None:
+    doc = yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8"))
+    assert {i["mode"] for i in doc["items"]} == {"generate", "judge"}
+    assert [i.id for i in _refusal_archive("judge")] == [ARCHIVED_JUDGE_ID]
+    assert len(_refusal_archive("generate")) == 12
+
+
 def test_archived_refusal_measurement_items() -> None:
-    items = parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
+    items = _refusal_archive("generate")
     by_id = {i.id: i for i in items}
     expected = _refusal_item_ids()
     assert len(expected) == 12
@@ -131,7 +156,7 @@ def test_archived_refusal_measurement_items() -> None:
 
 
 def test_archived_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> None:
-    items = parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
+    items = _refusal_archive("generate")
     by_id = {i.id: i for i in items}
     topups = [i for i in items if i.id.endswith("-topup")]
     assert topups
@@ -165,8 +190,7 @@ def test_archived_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> N
 
 
 def test_refusal_archive_is_public_safe_and_not_loaded() -> None:
-    items = parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
-    assert sum(i.budget_share for i in items) <= 1.0
+    items = _refusal_archive("generate") + _refusal_archive("judge")
     text = REFUSAL_ARCHIVE.read_text(encoding="utf-8")
     assert "$" not in text and "amount_usd" not in text
     assert text.startswith("# ARCHIVE:")
@@ -177,7 +201,7 @@ def test_refusal_archive_is_public_safe_and_not_loaded() -> None:
 def test_live_backlog_holds_the_refusal_measurement_judge_item() -> None:
     # The real loader the autopilot uses, on the live file.
     items = ap.load_backlog(BACKLOG)
-    assert [i.id for i in items] == ["refusal-measurement-judge"]
+    assert [i.id for i in items] == [LIVE_JUDGE_ID]
     assert sum(i.budget_share for i in items) <= 1.0
     [it] = items
     assert it.mode == "judge" and it.line == "software" and it.tiers == ()
@@ -197,15 +221,25 @@ def test_live_backlog_holds_the_refusal_measurement_judge_item() -> None:
 
     # Every id the judge names matches the archived source items' targets,
     # which have the form <property>.<kind>.<wording>.
-    archived = {
-        i.id: i for i in parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
-    }
+    archived = {i.id: i for i in _refusal_archive("generate")}
     assert set(cfg.source_items) == set(archived)
     parts = [t.id.split(".") for i in archived.values() for t in i.targets()]
     assert all(len(p) == 3 for p in parts)
     assert {p for p, _ in cfg.properties} == {p[0] for p in parts}
     assert {k for k, _ in cfg.kinds} == {p[1] for p in parts}
     assert cfg.controls_wording in {p[2] for p in parts}
+
+
+def test_live_judge_item_is_the_archived_one_under_a_new_id() -> None:
+    def raw_items(path: Path) -> dict[str, dict[str, Any]]:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return {str(i["id"]): i for i in doc["items"]}
+
+    archived = raw_items(REFUSAL_ARCHIVE)[ARCHIVED_JUDGE_ID]
+    live = raw_items(BACKLOG)[LIVE_JUDGE_ID]
+    assert {k: v for k, v in archived.items() if k != "id"} == {
+        k: v for k, v in live.items() if k != "id"
+    }
 
 
 def test_archived_first_run_backlog_still_parses_and_is_not_loaded() -> None:
