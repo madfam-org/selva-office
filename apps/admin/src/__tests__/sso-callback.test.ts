@@ -33,10 +33,18 @@ function stubJanua(claims: JWTPayload, userinfoSub = 'user-1') {
   });
 }
 
-function callback(): NextRequest {
-  return new NextRequest('https://admin.example.test/api/auth/callback?code=c0de&state=st4te', {
+function callback(origin = 'https://admin.example.test'): NextRequest {
+  return new NextRequest(`${origin}/api/auth/callback?code=c0de&state=st4te`, {
     headers: { cookie: 'oauth_state=st4te; oauth_code_verifier=v3rifier; oauth_redirect=%2Fbilling' },
   });
+}
+
+/** A redirect's Location, which must be a same-site path, never an absolute URL. */
+function location(res: Response): URL {
+  const value = res.headers.get('location')!;
+  expect(value.startsWith('/')).toBe(true);
+  expect(value.startsWith('//')).toBe(false);
+  return new URL(value, 'https://browser.invalid');
 }
 
 async function sessionClaims(res: Response & { cookies: { get(name: string): { value: string } | undefined } }) {
@@ -101,7 +109,7 @@ describe('GET /api/auth/callback', () => {
     const res = await GET(callback());
 
     expect(res.status).toBe(307);
-    expect(new URL(res.headers.get('location')!).pathname).toBe('/billing');
+    expect(location(res).pathname).toBe('/billing');
     const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1].body as URLSearchParams);
     expect(tokenBody.get('client_id')).toBe(CLIENT_ID);
     expect(tokenBody.get('code_verifier')).toBe('v3rifier');
@@ -119,14 +127,28 @@ describe('GET /api/auth/callback', () => {
     expect((await sessionClaims(res)).roles).toEqual([]);
   });
 
+  it('never names the address the server listens on in a redirect', async () => {
+    // The standalone server sees its own listen address as the request URL.
+    stubJanua({ is_admin: true });
+
+    const signedIn = await GET(callback('https://0.0.0.0:3000'));
+    expect(signedIn.headers.get('location')).toBe('/billing');
+
+    fetchMock.mockReset();
+    stubJanua({ is_admin: true }, 'someone-else');
+    const refused = await GET(callback('https://0.0.0.0:3000'));
+    expect(refused.headers.get('location')).not.toContain('0.0.0.0');
+    expect(location(refused).pathname).toBe('/login');
+  });
+
   it('refuses a token whose subject differs from userinfo', async () => {
     stubJanua({ is_admin: true }, 'someone-else');
 
     const res = await GET(callback());
 
-    const location = new URL(res.headers.get('location')!);
-    expect(location.pathname).toBe('/login');
-    expect(location.searchParams.get('error')).toBe('Failed to retrieve user information');
+    const target = location(res);
+    expect(target.pathname).toBe('/login');
+    expect(target.searchParams.get('error')).toBe('Failed to retrieve user information');
     expect(res.cookies.get('janua-session')).toBeUndefined();
   });
 });
