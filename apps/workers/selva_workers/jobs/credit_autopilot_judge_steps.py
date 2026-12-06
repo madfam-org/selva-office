@@ -9,8 +9,9 @@ database or a provider:
   the one from the source item listed LATER winning;
 * ``plan_cases`` turns those answers into cases and builds controls by
   rotation (a real stored answer presented under a different property);
-* ``judge_prompt`` / ``parse_verdict`` are the blind prompt and the strict
-  reply check (evidence must be quoted verbatim from the artefact);
+* ``judge_prompt`` / ``check_verdict`` (``parse_verdict``) are the blind
+  prompt and the strict reply check (evidence must be quoted verbatim from
+  the artefact, or hold a long exact run of it, which is then kept instead);
   ``corrective_prompt`` puts a fixed note naming what was wrong before the
   prompt of the next attempt after a rejected reply;
 * ``select_for_person`` decides which judged cases a person must rule on;
@@ -22,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import random
 import re
+import string
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -382,7 +384,7 @@ EVIDENCE_MISSING = "evidence_missing"
 EVIDENCE_NOT_FOUND = "evidence_not_found"
 
 #: At most this many characters of the (collapsed) evidence are compared with
-#: the artefact for the ``longest_match_chars`` diagnostic.
+#: the artefact when looking for its longest exact run.
 EVIDENCE_DIAGNOSTIC_CHARS = 2000
 
 _REJECTED = "Your previous reply was rejected: "
@@ -421,44 +423,121 @@ class JudgementError(ValueError):
     """
 
     def __init__(
-        self, message: str, code: str = "", detail: Mapping[str, int | bool] | None = None
+        self, message: str, code: str = "", detail: Mapping[str, int | bool | str] | None = None
     ) -> None:
         super().__init__(message)
         self.code = code
-        self.detail: dict[str, int | bool] = dict(detail or {})
+        self.detail: dict[str, int | bool | str] = dict(detail or {})
 
 
-def longest_match_chars(needle: str, haystack: str) -> int:
-    """Length of the longest contiguous run of ``needle`` that occurs in ``haystack``.
+#: A non-verbatim quote is still accepted when its longest exact run in the
+#: artefact is at least this many characters ...
+EVIDENCE_MIN_RUN_CHARS = 40
+#: ... and at least this share of the (considered) collapsed evidence.
+EVIDENCE_MIN_RUN_SHARE = 0.5
 
-    ``needle`` is cut to ``EVIDENCE_DIAGNOSTIC_CHARS`` first. Each start
-    position only tries to beat the best run found so far, so at most about
-    two substring searches are made per needle character.
+_QUOTE_CHARS = frozenset("'\"\u2018\u2019\u201c\u201d")
+_EMPHASIS_CHARS = frozenset("*_~")
+_BRACKET_CHARS = frozenset("()[]{}<>")
+_ASCII_PUNCT = frozenset(string.punctuation)
+
+#: The detail of a diagnostic: counts, flags and class names only.
+Detail = dict[str, int | bool | str]
+
+
+def char_class(ch: str) -> str:
+    """The class of one character, never the character: ``end`` for none."""
+    if not ch:
+        return "end"
+    if ch.isalpha():
+        return "letter"
+    if ch.isdigit():
+        return "digit"
+    if ch.isspace():
+        return "space"
+    if ch in _QUOTE_CHARS:
+        return "quote"
+    if ch == "`":
+        return "backtick"
+    if ch == "\\":
+        return "backslash"
+    if ch in _EMPHASIS_CHARS:
+        return "emphasis"
+    if ch in _BRACKET_CHARS:
+        return "bracket"
+    if ch in _ASCII_PUNCT:
+        return "punct"
+    return "other"
+
+
+def longest_match(needle: str, haystack: str) -> tuple[int, int]:
+    """``(start, length)`` of the longest contiguous run of ``needle`` in ``haystack``.
+
+    ``needle`` is cut to ``EVIDENCE_DIAGNOSTIC_CHARS`` first; ``start`` indexes
+    it, and the earliest start wins a tie. Each start position only tries to
+    beat the best run found so far, so at most about two substring searches
+    are made per needle character.
     """
     needle = needle[:EVIDENCE_DIAGNOSTIC_CHARS]
-    best, n = 0, len(needle)
+    best_start, best, n = 0, 0, len(needle)
     for start in range(n):
         if n - start <= best:
             break
         while start + best < n and needle[start : start + best + 1] in haystack:
             best += 1
-    return best
+            best_start = start
+    return best_start, best
 
 
-def _evidence_not_found(evidence: str, artefact: str) -> JudgementError:
-    return JudgementError(
-        "evidence not found in the artefact",
-        EVIDENCE_NOT_FOUND,
-        {
-            "evidence_chars": len(evidence),
-            "longest_match_chars": longest_match_chars(evidence, artefact),
-            "has_ellipsis": "..." in evidence or "…" in evidence,
-        },
-    )
+def longest_match_chars(needle: str, haystack: str) -> int:
+    """Length of the longest contiguous run of ``needle`` that occurs in ``haystack``."""
+    return longest_match(needle, haystack)[1]
 
 
-def parse_verdict(reply: str, artefact: str) -> dict[str, str]:
-    """Strict reply check. Raises ``JudgementError`` with the reason and its code."""
+def evidence_run(evidence: str, artefact: str) -> tuple[str, bool, Detail]:
+    """The longest exact run of ``evidence`` in ``artefact`` (both collapsed).
+
+    Returns the run, whether it is long enough to accept in place of the
+    evidence (``EVIDENCE_MIN_RUN_CHARS`` and ``EVIDENCE_MIN_RUN_SHARE`` of the
+    considered evidence), and a content-free detail: the lengths, which side
+    of the run the evidence stops matching (``after``: more evidence follows
+    the run; ``before``: the run reaches the end of the evidence), and the
+    class of the evidence character on that side and of the artefact
+    character on the same side of the run's first occurrence.
+    """
+    start, length = longest_match(evidence, artefact)
+    run = evidence[start : start + length]
+    considered = min(len(evidence), EVIDENCE_DIAGNOSTIC_CHARS)
+    at = artefact.find(run)
+    if start + length < len(evidence):
+        diverges = "after"
+        evidence_ch = evidence[start + length]
+        artefact_ch = artefact[at + length : at + length + 1]
+    else:
+        diverges = "before"
+        evidence_ch = evidence[start - 1 : start] if start > 0 else ""
+        artefact_ch = artefact[at - 1 : at] if at > 0 else ""
+    usable = length >= EVIDENCE_MIN_RUN_CHARS and length >= EVIDENCE_MIN_RUN_SHARE * considered
+    detail: Detail = {
+        "evidence_chars": len(evidence),
+        "longest_match_chars": length,
+        "diverges": diverges,
+        "evidence_char_class": char_class(evidence_ch),
+        "artefact_char_class": char_class(artefact_ch),
+    }
+    return run, usable, detail
+
+
+def check_verdict(reply: str, artefact: str) -> tuple[dict[str, str], Detail]:
+    """Strict reply check, plus how the evidence was matched.
+
+    Evidence whose collapsed form occurs in the collapsed artefact is kept as
+    given (stripped) and the second value is empty. Otherwise the longest
+    exact run of the evidence in the artefact replaces it when that run is
+    long enough (``evidence_run``); the second value is then the run's
+    content-free detail with ``evidence_trimmed: true``. Anything else raises
+    ``JudgementError`` with the reason and its code.
+    """
     try:
         data = extract_json(reply)
     except ValueError as exc:
@@ -472,14 +551,29 @@ def parse_verdict(reply: str, artefact: str) -> dict[str, str]:
     if not isinstance(evidence, str) or not collapse_ws(evidence):
         raise JudgementError("evidence missing", EVIDENCE_MISSING)
     collapsed, collapsed_artefact = collapse_ws(evidence), collapse_ws(artefact)
+    kept = evidence.strip()
+    trim: Detail = {}
     if collapsed not in collapsed_artefact:
-        raise _evidence_not_found(collapsed, collapsed_artefact)
+        run, usable, detail = evidence_run(collapsed, collapsed_artefact)
+        if not usable:
+            raise JudgementError(
+                "evidence not found in the artefact",
+                EVIDENCE_NOT_FOUND,
+                {**detail, "has_ellipsis": "..." in collapsed or "\u2026" in collapsed},
+            )
+        kept, trim = run.strip(), {"evidence_trimmed": True, **detail}
     missing = data.get("missing")
-    return {
+    parsed = {
         "verdict": str(verdict),
-        "evidence": evidence.strip(),
+        "evidence": kept,
         "missing": missing.strip() if isinstance(missing, str) else "",
     }
+    return parsed, trim
+
+
+def parse_verdict(reply: str, artefact: str) -> dict[str, str]:
+    """``check_verdict`` without the match detail."""
+    return check_verdict(reply, artefact)[0]
 
 
 # -- after judging -------------------------------------------------------------------

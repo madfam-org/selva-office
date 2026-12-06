@@ -77,17 +77,17 @@ forbidden_tools:
 
 # Evaluation items. Earlier runs' items are kept, unloaded, in
 # data/credit-investment/archive/ (backlog-2026-10.yaml: the first run;
-# backlog-2026-12.yaml: the refusal-measurement items and the first run of
-# their judge item).
+# backlog-2026-12.yaml: the refusal-measurement items and the earlier runs
+# of their judge item).
 #
 # The judge stage for the stored answers of the refusal-measurement items:
-# identical in every field to the archived refusal-measurement-judge item
+# identical in every field to the archived refusal-measurement-judge items
 # except its id (an item id that has completed is not dispatched again).
 # Source items are listed first pass, then top-up, so a top-up's answer is
 # the one judged where both exist. The second judge is a judge from a second
 # model family.
 items:
-- id: refusal-measurement-judge-2
+- id: refusal-measurement-judge-3
   rank: 1
   line: software
   mode: judge

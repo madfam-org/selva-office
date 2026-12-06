@@ -80,9 +80,10 @@ REFUSAL_TIERS = ("haiku", "sonnet")
 TOPUP_ARTEFACTS = ("integration-test", "property-test", "code-review")
 
 
-#: The judge item's first run, archived; the live item is the same under a new id.
-ARCHIVED_JUDGE_ID = "refusal-measurement-judge"
-LIVE_JUDGE_ID = "refusal-measurement-judge-2"
+#: The judge item's earlier runs, archived in run order; the live item is the
+#: same item under a new id.
+ARCHIVED_JUDGE_IDS = ("refusal-measurement-judge", "refusal-measurement-judge-2")
+LIVE_JUDGE_ID = "refusal-measurement-judge-3"
 
 
 def _refusal_item_ids() -> list[str]:
@@ -94,19 +95,22 @@ def _refusal_item_ids() -> list[str]:
 def _refusal_archive(mode: str) -> list[BacklogItem]:
     """The refusal archive's items of one mode, read by the real parser.
 
-    The archive records two stages, the generate items and the judge item's
-    first run, each budgeted on its own, so each stage is parsed on its own.
+    The generate items were budgeted as one stage, so they are parsed
+    together. Each archived judge item is one run budgeted on its own, so each
+    is parsed alone: archiving a later rerun never trips the share check.
     """
     doc = yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8"))
     raw = [i for i in doc["items"] if i.get("mode") == mode]
     assert raw, mode
+    if mode == "judge":
+        return [item for r in raw for item in parse_backlog({**doc, "items": [r]})]
     return parse_backlog({**doc, "items": raw})
 
 
-def test_refusal_archive_holds_the_generate_items_and_the_first_judge_run() -> None:
+def test_refusal_archive_holds_the_generate_items_and_the_judge_runs() -> None:
     doc = yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8"))
     assert {i["mode"] for i in doc["items"]} == {"generate", "judge"}
-    assert [i.id for i in _refusal_archive("judge")] == [ARCHIVED_JUDGE_ID]
+    assert tuple(i.id for i in _refusal_archive("judge")) == ARCHIVED_JUDGE_IDS
     assert len(_refusal_archive("generate")) == 12
 
 
@@ -230,16 +234,18 @@ def test_live_backlog_holds_the_refusal_measurement_judge_item() -> None:
     assert cfg.controls_wording in {p[2] for p in parts}
 
 
-def test_live_judge_item_is_the_archived_one_under_a_new_id() -> None:
+def test_live_judge_item_is_the_archived_ones_under_a_new_id() -> None:
     def raw_items(path: Path) -> dict[str, dict[str, Any]]:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         return {str(i["id"]): i for i in doc["items"]}
 
-    archived = raw_items(REFUSAL_ARCHIVE)[ARCHIVED_JUDGE_ID]
-    live = raw_items(BACKLOG)[LIVE_JUDGE_ID]
-    assert {k: v for k, v in archived.items() if k != "id"} == {
-        k: v for k, v in live.items() if k != "id"
-    }
+    def without_id(raw: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in raw.items() if k != "id"}
+
+    archive = raw_items(REFUSAL_ARCHIVE)
+    live = without_id(raw_items(BACKLOG)[LIVE_JUDGE_ID])
+    for judge_id in ARCHIVED_JUDGE_IDS:
+        assert without_id(archive[judge_id]) == live, judge_id
 
 
 def test_archived_first_run_backlog_still_parses_and_is_not_loaded() -> None:

@@ -41,10 +41,10 @@ from .credit_autopilot_judge_steps import (
     JudgeSpec,
     PlannedCase,
     StoredAnswer,
+    check_verdict,
     control_scores,
     corrective_prompt,
     judge_prompt,
-    parse_verdict,
     plan_cases,
     select_answers,
     select_for_person,
@@ -302,7 +302,8 @@ async def judge_with_retry(
     prompt; the note never repeats the reply or the artefact, and the latest
     rejection's note stays on later attempts. Each stored attempt carries its
     cap and outcome; an invalid one also carries the reason code and, for
-    evidence not found, counts and a flag only.
+    evidence not found, counts, flags and character classes only; an ok one
+    whose evidence was trimmed to its longest exact run says so the same way.
     """
     usage: dict[str, int] = {}
     cost = 0.0
@@ -328,7 +329,7 @@ async def judge_with_retry(
             max_tokens = cap * 2
             continue
         try:
-            parsed = parse_verdict(out["content"], artefact)
+            parsed, trim = check_verdict(out["content"], artefact)
         except JudgementError as exc:
             reason = str(exc)
             note_code = exc.code
@@ -336,7 +337,9 @@ async def judge_with_retry(
                 {"max_tokens": max_tokens, "outcome": "invalid", "reason": exc.code, **exc.detail}
             )
             continue
-        attempts.append({"max_tokens": max_tokens, "outcome": "ok"})
+        # A trimmed acceptance is marked on the attempt only (counts, flags and
+        # character classes); the judgement keeps its usual fields.
+        attempts.append({"max_tokens": max_tokens, "outcome": "ok", **trim})
         return {
             "judge_id": judge.id,
             "provider": judge.provider,
