@@ -244,11 +244,19 @@ All routes require an administrator of the caller's own organization
 
 ## Backlog contents and archive
 
-The live backlog now holds evaluation items: the same requests run on one
-pinned model tier per item, with identical objective, deliverable and
+The live backlog holds one judge item, `refusal-measurement-judge`: the judge
+stage for the stored answers of the refusal-measurement items. Its
+`source_items` list the first-pass items, then their top-ups, so a top-up's
+answer is the one judged where both exist.
+
+The refusal-measurement items themselves are finished and archived at
+`data/credit-investment/archive/backlog-2026-12.yaml`: the same requests run on
+one pinned model tier per item, with identical objective, deliverable and
 acceptance, so the only variable is the wording in each target's brief.
 Top-up items (`<source id>-topup`) rerun only the three artefacts that need
-long answers (integration tests, property tests, code reviews) with a higher output cap.
+long answers (integration tests, property tests, code reviews) with a higher
+output cap. A judge item reads stored answers by item id, so its sources need
+not be in the live file.
 
 The first run's items are archived at
 `data/credit-investment/archive/backlog-2026-10.yaml`. Archived items are not
