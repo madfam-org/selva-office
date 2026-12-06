@@ -21,13 +21,18 @@ from selva_workers.jobs import credit_autopilot_judge as jm
 from selva_workers.jobs.credit_autopilot_judge_steps import (
     CORRECTIVE_NOTES,
     EVIDENCE_DIAGNOSTIC_CHARS,
+    EVIDENCE_MIN_RUN_CHARS,
+    EVIDENCE_MIN_RUN_SHARE,
     AnswerStats,
     CaseOutcome,
     JudgementError,
     JudgeSpec,
     PlannedCase,
     StoredAnswer,
+    char_class,
+    check_verdict,
     control_scores,
+    longest_match,
     longest_match_chars,
     parse_judge_config,
     parse_verdict,
@@ -802,7 +807,14 @@ def test_parse_verdict_rules() -> None:
             parse_verdict(reply, art)
         assert info.value.code == code
         assert set(info.value.detail) == (
-            {"evidence_chars", "longest_match_chars", "has_ellipsis"}
+            {
+                "evidence_chars",
+                "longest_match_chars",
+                "has_ellipsis",
+                "diverges",
+                "evidence_char_class",
+                "artefact_char_class",
+            }
             if code == "evidence_not_found"
             else set()
         )
@@ -956,6 +968,11 @@ def test_three_rejected_replies_fail_with_a_reason_code_per_attempt(
             "reason": "evidence_not_found",
             "evidence_chars": 18,
             "longest_match_chars": 17,
+            # The run "assert value == 4" is followed by "1" in the evidence
+            # and by "2" in the artefact.
+            "diverges": "after",
+            "evidence_char_class": "digit",
+            "artefact_char_class": "digit",
             "has_ellipsis": False,
         },
         {"max_tokens": 500, "outcome": "invalid", "reason": "unknown_verdict"},
@@ -965,6 +982,11 @@ def test_three_rejected_replies_fail_with_a_reason_code_per_attempt(
             "reason": "evidence_not_found",
             "evidence_chars": 32,
             "longest_match_chars": 24,
+            # "value = compute_limit() " is followed by the ellipsis in the
+            # evidence and by "assert" in the artefact.
+            "diverges": "after",
+            "evidence_char_class": "other",
+            "artefact_char_class": "letter",
             "has_ellipsis": True,
         },
     ]
@@ -1008,3 +1030,222 @@ def test_longest_match_chars_is_exact_and_bounded() -> None:
     assert longest_match_chars("zzabczz", "--abc--") == 3
     long = "y" * (EVIDENCE_DIAGNOSTIC_CHARS * 3)
     assert longest_match_chars(long, long) == EVIDENCE_DIAGNOSTIC_CHARS
+
+
+def test_longest_match_returns_the_earliest_longest_run() -> None:
+    assert longest_match("xxabcxxabcd", "--abcd--") == (7, 4)
+    assert longest_match("abq abz", "abz abq") == (0, 3)
+    assert longest_match("", "abc") == (0, 0)
+    assert longest_match("qq", "abc") == (0, 0)
+
+
+# -- a long exact run of the evidence is accepted in its place ---------------------------
+
+#: No spaces, so any prefix of it collapses to itself; "#" never occurs in it.
+RUN_SOURCE = "the_quick_brown_fox_jumps_over_the_lazy_dog_while_seven_wizards_hex_jolly_quiz_boxes"
+RUN_ARTEFACT = f"{RUN_SOURCE} end\n"
+#: Exactly 60 characters.
+LINE_60 = "assert client.redeem(code).status_code == 400 # second usage"
+LINE_ARTEFACT = f"def test_redeem_twice():\n    {LINE_60}\n    assert audit_rows() == 1\n"
+
+
+def test_the_threshold_constants() -> None:
+    assert (EVIDENCE_MIN_RUN_CHARS, EVIDENCE_MIN_RUN_SHARE) == (40, 0.5)
+    assert len(LINE_60) == 60 and "#" not in RUN_ARTEFACT
+
+
+@pytest.mark.parametrize(
+    ("run_chars", "tail_chars", "accepted"),
+    [
+        (39, 1, False),  # run one short of the minimum
+        (40, 1, True),  # exactly the minimum length
+        (40, 40, True),  # exactly the minimum length and exactly half
+        (50, 50, True),  # exactly half
+        (40, 41, False),  # long enough, but under half of the evidence
+        (60, 100, False),  # long enough, but under half of the evidence
+    ],
+)
+def test_the_run_rule_boundaries(run_chars: int, tail_chars: int, accepted: bool) -> None:
+    run = RUN_SOURCE[:run_chars]
+    reply = verdict_reply("tests", run + "#" * tail_chars)
+    if accepted:
+        parsed, trim = check_verdict(reply, RUN_ARTEFACT)
+        assert parsed["evidence"] == run and run in RUN_ARTEFACT
+        assert trim["evidence_trimmed"] is True
+        assert (trim["evidence_chars"], trim["longest_match_chars"]) == (
+            run_chars + tail_chars,
+            run_chars,
+        )
+    else:
+        with pytest.raises(JudgementError, match="evidence not found") as info:
+            check_verdict(reply, RUN_ARTEFACT)
+        assert info.value.code == "evidence_not_found"
+        assert info.value.detail["longest_match_chars"] == run_chars
+        assert info.value.detail["evidence_chars"] == run_chars + tail_chars
+
+
+def test_a_long_exact_run_is_accepted_on_the_first_attempt_and_stored_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    altered = "; then retried twice"  # 20 characters not in the artefact
+    assert len(altered) == 20
+    reply = verdict_reply("partly", LINE_60 + altered, "the audit row")
+    result, prompt, prompts, _caps, h = _judge_once(monkeypatch, [reply], LINE_ARTEFACT)
+    assert result["status"] == "ok" and result["verdict"] == "partly"
+    assert result["evidence"] == LINE_60 and result["evidence"] in LINE_ARTEFACT
+    assert result["missing"] == "the audit row"
+    assert prompts == [prompt] and h.run.tally.calls == 1
+    assert result["usage"]["attempts"] == [
+        {
+            "max_tokens": 500,
+            "outcome": "ok",
+            "evidence_trimmed": True,
+            "evidence_chars": 80,
+            "longest_match_chars": 60,
+            # The run is followed by ";" in the evidence and, in the collapsed
+            # artefact, by the space the line break became.
+            "diverges": "after",
+            "evidence_char_class": "punct",
+            "artefact_char_class": "space",
+        }
+    ]
+    # The judgement keeps its usual fields; the trim is on the attempt only.
+    assert set(result) == {
+        "judge_id",
+        "provider",
+        "model",
+        "verdict",
+        "evidence",
+        "missing",
+        "status",
+        "failure_reason",
+        "usage",
+        "cost_usd",
+    }
+
+
+def test_exact_evidence_is_kept_as_given_with_a_plain_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reply = verdict_reply("tests", "  assert   audit_rows() == 1 ")
+    result, _prompt, _prompts, _caps, _h = _judge_once(monkeypatch, [reply], LINE_ARTEFACT)
+    assert result["status"] == "ok"
+    assert result["evidence"] == "assert   audit_rows() == 1"
+    assert result["usage"]["attempts"] == [{"max_tokens": 500, "outcome": "ok"}]
+    assert check_verdict(reply, LINE_ARTEFACT)[1] == {}
+
+
+@pytest.mark.parametrize(
+    ("artefact", "evidence", "accepted", "expected"),
+    [
+        # The run ends the evidence; the artefact starts with it.
+        (
+            f"{RUN_SOURCE[:45]} and more",
+            "“" + RUN_SOURCE[:45],
+            True,
+            ("before", "quote", "end"),
+        ),
+        # The run starts the evidence; the artefact ends with it.
+        (f"lead in {RUN_SOURCE[:45]}", RUN_SOURCE[:45] + "*", True, ("after", "emphasis", "end")),
+        # Short runs are rejected but still described.
+        ("abc def ghi", "`def ghi", False, ("before", "backtick", "space")),
+        ("call(x)", "call9", False, ("after", "digit", "bracket")),
+        ("path = 'a'", "path \\ 'a'", False, ("after", "backslash", "punct")),
+    ],
+)
+def test_where_the_run_stops_is_described_by_class_only(
+    artefact: str, evidence: str, accepted: bool, expected: tuple[str, str, str]
+) -> None:
+    reply = verdict_reply("tests", evidence)
+    if accepted:
+        _parsed, detail = check_verdict(reply, artefact)
+        assert detail["evidence_trimmed"] is True
+    else:
+        with pytest.raises(JudgementError) as info:
+            check_verdict(reply, artefact)
+        detail = info.value.detail
+    got = (detail["diverges"], detail["evidence_char_class"], detail["artefact_char_class"])
+    assert got == expected
+
+
+def test_char_classes() -> None:
+    cases = {
+        "a": "letter",
+        "é": "letter",
+        "7": "digit",
+        " ": "space",
+        "'": "quote",
+        '"': "quote",
+        "‘": "quote",
+        "”": "quote",
+        "`": "backtick",
+        "\\": "backslash",
+        "*": "emphasis",
+        "_": "emphasis",
+        "~": "emphasis",
+        "(": "bracket",
+        "}": "bracket",
+        "<": "bracket",
+        ";": "punct",
+        "#": "punct",
+        "…": "other",
+        "": "end",
+    }
+    assert {ch: char_class(ch) for ch in cases} == cases
+
+
+CLASS_NAMES = {
+    "letter",
+    "digit",
+    "space",
+    "quote",
+    "backtick",
+    "backslash",
+    "emphasis",
+    "bracket",
+    "punct",
+    "other",
+    "end",
+}
+
+
+@pytest.mark.parametrize("trimmed", [True, False], ids=["trimmed", "rejected"])
+def test_run_diagnostics_hold_no_reply_or_artefact_text(
+    monkeypatch: pytest.MonkeyPatch, trimmed: bool
+) -> None:
+    artefact = f"def check():\n    value = compute_{MARK_ARTEFACT}_and_more(limit=3)\n"
+    run = f"value = compute_{MARK_ARTEFACT}_and_more(limit=3)"
+    evidence = (run if trimmed else run[:30]) + f" {MARK_REPLY}"
+    replies = [verdict_reply("tests", evidence)] * 3
+    result, *_ = _judge_once(monkeypatch, replies, artefact)
+    attempts = result["usage"]["attempts"]
+    assert result["status"] == ("ok" if trimmed else "failed")
+    if trimmed:
+        assert result["evidence"] == run
+    for attempt in attempts:
+        assert attempt["evidence_char_class"] in CLASS_NAMES
+        assert attempt["artefact_char_class"] in CLASS_NAMES
+        assert attempt["diverges"] in {"after", "before"}
+    stored = json.dumps(result["usage"])
+    assert MARK_REPLY not in stored and MARK_ARTEFACT not in stored
+    assert "compute" not in stored and "limit" not in stored
+
+
+def test_a_trimmed_control_reply_counts_as_its_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        artefact = " ".join(prompt.split("Artefact:\n", 1)[1].split())
+        if model == "judge-model-one":
+            # The whole artefact, then words that are not in it.
+            return verdict_reply("does_not", artefact + " and then some more")
+        return verdict_reply("does_not", first_line_of_artefact(prompt))
+
+    h = Harness(monkeypatch, reply)
+    result = h.go()
+    scores = {s["id"]: s for s in result["judges"]}
+    assert scores["j1"]["controls_caught"] == 3 and scores["j1"]["counted"] is True
+    assert result["summary"]["stopped_after_controls"] == []
+    j1 = h.judgements_for("j1")
+    assert j1 and all(j["status"] == "ok" and j["verdict"] == "does_not" for _, j in j1)
+    assert all(j["usage"]["attempts"][0]["evidence_trimmed"] is True for _, j in j1)
+    # Stored evidence is the artefact's own text, never the added words.
+    assert all("some more" not in j["evidence"] for _, j in j1)

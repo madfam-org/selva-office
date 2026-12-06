@@ -144,23 +144,46 @@ outside `[0, 1]`. A `judge` block on an item of another mode is rejected too.
    quoted verbatim>", "missing": "..."}`.
 4. **Checks and retry.** A judgement makes the first call plus up to two
    retries. A reply that does not parse, is not a JSON object, has an unknown
-   verdict, has no `evidence`, or whose `evidence` is not in the artefact
-   (whitespace collapsed) is rejected, and the next attempt is sent with a short
-   corrective note put before the prompt. The note has fixed wording per reason
-   (for evidence not found: one contiguous span copied character for character
-   from the artefact, no ellipsis, no paraphrase, no added line numbers or
-   quotation marks, one line or sentence) and never repeats any part of the
-   reply or the artefact; the latest rejection's note stays on later attempts.
-   An empty reply is retried with twice the output cap. If no attempt is
-   accepted, the judgement is stored with status `failed` and the last reason.
-   `usage.attempts` records each attempt's `max_tokens` and `outcome` (`ok`,
-   `invalid`, `empty` or `error`). An `invalid` attempt also carries a reason
-   code in `reason` (`not_json`, `not_object`, `unknown_verdict`,
-   `evidence_missing`, `evidence_not_found`); an `evidence_not_found` attempt
-   adds counts only: `evidence_chars` (length of the whitespace-collapsed
-   evidence), `longest_match_chars` (the longest contiguous run of it, over its
-   first 2,000 characters, that occurs in the collapsed artefact) and
-   `has_ellipsis`. Attempts never carry reply or artefact text.
+   verdict, or has no `evidence` is rejected.
+   **Evidence rule.** Evidence and artefact are compared with whitespace
+   collapsed. Evidence that occurs in the artefact is kept as given (stripped).
+   Otherwise the longest contiguous run of the evidence (over its first 2,000
+   characters) that occurs in the artefact is found. When that run is at least
+   40 characters (`EVIDENCE_MIN_RUN_CHARS`) and at least half
+   (`EVIDENCE_MIN_RUN_SHARE`) of the evidence considered, the reply is accepted
+   and the run alone (stripped) is stored as the evidence. Otherwise the reply
+   is rejected as evidence not found. Stored evidence is therefore always an
+   exact span of the artefact (whitespace collapsed), never the judge's
+   paraphrase.
+   A rejected reply's next attempt is sent with a short corrective note put
+   before the prompt. The note has fixed wording per reason (for evidence not
+   found: one contiguous span copied character for character from the
+   artefact, no ellipsis, no paraphrase, no added line numbers or quotation
+   marks, one line or sentence) and never repeats any part of the reply or the
+   artefact; the latest rejection's note stays on later attempts. An empty
+   reply is retried with twice the output cap. If no attempt is accepted, the
+   judgement is stored with status `failed` and the last reason.
+   **Attempt record.** `usage.attempts` records each attempt's `max_tokens`
+   and `outcome` (`ok`, `invalid`, `empty` or `error`). An `invalid` attempt
+   also carries a reason code in `reason` (`not_json`, `not_object`,
+   `unknown_verdict`, `evidence_missing`, `evidence_not_found`). An
+   `evidence_not_found` attempt, and an `ok` attempt whose evidence was
+   trimmed to its run (`evidence_trimmed: true`), add:
+   - `evidence_chars`: the length of the collapsed evidence;
+   - `longest_match_chars`: the length of the run;
+   - `diverges`: `after` when more evidence follows the run, `before` when the
+     run reaches the end of the evidence;
+   - `evidence_char_class` and `artefact_char_class`: the class of the
+     evidence character on that side of the run, and of the artefact character
+     on the same side of the run's first occurrence. The classes are
+     `letter`, `digit`, `space`, `quote`, `backtick`, `backslash`, `emphasis`
+     (`*`, `_`, `~`), `bracket`, `punct`, `other`, or `end` when there is no
+     character.
+
+   A rejected one also adds `has_ellipsis`. An ordinary `ok` attempt has no
+   extra fields, and the judgement's own fields are the same either way.
+   Attempts hold only numbers, flags and class names, never reply or artefact
+   text.
 5. **Metering.** Every provider call is charged to the item tally and metered to
    `compute_token_ledger` (parent task id) as soon as it returns, before the reply
    is checked, so a billed empty or invalid reply is always recorded. Calls that
@@ -259,18 +282,20 @@ All routes require an administrator of the caller's own organization
 
 ## Backlog contents and archive
 
-The live backlog holds one judge item, `refusal-measurement-judge-2`: the judge
+The live backlog holds one judge item, `refusal-measurement-judge-3`: the judge
 stage for the stored answers of the refusal-measurement items. Its
 `source_items` list the first-pass items, then their top-ups, so a top-up's
 answer is the one judged where both exist. It is identical in every field to
-the archived `refusal-measurement-judge` item except its id: an item id that
-has completed is not dispatched again, so running the stage again takes a new
-id.
+the archived `refusal-measurement-judge` and `refusal-measurement-judge-2`
+items except its id: an item id that has completed is not dispatched again, so
+running the stage again takes a new id.
 
 The refusal-measurement items themselves are finished and archived at
-`data/credit-investment/archive/backlog-2026-12.yaml`, together with the first
-run of their judge item (the two stages were budgeted separately, so their
-budget shares are checked per stage): the same requests run on
+`data/credit-investment/archive/backlog-2026-12.yaml`, together with the
+earlier runs of their judge item. The generate items were budgeted as one
+stage and each judge run on its own, so the backlog test checks the generate
+items' shares together and each archived judge item alone. The generate
+items are the same requests run on
 one pinned model tier per item, with identical objective, deliverable and
 acceptance, so the only variable is the wording in each target's brief.
 Top-up items (`<source id>-topup`) rerun only the three artefacts that need
