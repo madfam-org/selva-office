@@ -209,7 +209,7 @@ def test_live_backlog_holds_the_refusal_measurement_judge_item() -> None:
     assert sum(i.budget_share for i in items) <= 1.0
     [it] = items
     assert it.mode == "judge" and it.line == "software" and it.tiers == ()
-    assert (it.max_output_tokens, it.parallel, it.budget_share) == (2000, 2, 0.375)
+    assert (it.max_output_tokens, it.parallel, it.budget_share) == (2000, 2, 0.25)
     assert it.depends_on == ()  # its sources are archived, so no depends_on
     cfg = it.judge
     assert cfg is not None
@@ -239,8 +239,10 @@ def test_live_judge_item_is_the_archived_ones_under_a_new_id() -> None:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         return {str(i["id"]): i for i in doc["items"]}
 
+    # The id always differs; the budget share may, since a later run of the
+    # stage is sized to what the earlier ones left.
     def without_id(raw: dict[str, Any]) -> dict[str, Any]:
-        return {k: v for k, v in raw.items() if k != "id"}
+        return {k: v for k, v in raw.items() if k not in ("id", "budget_share")}
 
     archive = raw_items(REFUSAL_ARCHIVE)
     live = without_id(raw_items(BACKLOG)[LIVE_JUDGE_ID])
