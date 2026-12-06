@@ -85,22 +85,22 @@ commonLabels:
 # observed in a ready production ReplicaSet after the newer audit-derived
 # digest failed to pull.
 images:
-- digest: sha256:7b2a9c691e7d309777436bb89ed23c9aad3e6670a8f26a986e69d20133ffb8e1
+- digest: sha256:2736a8d8866996de6f69d5216ffca35fc0292ec49611d9053506a5b39aebbdb2
   name: ghcr.io/madfam-org/selva-admin
   newName: ghcr.io/madfam-org/selva-admin
-- digest: sha256:0d4abc38507fbe2e82e471de202c89c6238e0d31ce8c457555349acab7125480
+- digest: sha256:1a442e48cbad9f130a35cb76edae7da034ceae773dcb25be5f1984716848610c
   name: ghcr.io/madfam-org/selva-colyseus
   newName: ghcr.io/madfam-org/selva-colyseus
-- digest: sha256:e88f78a2f7f90d87ad464b98e4f4b1195434f5a2a94689a2fc92b0fbd613606a
+- digest: sha256:cf5bbde0b1cfa33525c475607cfcaf9789af4fcdc11f98d5aa0345f348b84688
   name: ghcr.io/madfam-org/selva-gateway
   newName: ghcr.io/madfam-org/selva-gateway
-- digest: sha256:402f3ef5ad822549d2f5edd755fc33ae44c23909795ecd5c8d00d4f86430be85
+- digest: sha256:c4cf8d593fb4dc48560d10f9c3f867016e63512a7fe6206c52814a989c6b41e1
   name: ghcr.io/madfam-org/selva-inference-gateway
   newName: ghcr.io/madfam-org/selva-inference-gateway
-- digest: sha256:df69551e9b04ca924f06b0b1be448a83b317c2233c711bb1b5edfe3111405eb0
+- digest: sha256:22be436ffc46b6c9c45bf6b76301e6333398bafc4131009c9de72b8daf923dea
   name: ghcr.io/madfam-org/selva-nexus-api
   newName: ghcr.io/madfam-org/selva-nexus-api
-- digest: sha256:ffb58cbe4ba9ac0f049abd2788d23ed921df3e5de8682e39e59aa587e0a7d0d6
+- digest: sha256:9663cb85b66ede11f07a6a55336b349122eaefb978726d7b63a314c1c8b5b2ff
   name: ghcr.io/madfam-org/selva-office-ui
   newName: ghcr.io/madfam-org/selva-office-ui
 - digest: sha256:dd556984da21d6769a38c789a1f548c8491a9cc77bd625143e6d203f07ecaceb
