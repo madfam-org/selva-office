@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,7 +18,12 @@ def test_test_command_has_no_shell_operators() -> None:
 
     assert not any(ch in TEST_COMMAND for ch in _FORBIDDEN_RAW_COMMAND_CHARS)
     assert "cd " not in TEST_COMMAND
-    assert TEST_COMMAND.split()[:3] == ["python", "-m", "pytest"]
+
+
+def test_test_command_uses_the_worker_interpreter() -> None:
+    from selva_workers.graphs.coding import TEST_COMMAND
+
+    assert shlex.split(TEST_COMMAND)[:3] == [sys.executable, "-m", "pytest"]
 
 
 def _worktree_with_passing_test(tmp_path: Path) -> Path:
@@ -27,11 +33,19 @@ def _worktree_with_passing_test(tmp_path: Path) -> Path:
     return worktree
 
 
-def _python_first_on_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Make ``python`` on PATH the interpreter running this suite (it has pytest)."""
+def _wrong_python_first_on_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Put a ``python`` first on PATH that always fails.
+
+    The test command must not depend on which ``python`` the child's PATH
+    resolves to, so these tests pass only if it names the worker's own
+    interpreter.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "python").symlink_to(sys.executable)
+    for name in ("python", "python3"):
+        fake = bin_dir / name
+        fake.write_text("#!/bin/sh\necho 'wrong interpreter' >&2\nexit 3\n")
+        fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
 
 
@@ -42,7 +56,7 @@ async def test_bash_tool_accepts_and_runs_test_command_in_worktree(
     from selva_workers.graphs.coding import TEST_COMMAND
 
     worktree = _worktree_with_passing_test(tmp_path)
-    _python_first_on_path(monkeypatch, tmp_path)
+    _wrong_python_first_on_path(monkeypatch, tmp_path)
 
     result = await BashTool(allowed_cwd=str(worktree), timeout_seconds=120).execute(
         f"{TEST_COMMAND} -p no:cacheprovider"
@@ -56,7 +70,7 @@ def test_test_node_runs_pytest_in_worktree(tmp_path: Path, monkeypatch: pytest.M
     import selva_workers.graphs.coding as coding
 
     worktree = _worktree_with_passing_test(tmp_path)
-    _python_first_on_path(monkeypatch, tmp_path)
+    _wrong_python_first_on_path(monkeypatch, tmp_path)
     tool = BashTool(timeout_seconds=120)
 
     with (

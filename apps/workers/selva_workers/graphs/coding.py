@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json as _json
 import logging
+import shlex
+import sys
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
@@ -29,8 +31,11 @@ logger = logging.getLogger(__name__)
 _bash_tool = BashTool()
 
 # The test node's command. It runs in the worktree via BashTool's working
-# directory, so it carries no ``cd`` or shell operators.
-TEST_COMMAND = "python -m pytest --tb=short -q"
+# directory, so it carries no ``cd`` or shell operators. It names the
+# interpreter running this worker rather than whatever ``python`` comes first
+# on the child's PATH, so the tests run with the same interpreter and
+# installed packages as the worker itself.
+TEST_COMMAND = f"{shlex.quote(sys.executable)} -m pytest --tb=short -q"
 
 
 # -- State --------------------------------------------------------------------
