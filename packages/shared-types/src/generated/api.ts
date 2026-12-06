@@ -4330,7 +4330,7 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description Every judge run of the caller's organization, newest first.
+         * @description Every judge run of the reviewed organization, newest first.
          */
         get: operations["list_runs_api_v1_evals_runs_get"];
         put?: never;

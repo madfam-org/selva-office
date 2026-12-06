@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import uuid
 from pathlib import Path
@@ -156,6 +157,7 @@ async def seed(
                 payload={"result": {"content": ARTEFACT}},
             )
         )
+        await db.flush()  # parents before children where foreign keys are enforced
         case_id = uuid.uuid4()
         s.case[name] = case_id
         db.add(
@@ -177,6 +179,7 @@ async def seed(
                 state=state,
             )
         )
+        await db.flush()
         if state == "judged":
             db.add(_judgement(case_id, "j1", v1, org))
             db.add(_judgement(case_id, "j2", v2, org))
@@ -583,6 +586,7 @@ async def seed_stopped_after_controls(db: AsyncSession) -> Seeded:
                 payload={"result": {"content": ARTEFACT}},
             )
         )
+        await db.flush()  # parents before children where foreign keys are enforced
         case_id = uuid.uuid4()
         s.case[name] = case_id
         db.add(
@@ -604,6 +608,7 @@ async def seed_stopped_after_controls(db: AsyncSession) -> Seeded:
                 state=state,
             )
         )
+        await db.flush()
         if state == "judged":
             db.add(_judgement(case_id, "j1", v1, ORG))
             db.add(_judgement(case_id, "j2", v2, ORG))
@@ -665,6 +670,278 @@ async def test_a_run_stopped_after_the_controls_is_complete_and_has_a_result(
     # The judges split on the controls; with no ruling, those have no final verdict.
     assert cases[str(s.case["ctl1"])]["verdicts"] == {"j1": "does_not", "j2": "tests"}
     assert cases[str(s.case["ctl1"])]["final"] is None
+
+
+# -- platform administrator -----------------------------------------------------------------------
+
+# The organization the credit autopilot writes under, and the Janua organization
+# a platform administrator's token names instead (an invented UUID).
+PLATFORM_ORG = "platform-org"
+ADMIN_TOKEN_ORG = "5b0e3c1a-7d2f-4e8b-9a61-0c4f2d7e9b13"
+PLATFORM_ADMIN = {
+    "sub": "platform-admin",
+    "roles": [],
+    "org_id": ADMIN_TOKEN_ORG,
+    "is_admin": True,
+    "org_roles": [],
+}
+
+
+@pytest.fixture()
+def platform_org(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv("PLATFORM_ORG_ID", PLATFORM_ORG)
+    return PLATFORM_ORG
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_reviews_the_platform_organization(
+    client: httpx.AsyncClient, db_session: AsyncSession, platform_org: str
+) -> None:
+    platform = await seed(db_session, org=platform_org)
+    own = await seed(db_session, org=ADMIN_TOKEN_ORG)
+    _as(PLATFORM_ADMIN)
+
+    runs = (await client.get("/api/v1/evals/runs")).json()["runs"]
+    assert [r["id"] for r in runs] == [str(platform.run)]
+    assert (await client.get(f"{base(platform)}/queue")).status_code == 200
+    case = await client.get(f"{base(platform)}/cases/{platform.case['dis1']}")
+    assert case.status_code == 200 and case.json()["ruling"] is None
+    # The token's own organization is not what these routes act on.
+    assert (await client.get(f"{base(own)}/queue")).status_code == 404
+
+    resp = await rule(client, platform, "dis1", "partly")
+    assert resp.status_code == 200
+    assert resp.json()["ruling"]["verdict"] == "partly"
+    [stored] = (
+        (
+            await db_session.execute(
+                select(EvalRuling).where(EvalRuling.case_id == platform.case["dis1"])
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert (stored.org_id, stored.ruled_by, stored.verdict) == (
+        platform_org,
+        "platform-admin",
+        "partly",
+    )
+
+
+@pytest.mark.asyncio
+async def test_org_admin_still_sees_only_its_own_organization(
+    client: httpx.AsyncClient, db_session: AsyncSession, platform_org: str
+) -> None:
+    platform = await seed(db_session, org=platform_org)
+    own = await seed(db_session, org=ORG)
+    _as(OWNER)
+    runs = (await client.get("/api/v1/evals/runs")).json()["runs"]
+    assert [r["id"] for r in runs] == [str(own.run)]
+    assert (await client.get(f"{base(platform)}/queue")).status_code == 404
+    assert (await client.get(f"{base(platform)}/cases/{platform.case['dis1']}")).status_code == 404
+    assert (await rule(client, platform, "dis1", "tests")).status_code == 404
+    assert (await client.get(f"{base(platform)}/result")).status_code == 404
+    assert (await db_session.execute(select(EvalRuling))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_keeps_its_own_organization_without_a_platform_org(
+    client: httpx.AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PLATFORM_ORG_ID", raising=False)
+    platform = await seed(db_session, org=PLATFORM_ORG)
+    own = await seed(db_session, org=ADMIN_TOKEN_ORG)
+    _as(PLATFORM_ADMIN)
+    runs = (await client.get("/api/v1/evals/runs")).json()["runs"]
+    assert [r["id"] for r in runs] == [str(own.run)]
+    assert (await client.get(f"{base(platform)}/queue")).status_code == 404
+    assert (await rule(client, platform, "dis1", "tests")).status_code == 404
+    assert (await rule(client, own, "dis1", "tests")).status_code == 200
+    [stored] = (await db_session.execute(select(EvalRuling))).scalars().all()
+    assert stored.org_id == ADMIN_TOKEN_ORG
+
+
+@pytest.mark.asyncio
+async def test_non_admin_is_refused_with_a_platform_org_set(
+    client: httpx.AsyncClient, db_session: AsyncSession, platform_org: str
+) -> None:
+    platform = await seed(db_session, org=platform_org)
+    member_of_platform = {**MEMBER, "org_id": platform_org}
+    for user in (MEMBER, member_of_platform, {**WORKER, "org_id": platform_org}):
+        _as(user)
+        assert (await client.get("/api/v1/evals/runs")).status_code == 403, user["sub"]
+        assert (await client.get(f"{base(platform)}/queue")).status_code == 403, user["sub"]
+        assert (await rule(client, platform, "dis1", "tests")).status_code == 403, user["sub"]
+    assert (await db_session.execute(select(EvalRuling))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user", "expected"),
+    [(PLATFORM_ADMIN, PLATFORM_ORG), (OWNER, ORG)],
+    ids=["platform-admin", "org-admin"],
+)
+async def test_session_is_opened_under_the_resolved_organization(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    platform_org: str,
+    user: dict[str, Any],
+    expected: str,
+) -> None:
+    """``get_db`` copies ``org_id_var`` into ``app.current_org_id`` when it opens
+    the session; the org it sees there must already be the resolved one."""
+    from nexus_api.database import async_session_factory, get_db
+    from nexus_api.main import app
+    from nexus_api.middleware.security import org_id_var
+
+    await seed(db_session, org=platform_org)
+    seen: list[str] = []
+
+    async def _recording_get_db() -> Any:
+        seen.append(org_id_var.get())
+        async with async_session_factory() as session:
+            yield session
+            await session.commit()
+
+    app.dependency_overrides[get_db] = _recording_get_db
+    _as(user)
+    assert (await client.get("/api/v1/evals/runs")).status_code == 200
+    assert seen == [expected]
+
+
+def _migration_0043() -> Any:
+    versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    spec = importlib.util.spec_from_file_location(
+        "_m0043", versions / "0043_add_eval_judge_tables.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_PG_URL = os.environ.get("SELVA_RLS_TEST_DATABASE_URL", "")
+
+# Migration 0028's strict policy on swarm_tasks, verbatim (as in
+# test_platform_rls_reads.py); the eval tables get theirs from migration 0043.
+_SWARM_TASKS_POLICY = (
+    "CREATE POLICY tenant_isolation_swarm_tasks ON swarm_tasks FOR ALL "
+    "USING (current_setting('app.current_org_id', true) = 'platform' "
+    "OR org_id = current_setting('app.current_org_id', true)) "
+    "WITH CHECK (current_setting('app.current_org_id', true) = 'platform' "
+    "OR org_id = current_setting('app.current_org_id', true))"
+)
+
+
+@pytest.mark.skipif(not _PG_URL, reason="SELVA_RLS_TEST_DATABASE_URL not set")
+@pytest.mark.asyncio
+async def test_platform_admin_under_forced_rls_on_postgres(
+    client: httpx.AsyncClient, platform_org: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real ``get_db`` on Postgres, as a role that neither owns the tables
+    nor bypasses RLS: the platform administrator's requests read and write the
+    platform organization's rows through FORCEd policies.
+
+    Creates its own schema and login role and drops both.
+    """
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import text
+    from sqlalchemy.engine import Connection, make_url
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from nexus_api import database
+    from nexus_api.database import Base, get_db
+    from nexus_api.main import app
+    from nexus_api.models import Workflow
+
+    pg = make_url(_PG_URL).set(drivername="postgresql+asyncpg")
+    suffix = uuid.uuid4().hex[:12]
+    schema = role = f"evalsrls_{suffix}"
+    password = uuid.uuid4().hex
+    in_schema = {"server_settings": {"search_path": schema}}
+    migration = _migration_0043()
+    # The migration grants the runtime roles on ``public.<table>``; this test's
+    # tables live in its own schema and its own role gets its grants below.
+    monkeypatch.setattr(migration, "_APP_ROLES", ())
+
+    def _tables(conn: Connection) -> None:
+        Base.metadata.create_all(conn, tables=[Workflow.__table__, SwarmTask.__table__])
+        conn.execute(text("ALTER TABLE swarm_tasks ENABLE ROW LEVEL SECURITY"))
+        conn.execute(text(_SWARM_TASKS_POLICY))
+        conn.execute(text("ALTER TABLE swarm_tasks FORCE ROW LEVEL SECURITY"))
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade()  # eval tables, strict policies, FORCE
+
+    bootstrap = create_async_engine(pg, poolclass=NullPool)
+    try:
+        async with bootstrap.begin() as conn:
+            await conn.execute(text(f"CREATE SCHEMA {schema}"))
+            await conn.execute(
+                text(f"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS")
+            )
+        owner = create_async_engine(pg, poolclass=NullPool, connect_args=in_schema)
+        app_engine = create_async_engine(
+            pg.set(username=role, password=password), poolclass=NullPool, connect_args=in_schema
+        )
+        try:
+            async with owner.begin() as conn:
+                await conn.run_sync(_tables)
+                await conn.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {role}"))
+                for table in ("swarm_tasks", "eval_cases", "eval_judgements"):
+                    await conn.execute(
+                        text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO {role}")
+                    )
+                await conn.execute(text(f"GRANT SELECT, INSERT ON eval_rulings TO {role}"))
+                owns = (
+                    await conn.execute(
+                        text(
+                            "SELECT count(*) FROM pg_tables WHERE schemaname = :s "
+                            "AND tableowner = :r"
+                        ),
+                        {"s": schema, "r": role},
+                    )
+                ).scalar_one()
+                assert owns == 0  # the app role owns nothing
+
+            seeder = async_sessionmaker(owner, class_=AsyncSession, expire_on_commit=False)
+            async with seeder() as db:
+                platform = await seed(db, org=platform_org)
+                own = await seed(db, org=ADMIN_TOKEN_ORG)
+
+            factory = async_sessionmaker(app_engine, class_=AsyncSession, expire_on_commit=False)
+            monkeypatch.setattr(database, "get_session_factory", lambda: factory)
+            app.dependency_overrides.pop(get_db, None)  # the real get_db, on Postgres
+
+            # Under the token's own organization the platform rows are invisible.
+            async with database.tenant_session(ADMIN_TOKEN_ORG) as db:
+                seen = (await db.execute(text("SELECT DISTINCT org_id FROM eval_cases"))).scalars()
+                assert list(seen) == [ADMIN_TOKEN_ORG]
+
+            _as(PLATFORM_ADMIN)
+            runs = (await client.get("/api/v1/evals/runs")).json()["runs"]
+            assert [r["id"] for r in runs] == [str(platform.run)]
+            assert runs[0]["cases_total"] == 7
+            case = await client.get(f"{base(platform)}/cases/{platform.case['dis1']}")
+            assert case.status_code == 200
+            assert (await client.get(f"{base(own)}/queue")).status_code == 404
+            resp = await rule(client, platform, "dis1", "tests")
+            assert resp.status_code == 200, resp.text
+
+            async with owner.connect() as conn:
+                stored = (
+                    await conn.execute(text("SELECT org_id, ruled_by FROM eval_rulings"))
+                ).all()
+            assert [tuple(r) for r in stored] == [(platform_org, "platform-admin")]
+        finally:
+            await app_engine.dispose()
+            await owner.dispose()
+    finally:
+        async with bootstrap.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            await conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
+        await bootstrap.dispose()
 
 
 # -- the worker writes what the API reads ---------------------------------------------------------

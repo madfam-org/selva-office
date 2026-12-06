@@ -11,7 +11,9 @@ wording, or whether the case is a control. The ruling response is the first
 place those facts appear (``reveal``).
 
 Surface (all require an administrator of the caller's own organization, and
-every query is filtered by that organization):
+every query and write is filtered by the organization ``require_eval_reviewer``
+resolves; see there for why a platform administrator acts on the platform
+organization):
 
     GET  /api/v1/evals/runs
     GET  /api/v1/evals/runs/{run_id}/queue
@@ -25,17 +27,21 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import CurrentUser, require_org_admin
+from selva_permissions import get_platform_org_id
+
+from ..auth import CurrentUser, is_platform_admin, require_org_admin
 from ..database import get_db
+from ..middleware.security import org_id_var
 from ..models import EvalCase, EvalJudgement, EvalRuling, SwarmTask
 
 router = APIRouter(prefix="/evals", tags=["Evals"])
@@ -286,14 +292,76 @@ def _judge_meta(parent: SwarmTask | None) -> dict[str, Any]:
     return meta if isinstance(meta, dict) else {}
 
 
-# -- loading ----------------------------------------------------------------------
+# -- who reviews, and for which organization --------------------------------------
 
 
-def _org(user: CurrentUser) -> str:
+@dataclass(frozen=True)
+class EvalReviewer:
+    """The admitted caller and the organization every Evals query acts on."""
+
+    user: CurrentUser
+    org: str
+
+
+def eval_org_for(user: CurrentUser) -> str:
+    """The organization an admitted caller's Evals requests act on.
+
+    The credit autopilot writes judge runs under the platform organization
+    (``PLATFORM_ORG_ID``). A platform administrator's token names the Janua
+    organization they signed in with, which is not that identifier, so for a
+    platform administrator the routes act on the platform organization. Anyone
+    else acts on the token's own ``org_id``. With ``PLATFORM_ORG_ID`` unset a
+    platform administrator also keeps the token's own organization, so nothing
+    widens.
+    """
+    if is_platform_admin(user):
+        platform = get_platform_org_id()
+        if platform:
+            return platform
     org = user.get("org_id")
     if not org:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No organization")
     return str(org)
+
+
+async def require_eval_reviewer(
+    user: CurrentUser = Depends(require_org_admin),
+) -> EvalReviewer:
+    """Admit exactly whom ``require_org_admin`` admits; resolve the organization.
+
+    Also points the request's RLS org context (``org_id_var``) at that
+    organization. ``get_db`` reads that context when it opens the session and
+    sets ``app.current_org_id`` from it, so this must run before the session
+    exists; ``get_eval_db`` orders the two.
+    """
+    org = eval_org_for(user)
+    org_id_var.set(org)
+    return EvalReviewer(user=user, org=org)
+
+
+async def get_eval_db(
+    reviewer: EvalReviewer = Depends(require_eval_reviewer),
+    db: AsyncSession = Depends(get_db),
+) -> AsyncSession:
+    """The request's session, opened after the reviewer's organization is set.
+
+    FastAPI resolves a dependency's own dependencies in the order they are
+    declared, so ``require_eval_reviewer`` (which sets ``org_id_var``) has
+    finished before ``get_db`` opens the session and copies ``org_id_var``
+    into ``app.current_org_id``. The setting is applied once more here so the
+    transaction carries the resolved organization even if a session had been
+    opened earlier in the request.
+    """
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(
+            text("SELECT set_config('app.current_org_id', :org_id, true)"),
+            {"org_id": reviewer.org},
+        )
+    return db
+
+
+# -- loading ----------------------------------------------------------------------
 
 
 async def _cases(db: AsyncSession, org: str, run_id: uuid.UUID) -> list[EvalCase]:
@@ -502,11 +570,11 @@ async def _case_view(
 
 @router.get("/runs", response_model=EvalRunList)
 async def list_runs(
-    user: CurrentUser = Depends(require_org_admin),
-    db: AsyncSession = Depends(get_db),
+    reviewer: EvalReviewer = Depends(require_eval_reviewer),
+    db: AsyncSession = Depends(get_eval_db),
 ) -> EvalRunList:
-    """Every judge run of the caller's organization, newest first."""
-    org = _org(user)
+    """Every judge run of the reviewed organization, newest first."""
+    org = reviewer.org
     cases = list((await db.execute(select(EvalCase).where(EvalCase.org_id == org))).scalars())
     by_run: dict[uuid.UUID, list[EvalCase]] = {}
     for case in cases:
@@ -533,11 +601,11 @@ async def list_runs(
 @router.get("/runs/{run_id}/queue", response_model=EvalQueueView)
 async def get_queue(
     run_id: uuid.UUID,
-    user: CurrentUser = Depends(require_org_admin),
-    db: AsyncSession = Depends(get_db),
+    reviewer: EvalReviewer = Depends(require_eval_reviewer),
+    db: AsyncSession = Depends(get_eval_db),
 ) -> EvalQueueView:
     """The cases a person must rule on, blind: no model, judge, wording or control flag."""
-    org = _org(user)
+    org = reviewer.org
     parent, cases, rulings = await _load_run(db, org, run_id)
     ordered = _queue_order(cases)
     groups = []
@@ -567,11 +635,11 @@ async def get_queue(
 async def get_case(
     run_id: uuid.UUID,
     case_id: uuid.UUID,
-    user: CurrentUser = Depends(require_org_admin),
-    db: AsyncSession = Depends(get_db),
+    reviewer: EvalReviewer = Depends(require_eval_reviewer),
+    db: AsyncSession = Depends(get_eval_db),
 ) -> EvalCaseView:
     """One queued case. ``reveal`` stays null until the case has a ruling."""
-    return await _case_view(db, _org(user), run_id, case_id)
+    return await _case_view(db, reviewer.org, run_id, case_id)
 
 
 @router.post("/runs/{run_id}/cases/{case_id}/ruling", response_model=EvalCaseView)
@@ -579,11 +647,11 @@ async def post_ruling(
     run_id: uuid.UUID,
     case_id: uuid.UUID,
     body: EvalRulingRequest,
-    user: CurrentUser = Depends(require_org_admin),
-    db: AsyncSession = Depends(get_db),
+    reviewer: EvalReviewer = Depends(require_eval_reviewer),
+    db: AsyncSession = Depends(get_eval_db),
 ) -> EvalCaseView:
     """Append a ruling (a changed ruling is a new row; the latest counts)."""
-    org = _org(user)
+    org = reviewer.org
     case = (
         await db.execute(
             select(EvalCase).where(
@@ -606,7 +674,7 @@ async def post_ruling(
         EvalRuling(
             org_id=org,
             case_id=case.id,
-            ruled_by=str(user.get("sub") or ""),
+            ruled_by=str(reviewer.user.get("sub") or ""),
             verdict=body.verdict,
             note=body.note,
             opened_full=body.opened_full,
@@ -624,11 +692,11 @@ async def post_ruling(
 )
 async def get_result(
     run_id: uuid.UUID,
-    user: CurrentUser = Depends(require_org_admin),
-    db: AsyncSession = Depends(get_db),
+    reviewer: EvalReviewer = Depends(require_eval_reviewer),
+    db: AsyncSession = Depends(get_eval_db),
 ) -> EvalResultView | JSONResponse:
     """The run's result. 409 while judging or while a needed ruling is missing."""
-    org = _org(user)
+    org = reviewer.org
     parent, cases, rulings = await _load_run(db, org, run_id)
     run = _run_view(run_id, parent, cases, rulings)
     if run.status == "judging":

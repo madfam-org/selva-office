@@ -252,6 +252,16 @@ Tenant tables with strict, forced RLS like the other tenant tables:
 All routes require an administrator of the caller's own organization
 (`require_org_admin`) and filter every query by that organization.
 
+A platform administrator (`is_platform_admin`) reviews the platform
+organization's runs instead (`PLATFORM_ORG_ID`): the autopilot writes every
+judge run under that organization, while a person's access token names the
+organization they signed in with. The router's `require_eval_reviewer`
+dependency resolves that organization and sets the request's RLS org context to
+it before `get_db` opens the session, so the FORCEd policies on the eval tables
+admit its rows; every query and ruling uses it. Anyone else keeps the token's
+own organization, and with `PLATFORM_ORG_ID` unset a platform administrator
+does too.
+
 - `GET /runs`: runs with `status` `judging` | `needs_review` | `complete` and counts.
 - `GET /runs/{run_id}/queue`: the `disagree` and `audit` groups, in that order,
   each ordered by property id, kind id, case id. Blind.
