@@ -100,7 +100,7 @@ images:
 - digest: sha256:df69551e9b04ca924f06b0b1be448a83b317c2233c711bb1b5edfe3111405eb0
   name: ghcr.io/madfam-org/selva-nexus-api
   newName: ghcr.io/madfam-org/selva-nexus-api
-- digest: sha256:23c84ad1bbcd7931493abb6633531717d35f8ee1caf84c06d6edeffa2580a0de
+- digest: sha256:ffb58cbe4ba9ac0f049abd2788d23ed921df3e5de8682e39e59aa587e0a7d0d6
   name: ghcr.io/madfam-org/selva-office-ui
   newName: ghcr.io/madfam-org/selva-office-ui
 - digest: sha256:dd556984da21d6769a38c789a1f548c8491a9cc77bd625143e6d203f07ecaceb
