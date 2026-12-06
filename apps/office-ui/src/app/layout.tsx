@@ -52,7 +52,7 @@ export default function RootLayout({
         {/* Stamp the resolved day/night theme before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-screen font-sans pb-8">
+      <body className="min-h-screen font-sans">
         <ServiceWorkerRegistrar />
         <Suspense>
           <PostHogProvider>
