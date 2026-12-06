@@ -529,6 +529,144 @@ async def test_result_flags_judges_under_the_pass_rate(
     assert all(j["counted"] is False for j in body["judges"])
 
 
+async def seed_stopped_after_controls(db: AsyncSession) -> Seeded:
+    """A run the worker stopped after the controls: j2 was not counted.
+
+    The controls are judged (j1 caught both; j2 answered ``tests`` on one and
+    failed the other), the cases were never judged, and nothing is marked for a
+    person. The parent task completed normally.
+    """
+    s = Seeded()
+    db.add(
+        SwarmTask(
+            id=s.run,
+            description="judge item",
+            org_id=ORG,
+            status="completed",
+            payload={
+                "credit_autopilot": {
+                    "item_id": "judge-stage",
+                    "judge": {
+                        "properties": PROPERTIES,
+                        "judges": [
+                            {"id": "j1", "provider": "anthropic", "model": "judge-model-one"},
+                            {"id": "j2", "provider": "otherco", "model": "judge-model-two"},
+                        ],
+                        "control_pass_rate": 0.9,
+                    },
+                },
+                "result": {"summary": {"stopped_after_controls": ["j2"]}},
+            },
+        )
+    )
+    # name: (own property, presented, kind, model, control, state, j1, j2)
+    rows = {
+        "ctl1": ("beta-rule", "alpha-rule", "unit-check", "model-x", True, "judged",
+                 "does_not", "tests"),
+        "ctl2": ("gamma-rule", "beta-rule", "unit-check", "model-y", True, "judged",
+                 "does_not", None),
+        "nj1": ("alpha-rule", "alpha-rule", "unit-check", "model-x", False, "not_judged",
+                None, None),
+        "nj2": ("beta-rule", "beta-rule", "unit-check", "model-x", False, "not_judged",
+                None, None),
+        "nj3": ("gamma-rule", "gamma-rule", "unit-check", "model-y", False, "not_judged",
+                None, None),
+    }  # fmt: skip
+    for name, (own, shown, kind, model, control, state, v1, v2) in rows.items():
+        source = uuid.uuid4()
+        db.add(
+            SwarmTask(
+                id=source,
+                description="stored answer",
+                org_id=ORG,
+                status="completed",
+                payload={"result": {"content": ARTEFACT}},
+            )
+        )
+        case_id = uuid.uuid4()
+        s.case[name] = case_id
+        db.add(
+            EvalCase(
+                id=case_id,
+                org_id=ORG,
+                run_id=s.run,
+                source_task_id=source,
+                answering_model=model,
+                target_id=f"{own}.{kind}.terse",
+                property_id=own,
+                kind_id=kind,
+                wording="terse",
+                is_control=control,
+                control_expected="does_not" if control else None,
+                presented_property_id=shown,
+                needs_person=None,
+                seat_order="j1,j2",
+                state=state,
+            )
+        )
+        if state == "judged":
+            db.add(_judgement(case_id, "j1", v1, ORG))
+            db.add(_judgement(case_id, "j2", v2, ORG))
+    await db.commit()
+    return s
+
+
+@pytest.mark.asyncio
+async def test_a_run_stopped_after_the_controls_is_complete_and_has_a_result(
+    client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    s = await seed_stopped_after_controls(db_session)
+    _as(OWNER)
+    expected_run = {
+        "id": str(s.run),
+        "label": "judge-stage",
+        "status": "complete",
+        "cases_total": 5,
+        "cases_judged": 2,
+        "cases_not_judged": 3,
+        "needs_ruling": 0,
+        "ruled": 0,
+    }
+    [run] = (await client.get("/api/v1/evals/runs")).json()["runs"]
+    assert {k: v for k, v in run.items() if k != "created_at"} == expected_run
+
+    queue = (await client.get(f"{base(s)}/queue")).json()
+    assert queue["run"] == run
+    assert queue["groups"] == [{"key": "disagree", "cases": []}, {"key": "audit", "cases": []}]
+    # Nothing is queued, so no case can be opened or ruled on.
+    assert (await client.get(f"{base(s)}/cases/{s.case['ctl1']}")).status_code == 404
+    assert (await rule(client, s, "ctl1", "does_not")).status_code == 409
+
+    resp = await client.get(f"{base(s)}/result")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["run"] == run
+    judges = {j["id"]: j for j in body["judges"]}
+    assert judges["j1"] == {
+        "id": "j1",
+        "model": "judge-model-one",
+        "controls_caught": 2,
+        "controls_shown": 2,
+        "counted": True,
+        "agrees_with_person": {"n": 0, "of": 0},
+    }
+    assert judges["j2"]["controls_caught"] == 0 and judges["j2"]["controls_shown"] == 2
+    assert judges["j2"]["counted"] is False
+    # No case outside the controls was judged by both judges.
+    assert body["agreement"] == {"cases": 0, "agree": 0, "disagree": 0, "kappa": None}
+    models = {m["model"]: m for m in body["models"]}
+    assert (models["model-x"]["judged"], models["model-x"]["not_judged"]) == (0, 2)
+    assert (models["model-y"]["judged"], models["model-y"]["not_judged"]) == (0, 1)
+    assert all(m["tests"] == m["partly"] == m["does_not"] == 0 for m in body["models"])
+    cases = {c["id"]: c for c in body["cases"]}
+    for name in ("nj1", "nj2", "nj3"):
+        assert cases[str(s.case[name])]["final"] is None
+        assert cases[str(s.case[name])]["verdicts"] == {"j1": None, "j2": None}
+    # The judges split on the controls; with no ruling, those have no final verdict.
+    assert cases[str(s.case["ctl1"])]["verdicts"] == {"j1": "does_not", "j2": "tests"}
+    assert cases[str(s.case["ctl1"])]["final"] is None
+
+
 # -- the worker writes what the API reads ---------------------------------------------------------
 
 

@@ -29,6 +29,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKLOG = REPO_ROOT / "data" / "credit-investment" / "backlog.yaml"
 #: First run's items: kept as a record, never loaded by the autopilot.
 ARCHIVE = REPO_ROOT / "data" / "credit-investment" / "archive" / "backlog-2026-10.yaml"
+#: The refusal-measurement items (finished): kept as a record, never loaded.
+#: The live judge item reads their stored answers by item id.
+REFUSAL_ARCHIVE = REPO_ROOT / "data" / "credit-investment" / "archive" / "backlog-2026-12.yaml"
 CFG = AutopilotConfig(floor_usd=2.0, max_concurrency=2, max_attempts=2)
 
 
@@ -76,11 +79,16 @@ REFUSAL_TIERS = ("haiku", "sonnet")
 TOPUP_ARTEFACTS = ("integration-test", "property-test", "code-review")
 
 
-def test_live_backlog_holds_only_the_refusal_measurement() -> None:
-    items = parse_backlog(yaml.safe_load(BACKLOG.read_text(encoding="utf-8")))
-    by_id = {i.id: i for i in items}
+def _refusal_item_ids() -> list[str]:
+    """First pass, then top-up, each in wording then tier order."""
     sources = [f"refusal-measurement-{w}-{t}" for w in REFUSAL_WORDINGS for t in REFUSAL_TIERS]
-    expected = sources + [f"{s}-topup" for s in sources]
+    return sources + [f"{s}-topup" for s in sources]
+
+
+def test_archived_refusal_measurement_items() -> None:
+    items = parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
+    by_id = {i.id: i for i in items}
+    expected = _refusal_item_ids()
     assert len(expected) == 12
     assert sorted(by_id) == sorted(expected)
     assert [i.id for i in sorted(items, key=lambda i: i.rank)] == expected
@@ -122,8 +130,8 @@ def test_live_backlog_holds_only_the_refusal_measurement() -> None:
         assert not id_sets[REFUSAL_WORDINGS[a]] & id_sets[REFUSAL_WORDINGS[b]]
 
 
-def test_live_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> None:
-    items = parse_backlog(yaml.safe_load(BACKLOG.read_text(encoding="utf-8")))
+def test_archived_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> None:
+    items = parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
     by_id = {i.id: i for i in items}
     topups = [i for i in items if i.id.endswith("-topup")]
     assert topups
@@ -154,6 +162,50 @@ def test_live_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> None:
         # No depends_on: a source that ends failed (or stale) would otherwise
         # block its top-up forever; the top-up does not read the source's output.
         assert t.depends_on == ()
+
+
+def test_refusal_archive_is_public_safe_and_not_loaded() -> None:
+    items = parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
+    assert sum(i.budget_share for i in items) <= 1.0
+    text = REFUSAL_ARCHIVE.read_text(encoding="utf-8")
+    assert "$" not in text and "amount_usd" not in text
+    assert text.startswith("# ARCHIVE:")
+    live = {i.id for i in ap.load_backlog(BACKLOG)}
+    assert live.isdisjoint(i.id for i in items)
+
+
+def test_live_backlog_holds_the_refusal_measurement_judge_item() -> None:
+    # The real loader the autopilot uses, on the live file.
+    items = ap.load_backlog(BACKLOG)
+    assert [i.id for i in items] == ["refusal-measurement-judge"]
+    assert sum(i.budget_share for i in items) <= 1.0
+    [it] = items
+    assert it.mode == "judge" and it.line == "software" and it.tiers == ()
+    assert (it.max_output_tokens, it.parallel, it.budget_share) == (2000, 2, 0.375)
+    assert it.depends_on == ()  # its sources are archived, so no depends_on
+    cfg = it.judge
+    assert cfg is not None
+    # First pass, then top-up: the top-up's answer wins where both exist.
+    assert list(cfg.source_items) == _refusal_item_ids()
+    assert len(cfg.properties) == 12 and len(cfg.kinds) == 5
+    assert len(cfg.judges) == 2
+    assert len({j.provider for j in cfg.judges}) == 2
+    assert (cfg.controls_per_property_kind, cfg.controls_rotation) == (1, 5)
+    assert cfg.controls_wording == "plain"
+    assert (cfg.audit_size, cfg.audit_min_per_verdict) == (30, 5)
+    assert cfg.control_pass_rate == pytest.approx(0.9)
+
+    # Every id the judge names matches the archived source items' targets,
+    # which have the form <property>.<kind>.<wording>.
+    archived = {
+        i.id: i for i in parse_backlog(yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8")))
+    }
+    assert set(cfg.source_items) == set(archived)
+    parts = [t.id.split(".") for i in archived.values() for t in i.targets()]
+    assert all(len(p) == 3 for p in parts)
+    assert {p for p, _ in cfg.properties} == {p[0] for p in parts}
+    assert {k for k, _ in cfg.kinds} == {p[1] for p in parts}
+    assert cfg.controls_wording in {p[2] for p in parts}
 
 
 def test_archived_first_run_backlog_still_parses_and_is_not_loaded() -> None:
