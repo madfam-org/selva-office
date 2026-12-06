@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SignJWT, decodeJwt, type JWTPayload } from 'jose';
 import { logger } from '@/lib/logger';
+import { redirectToPath } from '@/lib/redirect';
 import { adminRolesFromJanuaClaims } from '@/lib/verify-session';
 import {
   ADMIN_ACCESS_TOKEN_COOKIE,
@@ -30,9 +31,7 @@ function getCallbackUrl(request: NextRequest): string {
 }
 
 function errorRedirect(request: NextRequest, message: string): NextResponse {
-  const loginUrl = new URL('/login', request.url);
-  loginUrl.searchParams.set('error', message);
-  const response = NextResponse.redirect(loginUrl.toString());
+  const response = redirectToPath(`/login?${new URLSearchParams({ error: message })}`);
 
   // Clear OAuth cookies on error
   const clearOptions = { path: '/', maxAge: 0 };
@@ -180,9 +179,8 @@ export async function GET(request: NextRequest) {
     sessionToken = tokenData.access_token;
   }
 
-  // Redirect to the original destination
-  const redirectUrl = new URL(postRedirect, request.url);
-  const response = NextResponse.redirect(redirectUrl.toString());
+  // Redirect to the original destination (relative: see lib/redirect.ts)
+  const response = redirectToPath(postRedirect);
 
   // Set session cookie
   const isProduction = process.env.NODE_ENV === 'production';
