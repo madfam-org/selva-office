@@ -47,6 +47,7 @@ from .routers import (
     crm_webhooks,
     departments,
     dragon_eggs,
+    evals,
     events,
     gateway,
     health,
@@ -287,6 +288,8 @@ def create_app() -> FastAPI:
     app.include_router(infra_autoheal.router, prefix="/api/v1")
     # HITL Confidence (Sprint 1 observe-only) — decisions ledger + dashboard
     app.include_router(hitl_confidence.router, prefix="/api/v1")
+    # Evaluation judge stage: rule on judged cases (tenant administrator only).
+    app.include_router(evals.router, prefix="/api/v1")
     # Native read-only COGS MCP (RFC 0051): POST /mcp, 404 unless SELVA_MCP_ENABLED.
     app.include_router(mcp_router.router)
 

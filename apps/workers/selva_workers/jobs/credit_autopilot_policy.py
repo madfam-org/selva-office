@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .credit_autopilot_judge_steps import JudgeConfig, JudgeConfigError, parse_judge_config
 from .credit_autopilot_steps import Target, targets_for
 
 #: Model id per tier (current Anthropic ids).
@@ -42,7 +43,9 @@ IN_FLIGHT_STATUSES = frozenset({"pending", "queued", "running"})
 DONE_STATUSES = frozenset({"completed"})
 #: Graphs the autopilot may dispatch: read-only (LLM + search) only.
 SAFE_DISPATCH_GRAPHS = frozenset({"research"})
-SUPPORTED_MODES = frozenset({"generate", "dispatch", "benchmark"})
+SUPPORTED_MODES = frozenset({"generate", "dispatch", "benchmark", "judge"})
+#: Tier label for judge items: their models come from ``judge.judges``.
+JUDGE_TIER = "judge"
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,8 @@ class BacklogItem:
     json_min_items: int = 0
     parallel: int = 2
     benchmark: tuple[tuple[str, Any], ...] = ()
+    #: Judge mode only (see credit_autopilot_judge).
+    judge: JudgeConfig | None = None
 
     def targets(self) -> list[Target]:
         return list(self.fanout) or [Target(id=self.id)]
@@ -237,6 +242,20 @@ def choose_tier(
     return tier, "; ".join(reasons)
 
 
+def judge_selection(item: BacklogItem, grant: GrantView, cfg: AutopilotConfig) -> Selection | None:
+    """Judge items have no tier: their models are the configured judges.
+
+    Like the tiered modes, the item is skipped when the remaining budget (minus
+    the floor) cannot cover its share.
+    """
+    if item.judge is None:
+        return None
+    if item.budget_share * grant.ceiling_usd > grant.remaining_usd - cfg.floor_usd:
+        return None
+    models = "+".join(j.model for j in item.judge.judges)
+    return Selection(item=item, tier=JUDGE_TIER, model=models, reason="judge item: fixed judges")
+
+
 def plan_dispatch(
     grant: GrantView,
     items: Sequence[BacklogItem],
@@ -281,6 +300,13 @@ def plan_dispatch(
             if time_short:
                 decision.skipped[item.id] = "time short for a graph run"
                 continue
+        if item.mode == "judge":
+            judge_sel = judge_selection(item, grant, cfg)
+            if judge_sel is None:
+                decision.skipped[item.id] = "remaining cannot cover the judge item"
+                continue
+            decision.selections.append(judge_sel)
+            continue
         choice = choose_tier(item, grant, cfg)
         if choice is None:
             decision.skipped[item.id] = "no allowed tier fits the remaining budget"
@@ -321,8 +347,10 @@ def parse_backlog(data: Any) -> list[BacklogItem]:
         for key in raw:
             if any(word in str(key) for word in ("amount", "usd", "price", "expires")):
                 raise BacklogError(f"{item_id}: key {key!r} not allowed in a public backlog")
+        mode = str(raw.get("mode") or "")
         tiers = tuple(str(t) for t in raw.get("tiers") or [])
-        if not tiers or any(t not in TIER_MODELS for t in tiers):
+        # Judge items name their judges' models instead of tiers.
+        if (mode != "judge" and not tiers) or any(t not in TIER_MODELS for t in tiers):
             raise BacklogError(
                 f"{item_id}: tiers must be a non-empty subset of {list(TIER_MODELS)}"
             )
@@ -334,7 +362,6 @@ def parse_backlog(data: Any) -> list[BacklogItem]:
         if not 0.0 < share <= 1.0:
             raise BacklogError(f"{item_id}: budget_share must be in (0, 1]")
         total_share += share
-        mode = str(raw.get("mode") or "")
         if mode not in SUPPORTED_MODES:
             raise BacklogError(f"{item_id}: mode must be one of {sorted(SUPPORTED_MODES)}")
         try:
@@ -347,6 +374,16 @@ def parse_backlog(data: Any) -> list[BacklogItem]:
         bench = raw.get("benchmark") or {}
         if mode == "benchmark" and not (isinstance(bench, Mapping) and bench.get("source_item")):
             raise BacklogError(f"{item_id}: benchmark mode needs benchmark.source_item")
+        judge: JudgeConfig | None = None
+        if mode == "judge":
+            try:
+                judge = parse_judge_config(raw.get("judge"), item_id)
+            except JudgeConfigError as exc:
+                raise BacklogError(str(exc)) from exc
+            if int(raw.get("max_output_tokens") or 8000) < 1:
+                raise BacklogError(f"{item_id}: max_output_tokens must be positive")
+        elif raw.get("judge") is not None:
+            raise BacklogError(f"{item_id}: 'judge' is only valid with mode judge")
         context = tuple(
             (str(c["repo"]), str(c["path"]))
             for c in raw.get("context") or []
@@ -374,6 +411,7 @@ def parse_backlog(data: Any) -> list[BacklogItem]:
                 json_min_items=int(raw.get("json_min_items") or 0),
                 parallel=max(1, min(6, int(raw.get("parallel") or 2))),
                 benchmark=tuple(sorted(bench.items())) if isinstance(bench, Mapping) else (),
+                judge=judge,
             )
         )
     known = {i.id for i in items}
