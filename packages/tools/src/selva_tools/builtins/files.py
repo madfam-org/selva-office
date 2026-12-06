@@ -3,15 +3,46 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from ..base import BaseTool, ToolResult
 
+#: Setting naming the directory ``file_read`` and ``file_write`` are confined to.
+#: Defaults to the system temp directory.
+FILE_TOOLS_ROOT_ENV = "SELVA_FILE_TOOLS_ROOT"
+
+
+def file_tools_root() -> Path:
+    """Return the resolved workspace root for the file tools."""
+    root = Path(os.environ.get(FILE_TOOLS_ROOT_ENV) or tempfile.gettempdir()).resolve()
+    if root == Path(root.anchor):
+        raise ValueError(f"{FILE_TOOLS_ROOT_ENV} must not be the filesystem root")
+    return root
+
+
+def confine_to_root(path: str) -> Path:
+    """Resolve *path* inside the workspace root, or raise ``PermissionError``.
+
+    Relative paths are taken from the root. Symlinks are resolved before the
+    check, so a link that points outside the root is refused.
+    """
+    if not path:
+        raise ValueError("path is required")
+    root = file_tools_root()
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root):
+        raise PermissionError(f"path is outside the workspace root: {path}")
+    return resolved
+
 
 class FileReadTool(BaseTool):
     name = "file_read"
-    description = "Read the contents of a file at the given path"
+    description = "Read the contents of a file under the workspace root"
 
     def parameters_schema(self) -> dict[str, Any]:
         return {
@@ -31,7 +62,7 @@ class FileReadTool(BaseTool):
         path = kwargs.get("path", "")
         max_lines = kwargs.get("max_lines", 0)
         try:
-            content = Path(path).read_text(encoding="utf-8")
+            content = confine_to_root(path).read_text(encoding="utf-8")
             if max_lines > 0:
                 lines = content.splitlines()[:max_lines]
                 content = "\n".join(lines)
@@ -42,7 +73,7 @@ class FileReadTool(BaseTool):
 
 class FileWriteTool(BaseTool):
     name = "file_write"
-    description = "Write content to a file, creating directories as needed"
+    description = "Write content to a file under the workspace root, creating directories as needed"
 
     def parameters_schema(self) -> dict[str, Any]:
         return {
@@ -64,7 +95,7 @@ class FileWriteTool(BaseTool):
         content = kwargs.get("content", "")
         append = kwargs.get("append", False)
         try:
-            p = Path(path)
+            p = confine_to_root(path)
             p.parent.mkdir(parents=True, exist_ok=True)
             mode = "a" if append else "w"
             p.write_text(content, encoding="utf-8") if not append else p.open(mode).write(content)

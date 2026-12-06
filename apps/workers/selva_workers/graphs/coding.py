@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json as _json
 import logging
+import shlex
+import sys
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
@@ -27,6 +29,13 @@ logger = logging.getLogger(__name__)
 
 # Shared BashTool instance for test execution.
 _bash_tool = BashTool()
+
+# The test node's command. It runs in the worktree via BashTool's working
+# directory, so it carries no ``cd`` or shell operators. It names the
+# interpreter running this worker rather than whatever ``python`` comes first
+# on the child's PATH, so the tests run with the same interpreter and
+# installed packages as the worker itself.
+TEST_COMMAND = f"{shlex.quote(sys.executable)} -m pytest --tb=short -q"
 
 
 # -- State --------------------------------------------------------------------
@@ -393,13 +402,14 @@ def test(state: CodingState) -> CodingState:
     iteration = state.get("iteration", 0)
 
     # -- Attempt real test execution via BashTool -----------------------------
+    # BashTool runs without a shell, so the worktree is set as the working
+    # directory rather than chained into the command.
     worktree_path = state.get("worktree_path")
-    test_cmd = "python -m pytest --tb=short -q"
     if worktree_path:
-        test_cmd = f"cd {worktree_path} && {test_cmd}"
+        _bash_tool.allowed_cwd = worktree_path
 
     try:
-        bash_result = _run_async(_bash_tool.execute(test_cmd))
+        bash_result = _run_async(_bash_tool.execute(TEST_COMMAND))
 
         if bash_result.success:
             # Parse basic pass/fail from pytest output.

@@ -487,6 +487,25 @@ jobs:
         env:
           ENVIRONMENT: development
 
+      # Tool child processes: explicit environment (allowlist + private HOME),
+      # file tools confined to a workspace root, and the coding graph's test
+      # command run with a working directory and the worker's interpreter.
+      # Separate invocations: packages/tools/tests and apps/workers/tests are
+      # both importable as the `tests` package.
+      - name: Tool subprocess environment + file tools root
+        run: |
+          uv run pytest \
+            packages/tools/tests/test_subprocess_env.py \
+            packages/tools/tests/test_file_tools_root.py \
+            -q
+          (cd apps/workers && uv run pytest \
+            tests/test_tool_subprocess_env.py \
+            tests/test_git_credential_isolation.py \
+            tests/test_coding_test_command.py \
+            -q)
+        env:
+          ENVIRONMENT: development
+
       # /api/v1/evals: owner-only, org-isolated, blind until ruled,
       # append-only rulings. Runs on the suite's in-memory SQLite fixtures.
       - name: Evals API (owner-only + org isolation)

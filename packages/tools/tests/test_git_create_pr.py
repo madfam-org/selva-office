@@ -9,7 +9,7 @@ import pytest
 
 
 def _mock_run(queue):
-    async def _call(self, command, *, timeout=30.0, cwd=None):
+    async def _call(self, command, *, timeout=30.0, cwd=None, env=None, allow_sensitive=False):
         if queue:
             return queue.pop(0)
         return {"stdout": "", "stderr": "", "return_code": 0, "success": True}

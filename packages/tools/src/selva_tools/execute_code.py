@@ -14,6 +14,7 @@ from typing import Any
 
 from .base import BaseTool, ToolResult
 from .sandbox import SandboxLevel, ToolSandbox
+from .subprocess_env import build_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,7 @@ class ExecuteCodeTool(BaseTool):
                     *deps_cmd,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=build_subprocess_env(),
                 )
                 await asyncio.wait_for(proc.communicate(), timeout=60.0)
 
@@ -183,6 +185,7 @@ class ExecuteCodeTool(BaseTool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(sandbox.workdir),
+                env=build_subprocess_env(),
             )
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
 

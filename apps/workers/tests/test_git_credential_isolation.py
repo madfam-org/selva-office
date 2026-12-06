@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -12,12 +13,28 @@ from selva_workers.tools.git_tool import GitTool
 
 @pytest.mark.asyncio
 async def test_bash_execute_with_custom_env():
-    """BashTool.execute() merges custom env without polluting os.environ."""
+    """BashTool.execute() hands custom env to the child without polluting os.environ.
+
+    BashTool runs without a shell, so the child reads the variable from its
+    own environment rather than from shell expansion.
+    """
+    tool = BashTool(timeout_seconds=5)
+    result = await tool.execute(
+        f"{sys.executable} -c \"print(__import__('os').environ['MY_TEST_VAR'])\"",
+        env={"MY_TEST_VAR": "hello123"},
+    )
+    assert result.success, result.stderr
+    assert result.stdout.strip() == "hello123"
+    assert "MY_TEST_VAR" not in os.environ
+
+
+@pytest.mark.asyncio
+async def test_bash_execute_does_not_expand_variables():
+    """No shell runs, so ``$NAME`` in the command reaches the program literally."""
     tool = BashTool(timeout_seconds=5)
     result = await tool.execute("echo $MY_TEST_VAR", env={"MY_TEST_VAR": "hello123"})
-    assert result.success
-    assert "hello123" in result.stdout
-    assert "MY_TEST_VAR" not in os.environ
+    assert result.success, result.stderr
+    assert result.stdout.strip() == "$MY_TEST_VAR"
 
 
 @pytest.mark.asyncio
@@ -35,10 +52,12 @@ async def test_create_pr_passes_token_via_env():
     git_tool = GitTool()
 
     captured_env = {}
+    captured_allow = []
 
-    async def mock_execute(command, *, env=None):
+    async def mock_execute(command, *, env=None, allow_sensitive=False):
         if "gh pr create" in command:
             captured_env.update(env or {})
+            captured_allow.append(allow_sensitive)
         return BashResult(command=command, stdout="", stderr="", return_code=0)
 
     git_tool.bash.execute = mock_execute
@@ -52,6 +71,7 @@ async def test_create_pr_passes_token_via_env():
     )
 
     assert captured_env.get("GH_TOKEN") == "ghp_test_token_123"
+    assert captured_allow == [True]
     assert os.environ.get("GH_TOKEN") != "ghp_test_token_123"
 
 
@@ -62,8 +82,9 @@ async def test_create_pr_without_token():
 
     captured_env = {"sentinel": True}
 
-    async def mock_execute(command, *, env=None):
+    async def mock_execute(command, *, env=None, allow_sensitive=False):
         if "gh pr create" in command:
+            assert allow_sensitive is False
             captured_env.clear()
             if env:
                 captured_env.update(env)

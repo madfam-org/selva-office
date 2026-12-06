@@ -161,8 +161,9 @@ class GitTool:
         cmd = (
             f"gh pr create {repo_flag} --head {branch} --title '{safe_title}' --body '{safe_body}'"
         )
+        # gh authenticates with GH_TOKEN; it is the one credential passed on.
         env = {"GH_TOKEN": token} if token else None
-        return await self.bash.execute(cmd, env=env)
+        return await self.bash.execute(cmd, env=env, allow_sensitive=env is not None)
 
     async def create_worktree(self, repo_path: str, branch_name: str) -> str:
         """Create an isolated Git worktree for agent work.
