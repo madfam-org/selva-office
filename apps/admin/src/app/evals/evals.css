@@ -1,0 +1,71 @@
+/* Evals area only. Loaded by app/evals/layout.tsx; every rule is scoped to .evals. */
+
+.evals ::selection {
+  background: #4338ca;
+  color: #fff;
+}
+
+.evals :focus-visible {
+  outline: 2px solid #a5b4fc;
+  outline-offset: 2px;
+}
+
+.evals textarea {
+  caret-color: #a5b4fc;
+}
+
+.evals .scroll-area {
+  scrollbar-width: thin;
+  scrollbar-color: #475569 #0b1120;
+}
+
+.evals a.text-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+/* The bench: on a ruling the three seats unfold in four steps to show names. */
+@keyframes evals-seat-unfold {
+  /* Negative insets keep the stepped border, which is drawn outside the box. */
+  from {
+    clip-path: inset(-6px -6px 100% -6px);
+  }
+  to {
+    clip-path: inset(-6px);
+  }
+}
+
+.evals .seat-revealed {
+  animation: evals-seat-unfold 200ms steps(4, end) both;
+}
+
+.evals .seat-revealed:nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.evals .seat-revealed:nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.evals .pressable {
+  transition: transform 80ms steps(2, end);
+}
+
+.evals .pressable:active:not(:disabled) {
+  transform: translateY(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .evals .seat-revealed {
+    animation: none;
+  }
+
+  .evals .pressable {
+    transition: none;
+  }
+
+  .evals .pressable:active:not(:disabled) {
+    transform: none;
+  }
+}

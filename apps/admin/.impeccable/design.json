@@ -1,0 +1,686 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T00:00:00Z",
+  "title": "Design System: Selva Admin",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Slate Ground",
+        "canonical": "#0f172a",
+        "source": "tailwind slate-900",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "well": {
+        "role": "neutral",
+        "displayName": "Well",
+        "canonical": "#020617",
+        "source": "tailwind slate-950",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Slate Panel",
+        "canonical": "#1e293b",
+        "source": "tailwind slate-800",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#334155",
+        "source": "tailwind slate-700",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "step": {
+        "role": "neutral",
+        "displayName": "Step",
+        "canonical": "#475569",
+        "source": "tailwind slate-600",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#000000",
+        "source": "tailwind black",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#ffffff",
+        "source": "tailwind white",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "text-soft": {
+        "role": "neutral",
+        "displayName": "Soft Text",
+        "canonical": "#e2e8f0",
+        "source": "tailwind slate-200",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Muted Text",
+        "canonical": "#94a3b8",
+        "source": "tailwind slate-400",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "text-faint": {
+        "role": "neutral",
+        "displayName": "Faint Text",
+        "canonical": "#64748b",
+        "source": "tailwind slate-500",
+        "scope": "admin",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "title": {
+        "role": "primary",
+        "displayName": "Title Indigo",
+        "canonical": "#818cf8",
+        "source": "tailwind indigo-400",
+        "scope": "admin",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Accent Indigo",
+        "canonical": "#6366f1",
+        "source": "tailwind indigo-500",
+        "scope": "admin",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "action": {
+        "role": "primary",
+        "displayName": "Action Indigo",
+        "canonical": "#4f46e5",
+        "source": "tailwind indigo-600",
+        "scope": "admin",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "action-deep": {
+        "role": "primary",
+        "displayName": "Deep Action Indigo",
+        "canonical": "#4338ca",
+        "source": "tailwind indigo-700",
+        "scope": "evals",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "shell": {
+        "role": "primary",
+        "displayName": "Shell Indigo",
+        "canonical": "#1e1b4b",
+        "source": "tailwind indigo-950",
+        "scope": "evals",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "selection": {
+        "role": "primary",
+        "displayName": "Selection Indigo",
+        "canonical": "#312e81",
+        "source": "tailwind indigo-900",
+        "scope": "evals",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Soft Indigo",
+        "canonical": "#a5b4fc",
+        "source": "tailwind indigo-300",
+        "scope": "evals",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "accent-pale": {
+        "role": "primary",
+        "displayName": "Pale Indigo",
+        "canonical": "#c7d2fe",
+        "source": "tailwind indigo-200",
+        "scope": "evals",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#e0e7ff"
+        ]
+      },
+      "identifier": {
+        "role": "secondary",
+        "displayName": "Identifier Cyan",
+        "canonical": "#22d3ee",
+        "source": "tailwind cyan-400",
+        "scope": "admin",
+        "tonalRamp": [
+          "#083344",
+          "#164e63",
+          "#155e75",
+          "#0e7490",
+          "#0891b2",
+          "#22d3ee",
+          "#a5f3fc",
+          "#cffafe"
+        ]
+      },
+      "ok": {
+        "role": "tertiary",
+        "displayName": "Emerald",
+        "canonical": "#34d399",
+        "source": "tailwind emerald-400",
+        "scope": "admin",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#065f46",
+          "#047857",
+          "#059669",
+          "#34d399",
+          "#a7f3d0",
+          "#d1fae5"
+        ]
+      },
+      "ok-soft": {
+        "role": "tertiary",
+        "displayName": "Soft Emerald",
+        "canonical": "#6ee7b7",
+        "source": "tailwind emerald-300",
+        "scope": "evals",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#065f46",
+          "#047857",
+          "#059669",
+          "#34d399",
+          "#a7f3d0",
+          "#d1fae5"
+        ]
+      },
+      "warn": {
+        "role": "tertiary",
+        "displayName": "Amber",
+        "canonical": "#fbbf24",
+        "source": "tailwind amber-400",
+        "scope": "admin",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#b45309",
+          "#d97706",
+          "#fbbf24",
+          "#fde68a",
+          "#fef3c7"
+        ]
+      },
+      "warn-soft": {
+        "role": "tertiary",
+        "displayName": "Soft Amber",
+        "canonical": "#fcd34d",
+        "source": "tailwind amber-300",
+        "scope": "evals",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#b45309",
+          "#d97706",
+          "#fbbf24",
+          "#fde68a",
+          "#fef3c7"
+        ]
+      },
+      "bad": {
+        "role": "tertiary",
+        "displayName": "Red",
+        "canonical": "#f87171",
+        "source": "tailwind red-400",
+        "scope": "admin",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#991b1b",
+          "#b91c1c",
+          "#dc2626",
+          "#f87171",
+          "#fecaca",
+          "#fee2e2"
+        ]
+      },
+      "bad-soft": {
+        "role": "tertiary",
+        "displayName": "Soft Red",
+        "canonical": "#fca5a5",
+        "source": "tailwind red-300",
+        "scope": "evals",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#991b1b",
+          "#b91c1c",
+          "#dc2626",
+          "#f87171",
+          "#fecaca",
+          "#fee2e2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "Page h1: uppercase tracked mono in Title Indigo."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Evals only. The claim under review; 1.25rem below 640px."
+      },
+      "subhead": {
+        "displayName": "Subhead",
+        "purpose": "Evals only. Result section headings and empty-state lead lines."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose read at length, max 65 to 70ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase panel and section headings, column heads, button text."
+      },
+      "label-micro": {
+        "displayName": "Micro label",
+        "purpose": "Incumbent stat captions, definition terms, status chips."
+      },
+      "data": {
+        "displayName": "Data",
+        "purpose": "Identifiers, counts, timestamps; tabular figures in Evals."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "The number on a dashboard stat panel."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Evals only. The artefact reader."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pixel-border",
+        "value": "0 0 0 2px #000, 0 0 0 4px #475569, inset 0 0 0 1px rgba(255,255,255,0.08)",
+        "purpose": "Stepped border of panels, cards, inputs, seats and verdict buttons (globals.css)."
+      },
+      {
+        "name": "pixel-border-accent",
+        "value": "0 0 0 2px #000, 0 0 0 4px #6366f1, inset 0 0 0 1px rgba(255,255,255,0.1)",
+        "purpose": "Hover of dashboard navigation cards; resting border of the Evals action (globals.css)."
+      },
+      {
+        "name": "button-ring",
+        "value": "0 0 0 2px #000, inset 0 0 0 1px rgba(255,255,255,0.15)",
+        "purpose": "The shared button from packages/ui."
+      }
+    ],
+    "motion": [
+      {
+        "name": "button-press",
+        "value": "translateY(2px), 100ms, default ease",
+        "purpose": "Pressed state of the shared button."
+      },
+      {
+        "name": "transition-default",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Incumbent hover transitions (row tint, card border, meter width)."
+      },
+      {
+        "name": "pulse",
+        "value": "opacity pulse, 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        "purpose": "Incumbent loading line and the dashboard alert dot."
+      },
+      {
+        "name": "evals-seat-unfold",
+        "value": "clip-path from top edge, 200ms steps(4, end) both; seats 2 and 3 delayed 50ms and 100ms",
+        "purpose": "Evals only. Seats unfold on a ruling made in the visit; never on load; none under reduced motion."
+      },
+      {
+        "name": "evals-press",
+        "value": "translateY(2px), 80ms steps(2, end)",
+        "purpose": "Evals only. Pressed state of actions and verdict buttons; none under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      }
+    ],
+    "focus": [
+      {
+        "name": "evals-focus",
+        "value": "outline: 2px solid #a5b4fc; outline-offset: 2px",
+        "purpose": "Evals only. Every focusable element inside .evals (evals.css)."
+      },
+      {
+        "name": "button-focus",
+        "value": "2px ring in a lighter step of the variant colour, offset 2px",
+        "purpose": "The shared button."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "scope": "admin",
+      "description": "Stat panel with the stepped border: micro label above a mono figure.",
+      "html": "<div class=\"ds-panel\"><p class=\"ds-panel-label\">Departments</p><p class=\"ds-panel-figure\">12</p></div>",
+      "css": ".ds-panel { background: #1e293b; padding: 16px 20px; margin: 4px; box-shadow: 0 0 0 2px #000, 0 0 0 4px #475569, inset 0 0 0 1px rgba(255,255,255,0.08); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; } .ds-panel-label { margin: 0; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; } .ds-panel-figure { margin: 4px 0 0; font-size: 1.5rem; font-weight: 700; color: #818cf8; }"
+    },
+    {
+      "name": "Navigation Card",
+      "kind": "nav",
+      "refersTo": "panel",
+      "scope": "admin",
+      "description": "Dashboard hub card; the border turns accent and the title turns indigo on hover.",
+      "html": "<a class=\"ds-navcard\" href=\"#\"><span class=\"ds-navcard-title\">Evidence</span><span class=\"ds-navcard-desc\">Deployment evidence ledger</span></a>",
+      "css": ".ds-navcard { display: block; background: #1e293b; padding: 16px 20px; margin: 4px; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; box-shadow: 0 0 0 2px #000, 0 0 0 4px #475569, inset 0 0 0 1px rgba(255,255,255,0.08); transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-navcard-title { display: block; font-size: 0.875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #fff; } .ds-navcard-desc { display: block; margin-top: 4px; font-size: 0.75rem; color: #64748b; } .ds-navcard:hover, .ds-navcard:focus-visible { box-shadow: 0 0 0 2px #000, 0 0 0 4px #6366f1, inset 0 0 0 1px rgba(255,255,255,0.1); } .ds-navcard:hover .ds-navcard-title { color: #818cf8; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "scope": "admin",
+      "description": "Shared button from packages/ui, default variant.",
+      "html": "<button class=\"ds-btn-primary\">Save Matrix</button>",
+      "css": ".ds-btn-primary { height: 40px; padding: 8px 20px; border: 0; background: #4f46e5; color: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 0.875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; cursor: pointer; box-shadow: 0 0 0 2px #000, inset 0 0 0 1px rgba(255,255,255,0.15); transition: all 100ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-primary:hover { background: #6366f1; } .ds-btn-primary:active { transform: translateY(2px); } .ds-btn-primary:focus-visible { outline: none; box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px #818cf8; } .ds-btn-primary:disabled { opacity: 0.5; pointer-events: none; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "scope": "admin",
+      "description": "Shared button, outline variant at the small size, for secondary row actions.",
+      "html": "<button class=\"ds-btn-outline\">Reassign</button>",
+      "css": ".ds-btn-outline { height: 32px; padding: 4px 12px; background: transparent; color: #e2e8f0; border: 2px solid #475569; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; cursor: pointer; box-shadow: 0 0 0 2px #000, inset 0 0 0 1px rgba(255,255,255,0.15); transition: all 100ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-outline:hover { background: #1e293b; color: #fff; } .ds-btn-outline:active { transform: translateY(2px); } .ds-btn-outline:focus-visible { outline: none; box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px #94a3b8; }"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "input",
+      "scope": "admin",
+      "description": "Ledger filter field with the stepped border.",
+      "html": "<input class=\"ds-input\" placeholder=\"Filter by run id\" />",
+      "css": ".ds-input { margin: 4px; padding: 8px 12px; border: 0; background: #1e293b; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 0.75rem; box-shadow: 0 0 0 2px #000, 0 0 0 4px #475569, inset 0 0 0 1px rgba(255,255,255,0.08); } .ds-input::placeholder { color: #475569; } .ds-input:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 4px; }"
+    },
+    {
+      "name": "Status Chip",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "scope": "admin",
+      "description": "Ledger status chips: square, 1px border, tinted ground of their own hue.",
+      "html": "<span class=\"ds-chip ds-chip-ok\">passed</span> <span class=\"ds-chip ds-chip-warn\">skipped</span> <span class=\"ds-chip ds-chip-bad\">failed</span>",
+      "css": ".ds-chip { display: inline-block; padding: 2px 8px; border: 1px solid; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 10px; text-transform: uppercase; } .ds-chip-ok { color: #34d399; border-color: rgba(16,185,129,0.4); background: rgba(2,44,34,0.3); } .ds-chip-warn { color: #fbbf24; border-color: rgba(245,158,11,0.4); background: rgba(69,26,3,0.3); } .ds-chip-bad { color: #f87171; border-color: rgba(239,68,68,0.4); background: rgba(69,10,10,0.3); }"
+    },
+    {
+      "name": "Evals Bar",
+      "kind": "nav",
+      "refersTo": "evals-bar",
+      "scope": "evals",
+      "description": "Evals only. The one bar of the area: product name, area, page title, ruled meter.",
+      "html": "<header class=\"ds-evalsbar\"><a class=\"ds-evalsbar-home\" href=\"#\">Selva Admin</a><a class=\"ds-evalsbar-area\" href=\"#\">Evals</a><span class=\"ds-evalsbar-title\">Review</span><span class=\"ds-evalsbar-meter\"><i class=\"ds-on\"></i><i class=\"ds-on\"></i><i class=\"ds-on\"></i><i></i><i></i><i></i><i></i><i></i></span></header>",
+      "css": ".ds-evalsbar { display: flex; align-items: center; gap: 16px; height: 56px; padding: 0 24px; background: #1e1b4b; border-bottom: 2px solid #000; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; text-transform: uppercase; } .ds-evalsbar a { text-decoration: none; } .ds-evalsbar-home { font-size: 0.875rem; font-weight: 700; letter-spacing: 0.1em; color: #a5b4fc; } .ds-evalsbar-area { font-size: 0.75rem; letter-spacing: 0.05em; color: #c7d2fe; } .ds-evalsbar a:hover { color: #fff; } .ds-evalsbar a:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; } .ds-evalsbar-title { font-size: 0.875rem; font-weight: 700; letter-spacing: 0.1em; color: #fff; } .ds-evalsbar-meter { margin-left: auto; display: flex; gap: 2px; } .ds-evalsbar-meter i { width: 6px; height: 10px; background: #3730a3; } .ds-evalsbar-meter i.ds-on { background: #a5b4fc; }"
+    },
+    {
+      "name": "Verdict Chips",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "scope": "evals",
+      "description": "Evals only. The verdict trio: a drawn mark, a word and a colour.",
+      "html": "<span class=\"ds-verdict ds-verdict-tests\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"currentColor\"/></svg>Tests it</span> <span class=\"ds-verdict ds-verdict-partly\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/><path d=\"M6 1.5a4.5 4.5 0 0 0 0 9z\" fill=\"currentColor\"/></svg>Partly</span> <span class=\"ds-verdict ds-verdict-not\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg>Does not</span>",
+      "css": ".ds-verdict { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 0.75rem; font-weight: 700; } .ds-verdict-tests { color: #6ee7b7; border-color: rgba(16,185,129,0.5); background: rgba(2,44,34,0.5); } .ds-verdict-partly { color: #fcd34d; border-color: rgba(245,158,11,0.5); background: rgba(69,26,3,0.5); } .ds-verdict-not { color: #fca5a5; border-color: rgba(239,68,68,0.5); background: rgba(69,10,10,0.5); }"
+    },
+    {
+      "name": "Verdict Button",
+      "kind": "button",
+      "refersTo": "evals-verdict-button",
+      "scope": "evals",
+      "description": "Evals only. One of three equal ruling buttons: key cap, mark, word.",
+      "html": "<button class=\"ds-rule-btn\"><kbd>1</kbd><svg width=\"14\" height=\"14\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"currentColor\"/></svg>Tests it</button>",
+      "css": ".ds-rule-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; min-width: 180px; margin: 4px; padding: 0 12px; border: 0; background: #1e293b; color: #6ee7b7; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 1rem; font-weight: 700; cursor: pointer; box-shadow: 0 0 0 2px #000, 0 0 0 4px #475569, inset 0 0 0 1px rgba(255,255,255,0.08); transition: transform 80ms steps(2, end); } .ds-rule-btn kbd { border: 1px solid #64748b; padding: 0 6px; font-family: inherit; font-size: 0.75rem; font-weight: 400; color: #cbd5e1; } .ds-rule-btn:hover { background: #334155; } .ds-rule-btn:active { transform: translateY(2px); } .ds-rule-btn:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; } .ds-rule-btn:disabled { opacity: 0.5; cursor: not-allowed; } @media (prefers-reduced-motion: reduce) { .ds-rule-btn { transition: none; } .ds-rule-btn:active { transform: none; } }"
+    },
+    {
+      "name": "Evals Action",
+      "kind": "button",
+      "refersTo": "evals-action",
+      "scope": "evals",
+      "description": "Evals only. The main action of the area, with the accent stepped border.",
+      "html": "<button class=\"ds-evals-action\">Next case <kbd>Enter</kbd></button>",
+      "css": ".ds-evals-action { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; margin: 4px; padding: 0 32px; border: 0; background: #4338ca; color: #fff; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 1rem; font-weight: 700; cursor: pointer; box-shadow: 0 0 0 2px #000, 0 0 0 4px #6366f1, inset 0 0 0 1px rgba(255,255,255,0.1); transition: transform 80ms steps(2, end); } .ds-evals-action kbd { border: 1px solid rgba(165,180,252,0.6); padding: 0 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; font-size: 0.75rem; font-weight: 400; color: #e0e7ff; } .ds-evals-action:hover { background: #4f46e5; } .ds-evals-action:active { transform: translateY(2px); } .ds-evals-action:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 6px; } @media (prefers-reduced-motion: reduce) { .ds-evals-action { transition: none; } .ds-evals-action:active { transform: none; } }"
+    },
+    {
+      "name": "Seat",
+      "kind": "custom",
+      "refersTo": "evals-seat",
+      "scope": "evals",
+      "description": "Evals only. A judge seat on the bench; on a ruling it unfolds in four steps to show the name.",
+      "html": "<section class=\"ds-seat\"><div class=\"ds-seat-head\"><h3>Judge A</h3><span class=\"ds-seat-chip\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"6\" r=\"4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/><path d=\"M6 1.5a4.5 4.5 0 0 0 0 9z\" fill=\"currentColor\"/></svg>Partly</span><p>name hidden</p></div><p class=\"ds-seat-quote\">Quotes <a href=\"#\">line 14</a></p></section>",
+      "css": ".ds-seat { max-width: 320px; margin: 4px; padding: 12px 16px; background: #1e293b; box-shadow: 0 0 0 2px #000, 0 0 0 4px #475569, inset 0 0 0 1px rgba(255,255,255,0.08); animation: ds-seat-unfold 200ms steps(4, end) both; } .ds-seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; } .ds-seat-head h3 { margin: 0; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #e2e8f0; } .ds-seat-head p { margin: 0 0 0 auto; font-size: 0.75rem; color: #94a3b8; } .ds-seat-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid rgba(245,158,11,0.5); background: rgba(69,26,3,0.5); color: #fcd34d; font-size: 0.75rem; font-weight: 700; } .ds-seat-quote { margin: 8px 0 0; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.75rem; color: #94a3b8; } .ds-seat-quote a { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; color: #c7d2fe; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } .ds-seat-quote a:hover { color: #fff; } .ds-seat-quote a:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; } @keyframes ds-seat-unfold { from { clip-path: inset(-6px -6px 100% -6px); } to { clip-path: inset(-6px); } } @media (prefers-reduced-motion: reduce) { .ds-seat { animation: none; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The 16-bit Back Office",
+    "overview": "Selva Admin is the plain working room behind an office drawn as a 16-bit game. It keeps one trace of that world, the stepped border made of hard rings with no blur, and is otherwise a quiet dark console: a slate ground, slightly lighter slate panels, uppercase monospace titles in indigo, and status told in emerald, amber and red.\n\nDensity is moderate. Pages are a title, one line of description, then tables, lists or a small grid of panels. Nothing is rounded except status dots, nothing casts a soft shadow, and colour is reserved for the title, the current selection, links to act on, and status.",
+    "keyCharacteristics": [
+      "Dark only: slate ground, slate panels, near-black wells for code and raw data.",
+      "Square corners and hard edges; depth comes from stacked rings, never from blur.",
+      "Monospace for titles, labels, identifiers and counts; sans for text read at length.",
+      "Indigo is the one accent; emerald, amber and red carry status and nothing else.",
+      "Uppercase is for short titles and labels only, always tracked."
+    ],
+    "rules": [
+      {
+        "name": "The Status-Only Rule",
+        "body": "Emerald, amber and red mean a state. They are never used as decoration, and a status is never shown by its colour alone: it always carries a word.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Voices Rule",
+        "body": "Mono names things and counts things; sans explains things. A sentence a person must read through is set in sans.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hard Edge Rule",
+        "body": "Every ring is solid and unblurred. Nothing glows and nothing floats.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do build on the slate ground with slate panels and square corners.",
+      "Do use the stepped border for raised panels, and leave 4px of clear space around it.",
+      "Do set titles and labels in uppercase tracked mono, and sentences in sans.",
+      "Do give every status a word next to its colour; in Evals, the drawn mark as well.",
+      "Do keep indigo for the title, the current selection and the action.",
+      "Do keep additions marked \"Evals only\" inside that area until another page adopts them."
+    ],
+    "donts": [
+      "Don't add blurred shadows or glows; depth is rings and tone.",
+      "Don't round corners; the status dot and the verdict marks are the only round forms.",
+      "Don't use emerald, amber or red for anything but a state.",
+      "Don't set running prose in uppercase or in mono.",
+      "Don't take the sign-in page's gray and blue look as the system; it is recorded as drift."
+    ]
+  }
+}
