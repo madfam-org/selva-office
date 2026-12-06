@@ -57,7 +57,14 @@ class BashResult:
 
 @dataclass
 class BashTool:
-    """Sandboxed bash execution with safety guards and permission checking.
+    """Sandboxed command execution with safety guards and permission checking.
+
+    Commands run without a shell: the string is split with ``shlex.split``
+    and executed directly as an argv list.  No shell expands anything, so
+    ``$VAR``, ``~``, globs and command substitution reach the program as
+    literal text, and pipes, redirection and command chaining are refused.
+    A variable meant for the child is passed with ``execute(env=...)`` and
+    is read by the child from its own environment.
 
     Dangerous commands are blocked at the pattern level before any
     subprocess is spawned.  All executions are time-bounded and output
@@ -84,17 +91,21 @@ class BashTool:
         env: dict[str, str] | None = None,
         allow_sensitive: bool = False,
     ) -> BashResult:
-        """Execute a shell command in a sandboxed subprocess.
+        """Execute a command in a sandboxed subprocess, without a shell.
 
         The command is first checked against the blocklist.  If it
         matches a dangerous pattern, execution is refused without
         spawning a process.
 
         Args:
-            command: Shell command to execute.
+            command: Command line to execute.  It is split with
+                ``shlex.split`` and run directly; shell syntax is not
+                interpreted (see the class docstring).
             env: Optional extra variables for the child.  The child never
                 inherits the worker's environment: it gets the allowlist from
                 ``selva_tools.subprocess_env.build_subprocess_env`` plus these.
+                They are not substituted into *command*; the child reads them
+                from its environment.
             allow_sensitive: Must be True when *env* holds a credential-like
                 variable name (for example ``GH_TOKEN``).
 
