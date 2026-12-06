@@ -3,6 +3,9 @@
 // admin, the office demo); only on the landing paths of
 // src/lib/ecosystem-banner-surfaces.ts.
 //
+// Since owner ruling CS-3 (2026-12-06, RFC 0079) the list is empty: the banner
+// renders on no route at all until a single-offer placement is ruled.
+//
 // The guard fails when:
 //   - a route starts rendering the banner without this file's pinned list
 //     being changed too (two edits, so it cannot happen by accident);
@@ -39,9 +42,10 @@ function pageRoutes(): string[] {
     .sort();
 }
 
-// The only routes that may render the banner. Changing this list is a product
-// decision (which landing pages carry an ecosystem offer), not a refactor.
-const PINNED_BANNER_ROUTES = ['/', '/pricing'];
+// The only routes that may render the banner: none since CS-3. Changing this
+// list is a product decision (an owner-ruled single-offer placement), not a
+// refactor.
+const PINNED_BANNER_ROUTES: readonly string[] = [];
 
 // Segments that mark an app surface. None may ever render the banner.
 const APP_SURFACE =
@@ -91,10 +95,17 @@ describe('ecosystem banner surfaces', () => {
   });
 
   it('renders nothing on an unknown or missing path (default-deny)', () => {
-    for (const unknown of ['/a-route-added-later', '/pricing/teams', '', null, undefined]) {
+    for (const unknown of [
+      '/',
+      '/pricing',
+      '/a-route-added-later',
+      '/pricing/teams',
+      '',
+      null,
+      undefined,
+    ]) {
       expect(isEcosystemBannerSurface(unknown), String(unknown)).toBe(false);
     }
-    expect(isEcosystemBannerSurface('/pricing/')).toBe(true);
   });
 
   it('has one mount, and that mount asks the gate', () => {
