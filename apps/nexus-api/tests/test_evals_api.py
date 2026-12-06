@@ -862,6 +862,9 @@ async def test_platform_admin_under_forced_rls_on_postgres(
     password = uuid.uuid4().hex
     in_schema = {"server_settings": {"search_path": schema}}
     migration = _migration_0043()
+    # The migration grants the runtime roles on ``public.<table>``; this test's
+    # tables live in its own schema and its own role gets its grants below.
+    monkeypatch.setattr(migration, "_APP_ROLES", ())
 
     def _tables(conn: Connection) -> None:
         Base.metadata.create_all(conn, tables=[Workflow.__table__, SwarmTask.__table__])
