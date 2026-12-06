@@ -19,12 +19,16 @@ import selva_workers.metering as metering_mod
 from selva_workers.jobs import credit_autopilot_exec as ex
 from selva_workers.jobs import credit_autopilot_judge as jm
 from selva_workers.jobs.credit_autopilot_judge_steps import (
+    CORRECTIVE_NOTES,
+    EVIDENCE_DIAGNOSTIC_CHARS,
     AnswerStats,
     CaseOutcome,
+    JudgementError,
     JudgeSpec,
     PlannedCase,
     StoredAnswer,
     control_scores,
+    longest_match_chars,
     parse_judge_config,
     parse_verdict,
     plan_cases,
@@ -354,6 +358,11 @@ def default_reply(judge_model: str, prompt: str, attempt: int, max_tokens: int) 
     return verdict_reply("does_not", first_line_of_artefact(prompt), "nothing")
 
 
+def base_prompt(prompt: str) -> str:
+    """The judge prompt without a corrective note put before it."""
+    return prompt[prompt.index("Property:\n") :]
+
+
 class FakeRouter:
     def __init__(self, reply: Reply) -> None:
         self.reply = reply
@@ -365,7 +374,9 @@ class FakeRouter:
         [provider] = request.policy.provider_allowlist
         model = request.policy.provider_models[provider]
         prompt = request.messages[0]["content"]
-        key = (model, prompt)
+        # Attempts are counted per judgement, so a retry carrying a corrective
+        # note counts as the same judgement's next attempt.
+        key = (model, base_prompt(prompt))
         self.attempts[key] = self.attempts.get(key, 0) + 1
         content = self.reply(model, prompt, self.attempts[key], request.policy.max_tokens)
         return FakeResponse(content, provider, model)
@@ -470,7 +481,7 @@ def test_prompts_carry_none_of_the_blind_facts(monkeypatch: pytest.MonkeyPatch) 
     assert "Beta tokens are cleared" not in control_prompt
 
 
-def test_invalid_evidence_is_retried_once_then_stored_as_failed(
+def test_invalid_evidence_is_retried_twice_then_stored_as_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
@@ -491,8 +502,13 @@ def test_invalid_evidence_is_retried_once_then_stored_as_failed(
     j1 = h.judgements_for("j1")
     assert all(j["status"] == "ok" and j["verdict"] == "partly" for _, j in j1)
     assert all([a["outcome"] for a in j["usage"]["attempts"]] == ["invalid", "ok"] for _, j in j1)
-    # Exactly two calls per judgement: the first and one retry.
-    assert len(h.router.requests) == 2 * len(h.store.judgements)
+    # j1: the first call and one retry; j2: the first call and two retries.
+    models = [r.policy.provider_models[r.policy.provider_allowlist[0]] for r in h.router.requests]
+    assert models.count("judge-model-one") == 2 * len(j1)
+    assert models.count("judge-model-two") == 3 * len(j2)
+    assert all(
+        [a["reason"] for a in j["usage"]["attempts"]] == ["evidence_not_found"] * 3 for _, j in j2
+    )
     # A failed judgement means the judges disagree.
     assert all(c["needs_person"] == "disagree" for c in h.store.cases.values())
 
@@ -520,7 +536,7 @@ def test_every_call_is_metered_including_failed_ones(monkeypatch: pytest.MonkeyP
     h = Harness(monkeypatch, reply)
     h.go()
     calls = len(h.router.requests)
-    assert calls == 2 * len(h.store.judgements)
+    assert calls == 3 * len(h.store.judgements)
     assert len(h.metered) == calls
     assert all(m["task_id"] == "parent-1" for m in h.metered)
     assert all(j["status"] == "failed" for _, j in h.store.judgements)
@@ -658,8 +674,8 @@ def test_a_judge_that_cannot_answer_stops_the_run_after_the_controls(
     h = Harness(monkeypatch, reply)
     needs_calls = _spy_needs_person(h)
     result = h.go()
-    # j1 answers once per control; j2 is tried twice (first call + one retry).
-    _assert_stopped_after_controls(h, result, ["j2"], calls_per_control=3)
+    # j1 answers once per control; j2 is tried three times (first call + two retries).
+    _assert_stopped_after_controls(h, result, ["j2"], calls_per_control=4)
     assert needs_calls == []
     j2 = h.judgements_for("j2")
     assert len(j2) == 3 and all(j["status"] == "failed" for _, j in j2)
@@ -775,15 +791,21 @@ def test_parse_verdict_rules() -> None:
     art = "line one\n    assert   total == 3\n"
     ok = parse_verdict(verdict_reply("tests", "assert total == 3"), art)
     assert ok == {"verdict": "tests", "evidence": "assert total == 3", "missing": ""}
-    for reply, reason in [
-        ("nope", "not JSON"),
-        ("[1, 2]", "not a JSON object"),
-        (verdict_reply("maybe", "line one"), "unknown verdict"),
-        (json.dumps({"verdict": "tests"}), "evidence missing"),
-        (verdict_reply("tests", "line two"), "not found"),
+    for reply, reason, code in [
+        ("nope", "not JSON", "not_json"),
+        ("[1, 2]", "not a JSON object", "not_object"),
+        (verdict_reply("maybe", "line one"), "unknown verdict", "unknown_verdict"),
+        (json.dumps({"verdict": "tests"}), "evidence missing", "evidence_missing"),
+        (verdict_reply("tests", "line two"), "not found", "evidence_not_found"),
     ]:
-        with pytest.raises(ValueError, match=reason):
+        with pytest.raises(JudgementError, match=reason) as info:
             parse_verdict(reply, art)
+        assert info.value.code == code
+        assert set(info.value.detail) == (
+            {"evidence_chars", "longest_match_chars", "has_ellipsis"}
+            if code == "evidence_not_found"
+            else set()
+        )
 
 
 def test_answer_from_row_reads_the_stored_payload() -> None:
@@ -827,3 +849,162 @@ def test_a_store_error_waits_for_started_cases_and_still_marks_needs(
     assert not any(not c["planned"].is_control for c in judged)
     # Judges agree on does_not for the judged controls, so no person is needed.
     assert all(c["needs_person"] is None for c in h.store.cases.values())
+
+
+# -- corrective retry and attempt diagnostics -------------------------------------------
+
+LIMIT_ARTEFACT = "def check_limit():\n    value = compute_limit()\n    assert value == 42\n"
+MARK_REPLY = "OKAPI_REPLY_MARKER"
+MARK_ARTEFACT = "ZEBRAFINCH_ARTEFACT_MARKER"
+MARKED_ARTEFACT = (
+    f"def check_marker():\n    value = compute_{MARK_ARTEFACT}()\n    assert value == 42\n"
+)
+
+
+def _judge_once(
+    monkeypatch: pytest.MonkeyPatch, replies: list[str], artefact: str = LIMIT_ARTEFACT
+) -> tuple[dict[str, Any], str, list[str], list[int], Harness]:
+    """One judgement on the grant's provider; reply n answers attempt n."""
+    h = Harness(monkeypatch, lambda _m, _p, attempt, _c: replies[attempt - 1])
+    judge = JudgeSpec("j1", "anthropic", "judge-model-one")
+    prompt = jm.judge_prompt("A stated property.", "A unit test file.", artefact)
+    result = asyncio.run(jm.judge_with_retry(h.run, judge, prompt, artefact, 500))
+    prompts = [r.messages[0]["content"] for r in h.router.requests]
+    caps = [r.policy.max_tokens for r in h.router.requests]
+    return result, prompt, prompts, caps, h
+
+
+def _with_note(code: str, prompt: str) -> str:
+    return f"{CORRECTIVE_NOTES[code]}\n\n{prompt}"
+
+
+def test_rejected_evidence_is_retried_with_a_corrective_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = [
+        verdict_reply("tests", "assert value == 41"),
+        verdict_reply("tests", "assert value == 42"),
+    ]
+    result, prompt, prompts, caps, h = _judge_once(monkeypatch, replies)
+    assert result["status"] == "ok" and result["verdict"] == "tests"
+    assert [a["outcome"] for a in result["usage"]["attempts"]] == ["invalid", "ok"]
+    note = CORRECTIVE_NOTES["evidence_not_found"]
+    assert prompts == [prompt, _with_note("evidence_not_found", prompt)]
+    assert note not in prompts[0]
+    for words in (
+        "one contiguous span",
+        "character for character",
+        "no ellipsis",
+        "no paraphrase",
+        "line numbers or quotation marks",
+        "one line or one sentence",
+    ):
+        assert words in note
+    assert caps == [500, 500]
+    # Both calls are billed and metered, as before.
+    assert h.run.tally.calls == 2 and len(h.metered) == 2
+
+
+@pytest.mark.parametrize(
+    ("bad_reply", "code"),
+    [
+        (f"{MARK_REPLY} is not json", "not_json"),
+        (json.dumps([MARK_REPLY]), "not_object"),
+        (verdict_reply(MARK_REPLY, "assert value == 42"), "unknown_verdict"),
+        (
+            json.dumps({"verdict": "tests", "evidence": " ", "missing": MARK_REPLY}),
+            "evidence_missing",
+        ),
+        (verdict_reply("tests", f"{MARK_REPLY} value = compute"), "evidence_not_found"),
+    ],
+    ids=lambda v: v if v in CORRECTIVE_NOTES else "",
+)
+def test_the_corrective_note_never_repeats_the_reply_or_the_artefact(
+    monkeypatch: pytest.MonkeyPatch, bad_reply: str, code: str
+) -> None:
+    replies = [bad_reply, verdict_reply("tests", "assert value == 42")]
+    result, prompt, prompts, _caps, _h = _judge_once(monkeypatch, replies, MARKED_ARTEFACT)
+    assert result["status"] == "ok"
+    assert prompts[1] == _with_note(code, prompt)
+    note = prompts[1][: -len(prompt)]
+    assert MARK_REPLY not in prompts[1]
+    assert MARK_ARTEFACT not in note
+    assert prompts[1].count(MARK_ARTEFACT) == prompt.count(MARK_ARTEFACT)
+    first = result["usage"]["attempts"][0]
+    assert first["outcome"] == "invalid" and first["reason"] == code
+    stored = json.dumps(result["usage"])
+    assert MARK_REPLY not in stored and MARK_ARTEFACT not in stored
+
+
+def test_three_rejected_replies_fail_with_a_reason_code_per_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = [
+        # Collapsed: "assert value == 41" (18 chars); "assert value == 4" (17) occurs.
+        verdict_reply("tests", "assert   value == 41"),
+        verdict_reply("perhaps", "assert value == 42"),
+        # 32 chars; "value = compute_limit() " (24) occurs; has an ellipsis.
+        verdict_reply("partly", "value = compute_limit() … assert"),
+    ]
+    result, prompt, prompts, caps, h = _judge_once(monkeypatch, replies)
+    assert result["status"] == "failed" and result["verdict"] is None
+    assert result["failure_reason"] == "evidence not found in the artefact"
+    assert result["usage"]["attempts"] == [
+        {
+            "max_tokens": 500,
+            "outcome": "invalid",
+            "reason": "evidence_not_found",
+            "evidence_chars": 18,
+            "longest_match_chars": 17,
+            "has_ellipsis": False,
+        },
+        {"max_tokens": 500, "outcome": "invalid", "reason": "unknown_verdict"},
+        {
+            "max_tokens": 500,
+            "outcome": "invalid",
+            "reason": "evidence_not_found",
+            "evidence_chars": 32,
+            "longest_match_chars": 24,
+            "has_ellipsis": True,
+        },
+    ]
+    # Each retry carries the note for the rejection just before it.
+    assert prompts == [
+        prompt,
+        _with_note("evidence_not_found", prompt),
+        _with_note("unknown_verdict", prompt),
+    ]
+    assert caps == [500, 500, 500]
+    assert h.run.tally.calls == 3 and len(h.metered) == 3
+
+
+def test_an_empty_reply_still_doubles_the_cap_and_adds_no_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = [
+        "",
+        verdict_reply("tests", "not in it"),
+        verdict_reply("tests", "assert value == 42"),
+    ]
+    result, prompt, prompts, caps, _h = _judge_once(monkeypatch, replies)
+    assert result["status"] == "ok"
+    assert [a["outcome"] for a in result["usage"]["attempts"]] == ["empty", "invalid", "ok"]
+    assert caps == [500, 1000, 1000]
+    assert prompts == [prompt, prompt, _with_note("evidence_not_found", prompt)]
+
+
+def test_the_latest_note_stays_after_an_empty_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    replies = ["nope", "", verdict_reply("tests", "assert value == 42")]
+    result, prompt, prompts, caps, _h = _judge_once(monkeypatch, replies)
+    assert result["status"] == "ok"
+    assert caps == [500, 500, 1000]
+    assert prompts == [prompt, _with_note("not_json", prompt), _with_note("not_json", prompt)]
+
+
+def test_longest_match_chars_is_exact_and_bounded() -> None:
+    assert longest_match_chars("assert value == 41", "x assert value == 42") == 17
+    assert longest_match_chars("abc", "") == 0
+    assert longest_match_chars("", "abc") == 0
+    assert longest_match_chars("zzabczz", "--abc--") == 3
+    long = "y" * (EVIDENCE_DIAGNOSTIC_CHARS * 3)
+    assert longest_match_chars(long, long) == EVIDENCE_DIAGNOSTIC_CHARS

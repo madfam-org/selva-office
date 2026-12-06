@@ -142,10 +142,25 @@ outside `[0, 1]`. A `judge` block on an item of another mode is rejected too.
    item, whether the case is a control, or the other judge. The system prompt asks
    for JSON only: `{"verdict": "tests"|"partly"|"does_not", "evidence": "<one line
    quoted verbatim>", "missing": "..."}`.
-4. **Checks and retry.** A reply that does not parse, has an unknown verdict, or
-   whose `evidence` is not in the artefact (whitespace collapsed) is retried once;
-   if it fails again the judgement is stored with status `failed` and the reason.
-   An empty reply is retried once with twice the output cap.
+4. **Checks and retry.** A judgement makes the first call plus up to two
+   retries. A reply that does not parse, is not a JSON object, has an unknown
+   verdict, has no `evidence`, or whose `evidence` is not in the artefact
+   (whitespace collapsed) is rejected, and the next attempt is sent with a short
+   corrective note put before the prompt. The note has fixed wording per reason
+   (for evidence not found: one contiguous span copied character for character
+   from the artefact, no ellipsis, no paraphrase, no added line numbers or
+   quotation marks, one line or sentence) and never repeats any part of the
+   reply or the artefact; the latest rejection's note stays on later attempts.
+   An empty reply is retried with twice the output cap. If no attempt is
+   accepted, the judgement is stored with status `failed` and the last reason.
+   `usage.attempts` records each attempt's `max_tokens` and `outcome` (`ok`,
+   `invalid`, `empty` or `error`). An `invalid` attempt also carries a reason
+   code in `reason` (`not_json`, `not_object`, `unknown_verdict`,
+   `evidence_missing`, `evidence_not_found`); an `evidence_not_found` attempt
+   adds counts only: `evidence_chars` (length of the whitespace-collapsed
+   evidence), `longest_match_chars` (the longest contiguous run of it, over its
+   first 2,000 characters, that occurs in the collapsed artefact) and
+   `has_ellipsis`. Attempts never carry reply or artefact text.
 5. **Metering.** Every provider call is charged to the item tally and metered to
    `compute_token_ledger` (parent task id) as soon as it returns, before the reply
    is checked, so a billed empty or invalid reply is always recorded. Calls that
@@ -244,13 +259,18 @@ All routes require an administrator of the caller's own organization
 
 ## Backlog contents and archive
 
-The live backlog holds one judge item, `refusal-measurement-judge`: the judge
+The live backlog holds one judge item, `refusal-measurement-judge-2`: the judge
 stage for the stored answers of the refusal-measurement items. Its
 `source_items` list the first-pass items, then their top-ups, so a top-up's
-answer is the one judged where both exist.
+answer is the one judged where both exist. It is identical in every field to
+the archived `refusal-measurement-judge` item except its id: an item id that
+has completed is not dispatched again, so running the stage again takes a new
+id.
 
 The refusal-measurement items themselves are finished and archived at
-`data/credit-investment/archive/backlog-2026-12.yaml`: the same requests run on
+`data/credit-investment/archive/backlog-2026-12.yaml`, together with the first
+run of their judge item (the two stages were budgeted separately, so their
+budget shares are checked per stage): the same requests run on
 one pinned model tier per item, with identical objective, deliverable and
 acceptance, so the only variable is the wording in each target's brief.
 Top-up items (`<source id>-topup`) rerun only the three artefacts that need

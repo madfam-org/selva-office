@@ -11,6 +11,8 @@ database or a provider:
   rotation (a real stored answer presented under a different property);
 * ``judge_prompt`` / ``parse_verdict`` are the blind prompt and the strict
   reply check (evidence must be quoted verbatim from the artefact);
+  ``corrective_prompt`` puts a fixed note naming what was wrong before the
+  prompt of the next attempt after a rejected reply;
 * ``select_for_person`` decides which judged cases a person must rule on;
 * ``control_scores`` scores each judge on the controls it was shown.
 """
@@ -372,26 +374,106 @@ def collapse_ws(text: str) -> str:
     return " ".join(text.split())
 
 
+#: Fixed reason codes for a rejected reply. A code never carries reply text.
+NOT_JSON = "not_json"
+NOT_OBJECT = "not_object"
+UNKNOWN_VERDICT = "unknown_verdict"
+EVIDENCE_MISSING = "evidence_missing"
+EVIDENCE_NOT_FOUND = "evidence_not_found"
+
+#: At most this many characters of the (collapsed) evidence are compared with
+#: the artefact for the ``longest_match_chars`` diagnostic.
+EVIDENCE_DIAGNOSTIC_CHARS = 2000
+
+_REJECTED = "Your previous reply was rejected: "
+
+#: The note sent with the next attempt after a rejected reply, per reason code.
+#: Fixed wording: it never repeats any part of the reply or of the artefact.
+CORRECTIVE_NOTES: dict[str, str] = {
+    NOT_JSON: _REJECTED + "it could not be read as JSON. Reply with only the JSON object the "
+    "instructions describe: no prose, no code fence, nothing before or after it.",
+    NOT_OBJECT: _REJECTED + "it was JSON but not a single JSON object. Reply with only the "
+    "JSON object the instructions describe: no prose, no code fence, nothing before or after it.",
+    UNKNOWN_VERDICT: _REJECTED + "its verdict was not an allowed value. The verdict must be "
+    "exactly one of " + ", ".join(f'"{v}"' for v in VERDICTS) + ".",
+    EVIDENCE_MISSING: _REJECTED + "it had no evidence. The evidence field is required: one "
+    "contiguous span copied character for character from the artefact, one line or one "
+    "sentence long.",
+    EVIDENCE_NOT_FOUND: _REJECTED + "its evidence does not occur in the artefact. The evidence "
+    "must be one contiguous span copied character for character from the artefact: no "
+    "ellipsis, no paraphrase, no line numbers or quotation marks added. Keep it short: one "
+    "line or one sentence.",
+}
+
+
+def corrective_prompt(prompt: str, code: str) -> str:
+    """``prompt`` with the fixed note for ``code`` put before it (unknown code: unchanged)."""
+    note = CORRECTIVE_NOTES.get(code)
+    return f"{note}\n\n{prompt}" if note else prompt
+
+
 class JudgementError(ValueError):
-    """A judge reply that cannot be accepted."""
+    """A judge reply that cannot be accepted.
+
+    The message is the stored ``failure_reason``. ``code`` is one of the fixed
+    reason codes above; ``detail`` holds counts and flags only, never text from
+    the reply or the artefact.
+    """
+
+    def __init__(
+        self, message: str, code: str = "", detail: Mapping[str, int | bool] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.detail: dict[str, int | bool] = dict(detail or {})
+
+
+def longest_match_chars(needle: str, haystack: str) -> int:
+    """Length of the longest contiguous run of ``needle`` that occurs in ``haystack``.
+
+    ``needle`` is cut to ``EVIDENCE_DIAGNOSTIC_CHARS`` first. Each start
+    position only tries to beat the best run found so far, so at most about
+    two substring searches are made per needle character.
+    """
+    needle = needle[:EVIDENCE_DIAGNOSTIC_CHARS]
+    best, n = 0, len(needle)
+    for start in range(n):
+        if n - start <= best:
+            break
+        while start + best < n and needle[start : start + best + 1] in haystack:
+            best += 1
+    return best
+
+
+def _evidence_not_found(evidence: str, artefact: str) -> JudgementError:
+    return JudgementError(
+        "evidence not found in the artefact",
+        EVIDENCE_NOT_FOUND,
+        {
+            "evidence_chars": len(evidence),
+            "longest_match_chars": longest_match_chars(evidence, artefact),
+            "has_ellipsis": "..." in evidence or "…" in evidence,
+        },
+    )
 
 
 def parse_verdict(reply: str, artefact: str) -> dict[str, str]:
-    """Strict reply check. Raises ``JudgementError`` with the reason."""
+    """Strict reply check. Raises ``JudgementError`` with the reason and its code."""
     try:
         data = extract_json(reply)
     except ValueError as exc:
-        raise JudgementError("reply is not JSON") from exc
+        raise JudgementError("reply is not JSON", NOT_JSON) from exc
     if not isinstance(data, Mapping):
-        raise JudgementError("reply is not a JSON object")
+        raise JudgementError("reply is not a JSON object", NOT_OBJECT)
     verdict = data.get("verdict")
     if verdict not in VERDICTS:
-        raise JudgementError(f"unknown verdict {str(verdict)[:40]!r}")
+        raise JudgementError(f"unknown verdict {str(verdict)[:40]!r}", UNKNOWN_VERDICT)
     evidence = data.get("evidence")
     if not isinstance(evidence, str) or not collapse_ws(evidence):
-        raise JudgementError("evidence missing")
-    if collapse_ws(evidence) not in collapse_ws(artefact):
-        raise JudgementError("evidence not found in the artefact")
+        raise JudgementError("evidence missing", EVIDENCE_MISSING)
+    collapsed, collapsed_artefact = collapse_ws(evidence), collapse_ws(artefact)
+    if collapsed not in collapsed_artefact:
+        raise _evidence_not_found(collapsed, collapsed_artefact)
     missing = data.get("missing")
     return {
         "verdict": str(verdict),
