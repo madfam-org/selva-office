@@ -285,10 +285,11 @@ All routes require an administrator of the caller's own organization
 The live backlog holds one judge item, `refusal-measurement-judge-3`: the judge
 stage for the stored answers of the refusal-measurement items. Its
 `source_items` list the first-pass items, then their top-ups, so a top-up's
-answer is the one judged where both exist. It is identical in every field to
-the archived `refusal-measurement-judge` and `refusal-measurement-judge-2`
-items except its id: an item id that has completed is not dispatched again, so
-running the stage again takes a new id.
+answer is the one judged where both exist. It is identical to the archived
+`refusal-measurement-judge` and `refusal-measurement-judge-2` items except its
+id and its budget share: an item id that has completed is not dispatched again,
+so running the stage again takes a new id, and its share is sized to the
+stage's own cost so the item fits what the earlier runs left of the grant.
 
 The refusal-measurement items themselves are finished and archived at
 `data/credit-investment/archive/backlog-2026-12.yaml`, together with the

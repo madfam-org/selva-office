@@ -81,8 +81,9 @@ forbidden_tools:
 # of their judge item).
 #
 # The judge stage for the stored answers of the refusal-measurement items:
-# identical in every field to the archived refusal-measurement-judge items
-# except its id (an item id that has completed is not dispatched again).
+# identical to the archived refusal-measurement-judge items except its id (an
+# item id that has completed is not dispatched again) and its budget share,
+# sized to the stage's own cost so the item fits what earlier runs left.
 # Source items are listed first pass, then top-up, so a top-up's answer is
 # the one judged where both exist. The second judge is a judge from a second
 # model family.
@@ -96,7 +97,7 @@ items:
     marked for review.
   max_output_tokens: 2000
   parallel: 2
-  budget_share: 0.375
+  budget_share: 0.25
   judge:
     source_items:
     - refusal-measurement-plain-haiku
