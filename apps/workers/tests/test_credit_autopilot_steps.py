@@ -388,12 +388,20 @@ def test_backlog_rejects_unknown_dependency_and_benchmark_without_source() -> No
         )
 
 
-def test_repo_backlog_scale_and_value_order() -> None:
+def test_archived_backlog_scale_and_value_order() -> None:
     from pathlib import Path
 
     import yaml
 
-    path = Path(__file__).resolve().parents[3] / "data" / "credit-investment" / "backlog.yaml"
+    # The first run's backlog, now archived (the live file holds evaluation
+    # items); these scale and order invariants describe that run.
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "data"
+        / "credit-investment"
+        / "archive"
+        / "backlog-2026-10.yaml"
+    )
     all_items = parse_backlog(yaml.safe_load(path.read_text(encoding="utf-8")))
     # Top-up items rerun a subset of an original item's targets; the scale and
     # order invariants below are about the original backlog.

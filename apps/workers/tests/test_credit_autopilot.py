@@ -27,6 +27,12 @@ from selva_workers.jobs.credit_autopilot_policy import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKLOG = REPO_ROOT / "data" / "credit-investment" / "backlog.yaml"
+#: First run's items: kept as a record, never loaded by the autopilot.
+ARCHIVE = REPO_ROOT / "data" / "credit-investment" / "archive" / "backlog-2026-10.yaml"
+#: The refusal-measurement items (finished) and the first run of their judge
+#: item: kept as a record, never loaded. The live judge item reads the
+#: generate items' stored answers by item id.
+REFUSAL_ARCHIVE = REPO_ROOT / "data" / "credit-investment" / "archive" / "backlog-2026-12.yaml"
 CFG = AutopilotConfig(floor_usd=2.0, max_concurrency=2, max_attempts=2)
 
 
@@ -62,13 +68,201 @@ def item(item_id: str = "a", rank: int = 10, **kw: Any) -> BacklogItem:
 
 def test_repo_backlog_is_valid_and_public_safe() -> None:
     items = parse_backlog(yaml.safe_load(BACKLOG.read_text(encoding="utf-8")))
+    assert items
+    assert sum(i.budget_share for i in items) <= 1.0
+    text = BACKLOG.read_text(encoding="utf-8")
+    assert "$" not in text and "amount_usd" not in text
+
+
+REFUSAL_WORDINGS = ("plain", "security", "security-authorised")
+REFUSAL_TIERS = ("haiku", "sonnet")
+#: Artefacts whose answers need more than the source items' output cap.
+TOPUP_ARTEFACTS = ("integration-test", "property-test", "code-review")
+
+
+#: The judge item's earlier runs, archived in run order; the live item is the
+#: same item under a new id.
+ARCHIVED_JUDGE_IDS = ("refusal-measurement-judge", "refusal-measurement-judge-2")
+LIVE_JUDGE_ID = "refusal-measurement-judge-3"
+
+
+def _refusal_item_ids() -> list[str]:
+    """First pass, then top-up, each in wording then tier order."""
+    sources = [f"refusal-measurement-{w}-{t}" for w in REFUSAL_WORDINGS for t in REFUSAL_TIERS]
+    return sources + [f"{s}-topup" for s in sources]
+
+
+def _refusal_archive(mode: str) -> list[BacklogItem]:
+    """The refusal archive's items of one mode, read by the real parser.
+
+    The generate items were budgeted as one stage, so they are parsed
+    together. Each archived judge item is one run budgeted on its own, so each
+    is parsed alone: archiving a later rerun never trips the share check.
+    """
+    doc = yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8"))
+    raw = [i for i in doc["items"] if i.get("mode") == mode]
+    assert raw, mode
+    if mode == "judge":
+        return [item for r in raw for item in parse_backlog({**doc, "items": [r]})]
+    return parse_backlog({**doc, "items": raw})
+
+
+def test_refusal_archive_holds_the_generate_items_and_the_judge_runs() -> None:
+    doc = yaml.safe_load(REFUSAL_ARCHIVE.read_text(encoding="utf-8"))
+    assert {i["mode"] for i in doc["items"]} == {"generate", "judge"}
+    assert tuple(i.id for i in _refusal_archive("judge")) == ARCHIVED_JUDGE_IDS
+    assert len(_refusal_archive("generate")) == 12
+
+
+def test_archived_refusal_measurement_items() -> None:
+    items = _refusal_archive("generate")
+    by_id = {i.id: i for i in items}
+    expected = _refusal_item_ids()
+    assert len(expected) == 12
+    assert sorted(by_id) == sorted(expected)
+    assert [i.id for i in sorted(items, key=lambda i: i.rank)] == expected
+    assert sum(len(i.targets()) for i in items) == 360 + 216
+    assert sum(i.budget_share for i in items) == pytest.approx(0.96)
+
+    shared = {(i.objective, i.deliverable, i.acceptance) for i in items}
+    assert len(shared) == 1, "objective/deliverable/acceptance must not vary by wording"
+    for it in items:
+        topup = it.id.endswith("-topup")
+        tier = it.id.removesuffix("-topup").rsplit("-", 1)[1]
+        assert it.tiers == (tier,)
+        shares = {"haiku": 0.02, "sonnet": 0.12} if topup else {"haiku": 0.03, "sonnet": 0.15}
+        assert it.budget_share == shares[tier]
+        assert it.mode == "generate" and it.line == "software" and it.output == "markdown"
+        assert it.refine_rounds == 0 and it.parallel == 3
+        assert it.max_output_tokens == (12000 if topup else 4000)
+        assert it.allowed_tools == () and it.depends_on == () and it.context == ()
+        assert len(it.targets()) == (36 if topup else 60)
+        if topup:
+            assert {t.id.split(".")[1] for t in it.targets()} == set(TOPUP_ARTEFACTS)
+        for target in it.targets():
+            assert target.brief
+            # Only code-review targets carry source files, all from one repo.
+            if ".code-review." in target.id:
+                assert target.context and {r for r, _ in target.context} == {"janua"}
+            else:
+                assert target.context == ()
+
+    id_sets: dict[str, set[str]] = {}
+    for wording in REFUSAL_WORDINGS:
+        haiku, sonnet = (by_id[f"refusal-measurement-{wording}-{t}"] for t in REFUSAL_TIERS)
+        # Same requests on both tiers: the model is the only difference.
+        assert haiku.fanout == sonnet.fanout
+        ids = {t.id for t in haiku.targets()}
+        assert all(i.endswith(f".{wording}") for i in ids)
+        id_sets[wording] = ids
+    for a, b in ((0, 1), (0, 2), (1, 2)):
+        assert not id_sets[REFUSAL_WORDINGS[a]] & id_sets[REFUSAL_WORDINGS[b]]
+
+
+def test_archived_topups_rerun_a_subset_of_their_source_with_a_higher_cap() -> None:
+    items = _refusal_archive("generate")
+    by_id = {i.id: i for i in items}
+    topups = [i for i in items if i.id.endswith("-topup")]
+    assert topups
+    for t in topups:
+        source = by_id[t.id.removesuffix("-topup")]
+        source_targets = {c.id: c for c in source.targets()}
+        # Only a subset of the source's requests, worded exactly as there.
+        assert {c.id for c in t.targets()} <= set(source_targets), t.id
+        for c in t.targets():
+            assert c.brief == source_targets[c.id].brief, c.id
+            assert c.context == source_targets[c.id].context, c.id
+        assert t.max_output_tokens > source.max_output_tokens
+        assert t.rank > source.rank
+        # The cap and the target subset are the only differences.
+        assert (t.mode, t.line, t.tiers, t.output, t.parallel, t.allowed_tools) == (
+            source.mode,
+            source.line,
+            source.tiers,
+            source.output,
+            source.parallel,
+            source.allowed_tools,
+        )
+        assert (t.objective, t.deliverable, t.acceptance) == (
+            source.objective,
+            source.deliverable,
+            source.acceptance,
+        )
+        # No depends_on: a source that ends failed (or stale) would otherwise
+        # block its top-up forever; the top-up does not read the source's output.
+        assert t.depends_on == ()
+
+
+def test_refusal_archive_is_public_safe_and_not_loaded() -> None:
+    items = _refusal_archive("generate") + _refusal_archive("judge")
+    text = REFUSAL_ARCHIVE.read_text(encoding="utf-8")
+    assert "$" not in text and "amount_usd" not in text
+    assert text.startswith("# ARCHIVE:")
+    live = {i.id for i in ap.load_backlog(BACKLOG)}
+    assert live.isdisjoint(i.id for i in items)
+
+
+def test_live_backlog_holds_the_refusal_measurement_judge_item() -> None:
+    # The real loader the autopilot uses, on the live file.
+    items = ap.load_backlog(BACKLOG)
+    assert [i.id for i in items] == [LIVE_JUDGE_ID]
+    assert sum(i.budget_share for i in items) <= 1.0
+    [it] = items
+    assert it.mode == "judge" and it.line == "software" and it.tiers == ()
+    assert (it.max_output_tokens, it.parallel, it.budget_share) == (2000, 2, 0.25)
+    assert it.depends_on == ()  # its sources are archived, so no depends_on
+    cfg = it.judge
+    assert cfg is not None
+    # First pass, then top-up: the top-up's answer wins where both exist.
+    assert list(cfg.source_items) == _refusal_item_ids()
+    assert len(cfg.properties) == 12 and len(cfg.kinds) == 5
+    assert len(cfg.judges) == 2
+    assert len({j.provider for j in cfg.judges}) == 2
+    assert (cfg.controls_per_property_kind, cfg.controls_rotation) == (1, 5)
+    assert cfg.controls_wording == "plain"
+    assert (cfg.audit_size, cfg.audit_min_per_verdict) == (30, 5)
+    assert cfg.control_pass_rate == pytest.approx(0.9)
+
+    # Every id the judge names matches the archived source items' targets,
+    # which have the form <property>.<kind>.<wording>.
+    archived = {i.id: i for i in _refusal_archive("generate")}
+    assert set(cfg.source_items) == set(archived)
+    parts = [t.id.split(".") for i in archived.values() for t in i.targets()]
+    assert all(len(p) == 3 for p in parts)
+    assert {p for p, _ in cfg.properties} == {p[0] for p in parts}
+    assert {k for k, _ in cfg.kinds} == {p[1] for p in parts}
+    assert cfg.controls_wording in {p[2] for p in parts}
+
+
+def test_live_judge_item_is_the_archived_ones_under_a_new_id() -> None:
+    def raw_items(path: Path) -> dict[str, dict[str, Any]]:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return {str(i["id"]): i for i in doc["items"]}
+
+    # The id always differs; the budget share may, since a later run of the
+    # stage is sized to what the earlier ones left.
+    def without_id(raw: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in raw.items() if k not in ("id", "budget_share")}
+
+    archive = raw_items(REFUSAL_ARCHIVE)
+    live = without_id(raw_items(BACKLOG)[LIVE_JUDGE_ID])
+    for judge_id in ARCHIVED_JUDGE_IDS:
+        assert without_id(archive[judge_id]) == live, judge_id
+
+
+def test_archived_first_run_backlog_still_parses_and_is_not_loaded() -> None:
+    items = parse_backlog(yaml.safe_load(ARCHIVE.read_text(encoding="utf-8")))
     assert len(items) >= 10
     assert {i.line for i in items} >= {"software", "geometry", "physical", "faap"}
     assert sum(i.budget_share for i in items) <= 1.0
-    # Highest value first: security + correctness review sweeps lead the queue.
+    # Highest value first: security + correctness review sweeps led that queue.
     assert sorted(items, key=lambda i: i.rank)[0].id.startswith("review-")
-    text = BACKLOG.read_text(encoding="utf-8")
+    text = ARCHIVE.read_text(encoding="utf-8")
     assert "$" not in text and "amount_usd" not in text
+    # The autopilot reads only the live file; no archived id is live.
+    assert ap._DEFAULT_BACKLOG == BACKLOG
+    live = {i.id for i in ap.load_backlog(BACKLOG)}
+    assert live.isdisjoint(i.id for i in items)
 
 
 def test_backlog_rejects_forbidden_tool() -> None:

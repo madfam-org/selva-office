@@ -49,7 +49,7 @@ Compact LLM context index for this repository.
 
 ## Native COGS MCP (RFC 0051)
 
-- `POST /mcp` on `api.selva.town` (nexus-api), off unless `SELVA_MCP_ENABLED`. Janua machine tokens, scope `selva-cogs:read`.
+- `POST /mcp` on `api.selva.town` (nexus-api), held until `SELVA_MCP_ENABLED` and one `SELVA_MCP_READ_CLIENT` binding. Janua machine tokens, scope `selva-cogs:read`.
 - Tool `inference_usage(org, month)` = `GET /api/v1/billing/inference-usage`: tokens by model and caller class, `list_price_estimate_usd` (an estimate, not cash or COGS), funding unattributed.
 - Contract and drift guard: `apps/nexus-api/nexus_api/mcp/coverage.py`. Details: `AGENTS.md` → «Native COGS MCP».
 

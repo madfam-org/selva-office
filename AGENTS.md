@@ -89,12 +89,14 @@ Selva serves its cost-ledger data to agents at `POST https://api.selva.town/mcp`
 (nexus-api, `apps/nexus-api/nexus_api/mcp/`). Streamable HTTP, JSON-RPC 2.0,
 stateless, read-only.
 
-- **Switch:** `SELVA_MCP_ENABLED`, default `false`. While off the route answers 404
-  before authentication. Only the owner turns it on; agents never do.
-- **Callers:** Janua machine tokens only (`client_credentials`, `sub` =
-  `service-account:<client>`), audience = Selva's API audience (`JANUA_CLIENT_ID`,
-  `selva-office`), scope `selva-cogs:read`, client bound to a Janua organization
-  (`org_id` claim). People's tokens, the worker shared secret and browser `Origin`
+- **Switch and binding:** `SELVA_MCP_ENABLED` defaults to `false`. The route
+  answers 404 before authentication unless the owner enables it and supplies
+  one approved `client_id@organization_uuid` in `SELVA_MCP_READ_CLIENT`.
+- **Callers:** Janua machine tokens with `token_use=client_credentials`,
+  `actor_type=service_account`, matching `client_id` and `service-account:<client>`
+  subject, exact audience `JANUA_CLIENT_ID` (`selva-office`), and scope
+  `selva-cogs:read`. Both signed `org_id` and `tenant_id` must match the reader
+  binding. People's tokens, the worker shared secret and browser `Origin`
   headers are refused.
 - **Tool:** `inference_usage(org, month)` (title `inference.usage`). It serves
   `GET /api/v1/billing/inference-usage?month=YYYY-MM`: same service function
