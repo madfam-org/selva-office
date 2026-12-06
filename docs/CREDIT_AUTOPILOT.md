@@ -157,21 +157,39 @@ outside `[0, 1]`. A `judge` block on an item of another mode is rejected too.
    that starts is judged by both judges; once the item budget is reached no new
    case starts and the rest stay `not_judged` (counted in the progress, never
    treated as agreed).
-7. **Needs a person.** After judging, a case is marked `disagree` when the two
+7. **Stop after the controls.** When the plan has at least one control, each
+   judge's control score (step 9) is computed as soon as the controls are judged.
+   If either judge is `counted: false` (it is broken: its provider is down or
+   unfunded, its model id is wrong, its replies are invalid, or it misses the
+   controls), the cases are **not started**: they stay `not_judged`, no case is
+   marked for a person (controls included), and the item completes normally, so
+   the autopilot does not retry it and spend on the controls again.
+   `summary.stopped_after_controls` lists the judge ids that were not counted;
+   it is `[]` on a run that was not stopped. A plan with no controls has no gate.
+   The gate also stops a run whose budget ran out before any control was judged
+   (a judge shown no control is not counted).
+8. **Needs a person.** After judging, a case is marked `disagree` when the two
    verdicts differ or a judgement failed, or `audit` when drawn by the seeded
    sample from non-control cases both judges agree on (`size` cases, at least
    `min_per_verdict` per verdict where that many exist), plus every control both
    judges agree on with a verdict other than `does_not`. The reason never says
-   that a case is a control. Marks are written even when judging stops early.
-8. **Control score.** Per judge: controls caught (`does_not`) over controls shown;
+   that a case is a control. Marks are written even when judging stops early on
+   an error or the budget, but never on a run stopped after the controls.
+9. **Control score.** Per judge: controls caught (`does_not`) over controls shown;
    below `control_pass_rate`, or shown none, the judge is `counted: false`.
 
 The parent task's `payload.credit_autopilot.judge` records the configuration
 (properties, kinds, judges, pass rate); `payload.credit_autopilot.progress` adds
 `cases_total`, `cases_judged`, `cases_not_judged`, `controls_built`,
 `controls_not_built` and `judgements_failed`; `payload.result` carries `summary`
-(those counts, the needs-a-person counts and skipped answers) and `judges` (the
-control scores). No artefact text is copied into the parent task.
+(those counts, `stopped_after_controls`, the needs-a-person counts and skipped
+answers) and `judges` (the control scores). No artefact text is copied into the
+parent task.
+
+Through the review routes, a run stopped after the controls reads as
+`complete` with `cases_not_judged` above zero and `needs_ruling` 0: its queue is
+empty, and `GET /result` answers 200 with the judged controls, every other case
+`not_judged` with no final verdict, and the stopped judge `counted: false`.
 
 A retried judge item is a new run: it judges every case again under its new
 parent task. A run whose worker dies stays `judging` until its parent task

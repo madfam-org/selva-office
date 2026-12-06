@@ -380,11 +380,12 @@ class Harness:
         cost: float = 0.01,
         budget_share: float = 0.2,
         answers: dict[str, list[StoredAnswer]] | None = None,
+        judge: dict[str, Any] | None = None,
     ) -> None:
         self.router = FakeRouter(reply)
         self.metered: list[dict[str, Any]] = []
         self.store = FakeStore(answers or stored_answers())
-        item = parsed_item(parallel=1, budget_share=budget_share)
+        item = parsed_item(parallel=1, budget_share=budget_share, judge=judge or {})
         sel = Selection(item=item, tier=JUDGE_TIER, model="m", reason="test")
         self.run = ex.ItemRun(None, "madfam", sel, GRANT, "parent-1", {"credit_autopilot": {}})
         self.pushes = 0
@@ -421,6 +422,8 @@ def test_run_judges_controls_first_and_stores_every_judgement(
     assert len(h.store.judgements) == 16
     summary = result["summary"]
     assert summary["cases_total"] == 8 and summary["cases_not_judged"] == 0
+    assert summary["stopped_after_controls"] == []
+    assert all(s["counted"] for s in result["judges"])
     assert summary["controls_built"] == 3 and summary["controls_not_built"] == 3
     assert h.run.payload["credit_autopilot"]["judge"]["control_pass_rate"] == 0.9
     # No artefact text in the parent's result.
@@ -477,7 +480,9 @@ def test_invalid_evidence_is_retried_once_then_stored_as_failed(
             return "not json at all"
         return verdict_reply("partly", first_line_of_artefact(prompt), "the assert")
 
-    h = Harness(monkeypatch, reply)
+    # Pass rate 0: a judge shown controls is counted whatever it answered, so
+    # the run goes on to the cases (the gate is tested on its own below).
+    h = Harness(monkeypatch, reply, judge={"control_pass_rate": 0.0})
     h.go()
     j2 = h.judgements_for("j2")
     assert j2 and all(j["status"] == "failed" for _, j in j2)
@@ -558,6 +563,153 @@ def test_control_score_flags_a_weak_judge(monkeypatch: pytest.MonkeyPatch) -> No
     assert scores["j1"]["controls_caught"] == 3 and scores["j1"]["controls_shown"] == 3
     assert scores["j1"]["counted"] is True
     assert scores["j2"]["controls_caught"] == 0 and scores["j2"]["counted"] is False
+
+
+# -- stop after the controls -------------------------------------------------------------
+
+
+def _spy_needs_person(h: Harness) -> list[dict[str, str]]:
+    calls: list[dict[str, str]] = []
+    real = h.store.set_needs_person
+
+    async def spy(reasons: dict[str, str]) -> None:
+        calls.append(dict(reasons))
+        await real(reasons)
+
+    h.store.set_needs_person = spy  # type: ignore[method-assign]
+    return calls
+
+
+def _case_prompts(h: Harness) -> set[str]:
+    """The prompts the non-control cases would have been sent with."""
+    cfg = h.run.sel.item.judge
+    props, kinds = cfg.property_map, cfg.kind_map
+    return {
+        jm.judge_prompt(props[p.presented_property_id], kinds[p.kind_id], p.answer.text)
+        for p in (c["planned"] for c in h.store.cases.values())
+        if not p.is_control
+    }
+
+
+def _assert_stopped_after_controls(
+    h: Harness, result: dict[str, Any], stopped: list[str], calls_per_control: int
+) -> None:
+    cases = h.store.cases
+    controls = [cid for cid, c in cases.items() if c["planned"].is_control]
+    assert len(controls) == 3 and len(cases) == 8
+    # Only the controls were sent; no case prompt ever reached a judge.
+    assert len(h.router.requests) == calls_per_control * len(controls)
+    sent = {r.messages[0]["content"] for r in h.router.requests}
+    assert not sent & _case_prompts(h)
+    assert {cid for cid, _ in h.store.judgements} == set(controls)
+    for cid, c in cases.items():
+        assert c["state"] == ("judged" if cid in controls else "not_judged")
+        assert c["needs_person"] is None  # controls included
+    summary = result["summary"]
+    assert summary["stopped_after_controls"] == stopped
+    assert (summary["cases_total"], summary["cases_judged"], summary["cases_not_judged"]) == (
+        8,
+        3,
+        5,
+    )
+    assert summary["needs_person"] == {"disagree": 0, "audit": 0}
+    progress = result["progress"]
+    assert progress["targets_total"] == 8 and progress["targets_done"] == 3
+    assert progress["cases_judged"] == 3 and progress["cases_not_judged"] == 5
+    assert progress["budget_reached"] is False
+    scores = {s["id"]: s for s in result["judges"]}
+    assert [j for j, s in scores.items() if not s["counted"]] == stopped
+    assert all(s["controls_shown"] == 3 for s in scores.values())
+
+
+def test_a_judge_failing_every_control_stops_the_run_after_the_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        verdict = "tests" if model == "judge-model-two" else "does_not"
+        return verdict_reply(verdict, first_line_of_artefact(prompt))
+
+    h = Harness(monkeypatch, reply)
+    needs_calls = _spy_needs_person(h)
+    result = h.go()  # completes: no exception, so the item is not retried
+    # One valid reply per judge per control.
+    _assert_stopped_after_controls(h, result, ["j2"], calls_per_control=2)
+    assert needs_calls == []
+    scores = {s["id"]: s for s in result["judges"]}
+    assert scores["j1"]["controls_caught"] == 3 and scores["j2"]["controls_caught"] == 0
+
+
+def _always_invalid(model: str, prompt: str, attempt: int, cap: int) -> str:
+    if model == "judge-model-two":
+        return "{broken"
+    return verdict_reply("does_not", first_line_of_artefact(prompt))
+
+
+def _always_raises(model: str, prompt: str, attempt: int, cap: int) -> str:
+    if model == "judge-model-two":
+        raise ConnectionError("provider unavailable")
+    return verdict_reply("does_not", first_line_of_artefact(prompt))
+
+
+@pytest.mark.parametrize("reply", [_always_invalid, _always_raises], ids=["invalid", "raises"])
+def test_a_judge_that_cannot_answer_stops_the_run_after_the_controls(
+    monkeypatch: pytest.MonkeyPatch, reply: Reply
+) -> None:
+    h = Harness(monkeypatch, reply)
+    needs_calls = _spy_needs_person(h)
+    result = h.go()
+    # j1 answers once per control; j2 is tried twice (first call + one retry).
+    _assert_stopped_after_controls(h, result, ["j2"], calls_per_control=3)
+    assert needs_calls == []
+    j2 = h.judgements_for("j2")
+    assert len(j2) == 3 and all(j["status"] == "failed" for _, j in j2)
+
+
+def test_two_good_judges_go_on_to_the_cases(monkeypatch: pytest.MonkeyPatch) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        # Both judges catch every control; on the cases they split.
+        verdict = "does_not"
+        if prompt in case_prompts and model == "judge-model-two":
+            verdict = "partly"
+        return verdict_reply(verdict, first_line_of_artefact(prompt))
+
+    case_prompts: set[str] = set()
+    h = Harness(monkeypatch, reply)
+    needs_calls = _spy_needs_person(h)
+    real_insert = h.store.insert_cases
+
+    async def insert(run_id: str, cases: Any) -> dict[str, str]:
+        ids = await real_insert(run_id, cases)
+        case_prompts.update(_case_prompts(h))
+        return ids
+
+    h.store.insert_cases = insert  # type: ignore[method-assign]
+    result = h.go()
+    assert result["summary"]["stopped_after_controls"] == []
+    assert all(c["state"] == "judged" for c in h.store.cases.values())
+    assert len(h.router.requests) == 2 * 8
+    assert len(needs_calls) == 1
+    non_controls = [c for c in h.store.cases.values() if not c["planned"].is_control]
+    assert all(c["needs_person"] == "disagree" for c in non_controls)
+    assert result["summary"]["needs_person"] == {"disagree": 5, "audit": 0}
+
+
+def test_a_plan_without_controls_has_no_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    def reply(model: str, prompt: str, attempt: int, cap: int) -> str:
+        verdict = "tests" if model == "judge-model-two" else "does_not"
+        return verdict_reply(verdict, first_line_of_artefact(prompt))
+
+    # No stored answer has this wording, so no control is built.
+    controls = {"per_property_kind": 1, "rotation": 1, "wording": "unused"}
+    h = Harness(monkeypatch, reply, judge={"controls": controls})
+    result = h.go()
+    summary = result["summary"]
+    assert summary["controls_built"] == 0 and summary["stopped_after_controls"] == []
+    assert summary["cases_total"] == 5 and summary["cases_not_judged"] == 0
+    assert all(c["state"] == "judged" for c in h.store.cases.values())
+    assert all(c["needs_person"] == "disagree" for c in h.store.cases.values())
+    # Shown no control, neither judge is counted; that alone does not stop a run.
+    assert all(s["counted"] is False for s in result["judges"])
 
 
 # -- needs a person ---------------------------------------------------------------------

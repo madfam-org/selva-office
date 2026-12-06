@@ -4,7 +4,10 @@ Judges answers that earlier items ALREADY stored (completed child tasks of the
 items in ``judge.source_items``): nothing is regenerated. Each case is sent,
 blind, to the two configured judges; every judgement is stored in
 ``eval_judgements`` and every case in ``eval_cases`` (run id = this item's
-parent task id). Controls are judged first, then the cases. After judging,
+parent task id). Controls are judged first, then the cases. When the plan has
+controls and a judge is not counted on them (``control_scores``), the cases
+are never started: the run completes with ``summary.stopped_after_controls``
+naming those judges and marks no case for a person. Otherwise, after judging,
 the cases a person must rule on are marked (``needs_person``) and each judge
 gets a control score. The parent task's result carries progress and counts,
 never artefact text.
@@ -408,27 +411,47 @@ async def run_judge(run: ItemRun, store: JudgeStore | None = None) -> dict[str, 
         async with sem:
             await judge_case(case)
 
-    errors: list[BaseException] = []
-    # Controls first, for both judges; then the cases. Every started case is
-    # awaited before anything else happens, even when one of them raised.
-    for phase in (plan.controls, plan.cases):
+    async def judge_phase(phase: Sequence[PlannedCase]) -> list[BaseException]:
+        # Every started case is awaited before anything else happens, even
+        # when one of them raised.
         results = await asyncio.gather(*(guarded(c) for c in phase), return_exceptions=True)
-        errors += [r for r in results if isinstance(r, BaseException)]
-        if errors:
-            break
-    # Whatever was judged gets its needs-a-person marks, even when judging
-    # stopped early; cases never judged stay ``not_judged``.
-    needs = select_for_person(outcomes.values(), cfg)
-    await store.set_needs_person({case_ids[k]: r for k, r in needs.items()})
+        return [r for r in results if isinstance(r, BaseException)]
+
+    # Controls first, for both judges.
+    errors = await judge_phase(plan.controls)
+    # Gate: a judge that cannot be counted on the controls would make almost
+    # every case a disagreement, so the cases are not started at all. Nothing
+    # is marked for a person and the run completes (no retry re-spends on the
+    # controls); the cases stay ``not_judged``. No controls -> no gate.
+    stopped: list[str] = []
+    if not errors and plan.controls:
+        gate = control_scores(outcomes.values(), cfg.judges, cfg.control_pass_rate)
+        stopped = [str(s["id"]) for s in gate if not s["counted"]]
+    if not errors and not stopped:
+        errors = await judge_phase(plan.cases)
+    needs: dict[str, str] = {}
+    if not stopped:
+        # Whatever was judged gets its needs-a-person marks, even when judging
+        # stopped early on an error or the budget; cases never judged stay
+        # ``not_judged``.
+        needs = select_for_person(outcomes.values(), cfg)
+        await store.set_needs_person({case_ids[k]: r for k, r in needs.items()})
     run.progress_extra = extra()
     if errors:
         raise errors[0]
+    if stopped:
+        logger.warning(
+            "credit autopilot judge item %s stopped after the controls: judge(s) %s not counted",
+            run.sel.item.id,
+            ", ".join(stopped),
+        )
 
     scores = control_scores(outcomes.values(), cfg.judges, cfg.control_pass_rate)
     return {
         "progress": run.progress(),
         "summary": {
             **extra(),
+            "stopped_after_controls": stopped,
             "needs_person": {
                 "disagree": sum(1 for r in needs.values() if r == "disagree"),
                 "audit": sum(1 for r in needs.values() if r == "audit"),
