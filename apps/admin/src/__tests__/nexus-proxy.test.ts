@@ -160,6 +160,33 @@ describe('admin /api/nexus proxy', () => {
     expect((init.headers as Headers).get('authorization')).toBe(`Bearer ${token}`);
   });
 
+  it('follows the redirect when the response body is one branch of a tee, as Next.js fetch returns it', { timeout: 3000 }, async () => {
+    const token = await januaToken();
+    // Next's patched fetch clones responses with body.tee() and may keep the
+    // other branch unread; cancelling one branch alone never settles.
+    // A byte stream, like an undici response body.
+    const source = new ReadableStream({
+      type: 'bytes',
+      pull(controller) {
+        controller.close();
+      },
+    });
+    const [otherBranch, handedOutBranch] = source.tee();
+    void otherBranch; // never read or cancelled, like Next's clone
+    const handedOut = new Response(handedOutBranch, {
+      status: 307,
+      headers: { location: 'http://nexus.internal/api/v1/agents/' },
+    });
+    fetchMock
+      .mockResolvedValueOnce(handedOut)
+      .mockResolvedValueOnce(Response.json({ items: [], total: 0, limit: 50, offset: 0 }));
+
+    const res = await GET(req('/api/nexus/api/v1/agents', { 'janua-session': token }), ctx(['api', 'v1', 'agents']));
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('replays the method and body when following the trailing-slash redirect', async () => {
     const token = await januaToken();
     fetchMock

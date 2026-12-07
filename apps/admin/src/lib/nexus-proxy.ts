@@ -132,7 +132,11 @@ export async function proxyToNexus(
     upstream = await send(target);
     const slashTarget = trailingSlashTarget(target, upstream);
     if (slashTarget) {
-      await upstream.body?.cancel();
+      // Drain the (empty) redirect body rather than cancel it: inside a route
+      // handler Next's patched fetch may hand back one branch of a tee'd body,
+      // and cancelling a single tee branch never settles, so the follow-up
+      // request was never sent.
+      await upstream.arrayBuffer();
       upstream = await send(slashTarget);
     }
   } catch {
