@@ -5,24 +5,31 @@ import AgentsPage from '../app/agents/page';
 /** Nexus list endpoints answer with a page, not a bare array. */
 const page = <T,>(items: T[]) => ({ items, total: items.length, limit: 50, offset: 0 });
 
+// As GET /api/v1/agents returns them (snake_case).
 const mockAgents = [
   {
     id: 'a1',
     name: 'Coder-Alpha',
     role: 'coder' as const,
     status: 'idle' as const,
-    departmentId: 'd1',
+    department_id: 'd1',
+    current_task_id: null,
     level: 3,
     skill_ids: [],
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
   },
   {
     id: 'a2',
     name: 'Researcher-Alpha',
     role: 'researcher' as const,
     status: 'working' as const,
-    departmentId: 'd2',
+    department_id: 'd2',
+    current_task_id: null,
     level: 5,
     skill_ids: [],
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
   },
 ];
 
@@ -205,6 +212,30 @@ describe('AgentsPage', () => {
     // A select dropdown and Save/Cancel should appear
     expect(screen.getByText('Save')).toBeInTheDocument();
     expect(screen.getAllByText('Cancel').length).toBeGreaterThan(0);
+  });
+
+  it('reassigns through POST /api/v1/agents/{id}/assign with department_id', async () => {
+    mockFetchForAgents();
+    render(<AgentsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Coder-Alpha')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByText('Reassign')[0]);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'd2' } });
+    fireEvent.click(screen.getByText('Save'));
+
+    await waitFor(() => {
+      const call = vi
+        .mocked(global.fetch)
+        .mock.calls.find(([url]) => String(url).includes('/assign'));
+      expect(call).toBeDefined();
+      const [url, init] = call as [string, RequestInit];
+      expect(url).toBe('/api/nexus/api/v1/agents/a1/assign');
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(init.body as string)).toEqual({ department_id: 'd2' });
+    });
   });
 
   it('shows error when fetch fails', async () => {

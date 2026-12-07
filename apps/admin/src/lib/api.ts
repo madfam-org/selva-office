@@ -7,6 +7,7 @@
  * token is never readable by browser JS.
  */
 
+import type { Agent } from '@selva/shared-types';
 import { NEXUS_PROXY_PREFIX } from './nexus-proxy';
 
 export async function apiFetch(
@@ -54,4 +55,33 @@ export interface ComputeTokenStatus {
   used: number;
   remaining: number;
   reset_at: string;
+}
+
+/** An agent as `GET /api/v1/agents` returns it (snake_case). */
+export interface AgentRecord {
+  id: string;
+  name: string;
+  role: Agent['role'];
+  status: Agent['status'];
+  level: number;
+  department_id: string | null;
+  current_task_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Map an API agent record to the shared `Agent` shape the pages use. */
+export function toAgent(raw: AgentRecord): Agent {
+  return {
+    id: raw.id,
+    name: raw.name,
+    role: raw.role,
+    status: raw.status,
+    level: raw.level,
+    departmentId: raw.department_id ?? null,
+    currentTaskId: raw.current_task_id ?? null,
+    synergyBonuses: [],
+    createdAt: raw.created_at,
+    updatedAt: raw.updated_at,
+  };
 }

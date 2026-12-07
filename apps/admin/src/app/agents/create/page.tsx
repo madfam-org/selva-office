@@ -53,7 +53,7 @@ export default function CreateAgentPage() {
     try {
       const body: Record<string, unknown> = { name: name.trim(), role };
       if (departmentId) {
-        body.departmentId = departmentId;
+        body.department_id = departmentId;
       }
 
       const res = await apiFetch('/api/v1/agents', {

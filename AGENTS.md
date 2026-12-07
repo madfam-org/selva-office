@@ -1242,6 +1242,10 @@ block pattern (see any existing platform module for template).
 - **ORM**: SQLAlchemy with async sessions
 - **Tests**: pytest with pytest-asyncio
 - **Imports**: isort via ruff, `selva` as known-first-party
+- **Migrations**: never edit an Alembic migration that has shipped; add a new one. A change made
+  in place never reaches databases that already ran the old revision (a column renamed inside
+  `0015` kept its old name on existing databases until `0044`). Guard new migrations with
+  existence checks so the PreSync migration job can re-run them safely.
 
 ### TypeScript
 - **Strict mode**: enabled in all tsconfig.json files
@@ -1250,6 +1254,11 @@ block pattern (see any existing platform module for template).
 - **Tests**: vitest with jsdom + @testing-library/react for UI components
 - **Build**: Turborepo for monorepo orchestration
 - **Package manager**: pnpm with workspace protocol
+- **Admin console data**: tests mock nexus-api's real response shapes (list pages
+  `{ items, total, limit, offset }`, snake_case fields); map them to `@selva/shared-types` in
+  `apps/admin/src/lib/api.ts`. A change to the `/api/nexus` proxy also needs one run through
+  `next build` + `next start`: route handlers use Next's patched `fetch`, which mocked-`fetch`
+  unit tests never exercise.
 
 ## Git Workflow
 

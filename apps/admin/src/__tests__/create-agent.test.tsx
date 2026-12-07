@@ -109,6 +109,12 @@ describe('CreateAgentPage', () => {
     fireEvent.change(screen.getByLabelText('Role'), {
       target: { value: 'researcher' },
     });
+    await waitFor(() => {
+      expect(screen.getByText('Engineering')).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Department/), {
+      target: { value: 'd1' },
+    });
 
     // Mock the POST response
     fetchSpy.mockResolvedValueOnce({
@@ -129,6 +135,14 @@ describe('CreateAgentPage', () => {
       expect(
         screen.getByText('Agent created successfully!'),
       ).toBeInTheDocument();
+    });
+    const post = fetchSpy.mock.calls.find(
+      ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(JSON.parse((post![1] as RequestInit).body as string)).toMatchObject({
+      name: 'TestBot',
+      role: 'researcher',
+      department_id: 'd1',
     });
   });
 
