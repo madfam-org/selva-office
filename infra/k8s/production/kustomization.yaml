@@ -57,6 +57,8 @@ resources:
 - selva-secret-writer-sa.yaml
 - phynd-external-secret.yaml
 - provider-grants-external-secret.yaml
+# One complete set; see the file's header before touching any part of it.
+- network-policies.yaml
 
 commonLabels:
   app.kubernetes.io/managed-by: kustomize

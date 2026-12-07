@@ -29,6 +29,8 @@ jobs:
         run: pip install pyyaml
       - name: Run NetworkPolicy port lint
         run: python3 scripts/check-networkpolicy-ports.py infra/k8s/
+      - name: Namespace NetworkPolicies land as one complete set
+        run: python3 scripts/check-namespace-network-policy-set.py
 
   lint-ts:
     name: Lint TypeScript
