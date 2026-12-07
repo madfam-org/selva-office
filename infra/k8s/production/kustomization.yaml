@@ -35,6 +35,7 @@ namespace: selva
 # 503 `local_backend_unavailable`, que es el comportamiento correcto.
 # Provider credit grants + grant-funded Anthropic key (secret/selva). Parks in
 # SecretSyncError until the Vault properties exist; consumers are optional.
+# One complete set; see the file's header before touching any part of it.
 resources:
 - configmap.yaml
 - org-config.yaml
@@ -57,7 +58,6 @@ resources:
 - selva-secret-writer-sa.yaml
 - phynd-external-secret.yaml
 - provider-grants-external-secret.yaml
-# One complete set; see the file's header before touching any part of it.
 - network-policies.yaml
 
 commonLabels:
@@ -87,7 +87,7 @@ commonLabels:
 # observed in a ready production ReplicaSet after the newer audit-derived
 # digest failed to pull.
 images:
-- digest: sha256:b2b83afd61f838000825556edb6e01fb556a6bea48a517a71f8caf2489a0fe8f
+- digest: sha256:e5c40fdbb7598125f7a5d2914a2625917ae2936277acbcc214e7de6a68f38118
   name: ghcr.io/madfam-org/selva-admin
   newName: ghcr.io/madfam-org/selva-admin
 - digest: sha256:1a442e48cbad9f130a35cb76edae7da034ceae773dcb25be5f1984716848610c
@@ -96,10 +96,10 @@ images:
 - digest: sha256:cf5bbde0b1cfa33525c475607cfcaf9789af4fcdc11f98d5aa0345f348b84688
   name: ghcr.io/madfam-org/selva-gateway
   newName: ghcr.io/madfam-org/selva-gateway
-- digest: sha256:7e8107c904233f4a6f5c03eaf748d0cab289e34103680cfa5de7ccd4fdba736b
+- digest: sha256:3041926e71541565825eddc8ed32392c7146c053059b06f245881d45ee90e22e
   name: ghcr.io/madfam-org/selva-inference-gateway
   newName: ghcr.io/madfam-org/selva-inference-gateway
-- digest: sha256:406c4ad170a6cd57d1507972893b00d4ddc6b02ae72fccbe29de3beaa660df32
+- digest: sha256:de23d53178cc00b4e488f89dc68387612641ccc23fea7e6550f31409e5831bed
   name: ghcr.io/madfam-org/selva-nexus-api
   newName: ghcr.io/madfam-org/selva-nexus-api
 - digest: sha256:593092e4632ca9bb2ae485d82a8fc56c46f703ae71a4852e225dfdd3b6c53b4c
