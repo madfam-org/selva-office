@@ -34,6 +34,20 @@
 
 ---
 
+## Next (2026-12-07)
+
+**Landed today.** #396 (network policy) and #397 (billing daily limit).
+
+**Pending design.**
+
+- Admin cross-org scoping. Recommendation: platform admin via `PLATFORM_ORG_ID` on admin surfaces, audited.
+- Table ownership. Recommendation: transfer to `autoswarm` after an RLS check.
+- The tier-status route to Dhanam (Selva and Dhanam disagree on the path; design needed).
+
+**Lights-off delivery.** S2 is next. The F4 Janua pilot runs in a temporary namespace per run.
+
+---
+
 ## Autonomous Operations Program (2026-05-30)
 
 Canonical plan: [docs/AUTONOMOUS_OPERATIONS_PROGRAM.md](docs/AUTONOMOUS_OPERATIONS_PROGRAM.md).
