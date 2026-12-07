@@ -28,6 +28,7 @@ USAGE
 
 Exit codes: 0 pass, 1 a rule above failed, 2 could not read the manifests.
 """
+
 from __future__ import annotations
 
 import sys
@@ -99,7 +100,9 @@ def main() -> int:
         except yaml.YAMLError as exc:
             print(f"ERROR: could not parse {path}: {exc}", file=sys.stderr)
             return 2
-        other_policies += [f"{res}:{d['metadata']['name']}" for d in docs if d.get("kind") == "NetworkPolicy"]
+        other_policies += [
+            f"{res}:{d['metadata']['name']}" for d in docs if d.get("kind") == "NetworkPolicy"
+        ]
     if other_policies and SET_FILE not in resources:
         failures.append(
             f"NetworkPolicies {other_policies} are deployed without {SET_FILE}: "
@@ -120,7 +123,10 @@ def main() -> int:
     if failures:
         return 1
     listed = "listed" if SET_FILE in resources else "not listed"
-    print(f"OK: {len(names)} policies, the complete set; {SET_FILE} is {listed} in the production kustomization")
+    print(
+        f"OK: {len(names)} policies, the complete set; "
+        f"{SET_FILE} is {listed} in the production kustomization"
+    )
     return 0
 
 
