@@ -7,10 +7,12 @@ const mockBillingStatus = {
   daily_limit: 50000,
 };
 
+// As GET /api/v1/billing/tokens returns it.
 const mockTokenUsage = {
-  used_today: 12500,
   daily_limit: 50000,
+  used: 12500,
   remaining: 37500,
+  reset_at: '2026-12-08T00:00:00Z',
 };
 
 function mockBillingFetch() {

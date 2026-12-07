@@ -2,18 +2,15 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@selva/ui';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, type ComputeTokenStatus } from '@/lib/api';
 
 interface BillingStatus {
   tier: string;
   daily_limit: number;
 }
 
-interface TokenUsage {
-  used_today: number;
-  daily_limit: number;
-  remaining: number;
-}
+/** `GET /api/v1/billing/tokens` (see `ComputeTokenStatus` in lib/api). */
+type TokenUsage = ComputeTokenStatus;
 
 export default function BillingPage() {
   const [status, setStatus] = useState<BillingStatus | null>(null);
@@ -45,7 +42,7 @@ export default function BillingPage() {
     fetchData();
   }, [fetchData]);
 
-  const usagePercent = usage ? Math.min(100, (usage.used_today / usage.daily_limit) * 100) : 0;
+  const usagePercent = usage ? Math.min(100, (usage.used / usage.daily_limit) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-slate-900 px-6 py-8">
@@ -114,7 +111,7 @@ export default function BillingPage() {
               Daily Token Usage
             </h2>
             <p className="text-3xl font-bold text-white">
-              {usage?.used_today?.toLocaleString() ?? '0'}
+              {usage?.used?.toLocaleString() ?? '0'}
               <span className="text-lg text-slate-500">
                 {' '}/ {usage?.daily_limit?.toLocaleString() ?? '—'}
               </span>

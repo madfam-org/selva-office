@@ -8,7 +8,7 @@ import type {
   Department,
 } from '@selva/shared-types';
 import { Button } from '@selva/ui';
-import { apiFetch, pageItems } from '@/lib/api';
+import { apiFetch, pageItems, toAgent, type AgentRecord } from '@/lib/api';
 
 const ROLE_COLORS: Record<AgentRole, string> = {
   planner: 'bg-violet-800 text-violet-200',
@@ -48,7 +48,7 @@ export default function AgentsPage() {
       ]);
 
       if (agentsRes.ok) {
-        setAgents(pageItems<Agent>(await agentsRes.json()));
+        setAgents(pageItems<AgentRecord>(await agentsRes.json()).map(toAgent));
       }
       if (depsRes.ok) {
         setDepartments(pageItems<Department>(await depsRes.json()));
@@ -82,13 +82,10 @@ export default function AgentsPage() {
 
   const handleReassign = async (agentId: string, departmentId: string) => {
     try {
-      const res = await apiFetch(
-        `/api/v1/agents/${agentId}/department`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ departmentId }),
-        },
-      );
+      const res = await apiFetch(`/api/v1/agents/${agentId}/assign`, {
+        method: 'POST',
+        body: JSON.stringify({ department_id: departmentId }),
+      });
       if (res.ok) {
         setAgents((prev) =>
           prev.map((a) => (a.id === agentId ? { ...a, departmentId } : a)),
