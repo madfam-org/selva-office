@@ -49,6 +49,17 @@ export function pageTotal(body: unknown): number {
   return pageItems(body).length;
 }
 
+/**
+ * `GET /api/v1/billing/status`. `daily_limit` is the pricing table's limit
+ * for `tier`, or null when the tier is unknown or Dhanam was unreachable.
+ */
+export interface BillingStatus {
+  tier: string;
+  is_active: boolean;
+  daily_limit: number | null;
+  message?: string;
+}
+
 /** `GET /api/v1/billing/tokens` answers in snake_case. */
 export interface ComputeTokenStatus {
   daily_limit: number;
