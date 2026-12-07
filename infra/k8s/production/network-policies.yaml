@@ -1,0 +1,201 @@
+# Network policies for the Selva namespace — ONE COMPLETE SET.
+#
+# Read before changing anything here:
+#
+#   * The first policy that selects a pod makes that pod refuse every source
+#     and every destination that no policy allows. `selva-default-deny` selects
+#     every pod, so the namespace is closed by it and opened again only by the
+#     allow policies below. They work only together: never add, remove or edit
+#     one of them on its own, and never apply part of this file by hand.
+#   * Policies add up. An allowance anywhere in this file is an allowance for
+#     every pod the policy selects, whatever the other policies say.
+#   * Pod selectors here use `matchExpressions` or `{}` on purpose. The
+#     kustomization's `commonLabels` are added to every NetworkPolicy
+#     `podSelector.matchLabels` it finds, including the ones inside `from` and
+#     `to`; a `matchLabels` that names a pod in another namespace would then
+#     carry this project's labels and match nothing.
+#   * Ingress from the tunnel and from monitoring carries no `ports:` (the
+#     convention `scripts/check-networkpolicy-ports.py` enforces): those
+#     namespaces are the trust boundary, and a port list is one more way to
+#     drop traffic.
+#
+# What the set allows, and why:
+#
+#   in   cloudflare-tunnel -> every pod        public routes (*.selva.town)
+#   in   monitoring        -> every pod        metrics scrapes
+#   both same namespace    <-> same namespace  gateway, workers and admin
+#                                              calling nexus-api / colyseus
+#   out  kube-system :53                       DNS
+#   out  data :5432 :6432 :6379                Postgres, PgBouncer, Redis
+#   out  any public address :443               model providers, Janua
+#                                              (auth.madfam.io), Enclii's API,
+#                                              estate APIs, telemetry, backups
+#   out  Kubernetes API (workers, nexus-api)   in-cluster read and secret tools
+#   out  phynd-crm :3000 (gateway, workers)    the CRM's in-cluster service
+#
+# Kubelet probes come from the node itself and are not subject to these
+# policies on this cluster's policy controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-same-namespace
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-ingress-tunnel
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflare-tunnel
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-ingress-monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-egress-dns
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-egress-data
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6432
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-egress-https
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# The in-cluster address of the API is the service's first address on port
+# 443; the policy controller may see the connection before or after it is
+# translated to the API server's own port 6443, so both are allowed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-egress-kube-api
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - workers
+          - nexus-api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+      ports:
+        - protocol: TCP
+          port: 443
+    - ports:
+        - protocol: TCP
+          port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: selva-allow-egress-phynd-crm
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - gateway
+          - workers
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: phynd-crm
+      ports:
+        - protocol: TCP
+          port: 3000
