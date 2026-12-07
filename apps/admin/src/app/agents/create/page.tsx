@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { AgentRole, Department } from '@selva/shared-types';
 import { Button } from '@selva/ui';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, pageItems } from '@/lib/api';
 
 const AGENT_ROLES: AgentRole[] = [
   'planner',
@@ -27,7 +27,7 @@ export default function CreateAgentPage() {
     try {
       const res = await apiFetch('/api/v1/departments');
       if (res.ok) {
-        setDepartments(await res.json());
+        setDepartments(pageItems<Department>(await res.json()));
       }
     } catch {
       // Non-critical: department select will be empty

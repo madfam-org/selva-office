@@ -37,13 +37,23 @@ const mockDepartments = [
   { id: 'd2', name: 'Research', slug: 'research' },
 ];
 
-const mockPendingApprovals = { count: 5 };
+// Nexus list endpoints answer with a page; `total` counts every match even
+// when `items` holds only the first `limit` of them.
+const page = <T,>(items: T[], total = items.length) => ({
+  items,
+  total,
+  limit: 50,
+  offset: 0,
+});
 
+const mockPendingApprovals = page([{ id: 'r1', status: 'pending' }], 5);
+
+// GET /api/v1/billing/tokens answers in snake_case.
 const mockTokens = {
-  dailyLimit: 10000,
+  daily_limit: 10000,
   used: 2500,
   remaining: 7500,
-  resetAt: '2026-03-16T00:00:00Z',
+  reset_at: '2026-03-16T00:00:00Z',
 };
 
 function mockFetchResponses() {
@@ -53,16 +63,16 @@ function mockFetchResponses() {
     if (urlStr.includes('/api/v1/agents')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve(mockAgents),
+        json: () => Promise.resolve(page(mockAgents)),
       } as Response);
     }
     if (urlStr.includes('/api/v1/departments')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve(mockDepartments),
+        json: () => Promise.resolve(page(mockDepartments)),
       } as Response);
     }
-    if (urlStr.includes('/api/v1/approvals/pending')) {
+    if (urlStr.includes('/api/v1/approvals')) {
       return Promise.resolve({
         ok: true,
         json: () => Promise.resolve(mockPendingApprovals),
@@ -121,6 +131,21 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('5')).toBeInTheDocument();
     expect(screen.getByText('Compute Tokens')).toBeInTheDocument();
     expect(screen.getByText('7,500')).toBeInTheDocument();
+  });
+
+  it('asks for the pending approvals list, not a path the API does not serve', async () => {
+    mockFetchResponses();
+    render(<AdminDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Pending Approvals')).toBeInTheDocument();
+    });
+
+    const urls = vi
+      .mocked(global.fetch)
+      .mock.calls.map(([url]) => (typeof url === 'string' ? url : url.toString()));
+    expect(urls).toContain('/api/nexus/api/v1/approvals?limit=1');
+    expect(urls.some((u) => u.includes('/approvals/pending'))).toBe(false);
   });
 
   it('renders navigation links for sub-pages', async () => {

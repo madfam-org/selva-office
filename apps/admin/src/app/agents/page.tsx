@@ -8,7 +8,7 @@ import type {
   Department,
 } from '@selva/shared-types';
 import { Button } from '@selva/ui';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, pageItems } from '@/lib/api';
 
 const ROLE_COLORS: Record<AgentRole, string> = {
   planner: 'bg-violet-800 text-violet-200',
@@ -48,10 +48,10 @@ export default function AgentsPage() {
       ]);
 
       if (agentsRes.ok) {
-        setAgents(await agentsRes.json());
+        setAgents(pageItems<Agent>(await agentsRes.json()));
       }
       if (depsRes.ok) {
-        setDepartments(await depsRes.json());
+        setDepartments(pageItems<Department>(await depsRes.json()));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load agents');

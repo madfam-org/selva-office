@@ -59,6 +59,41 @@ export interface ProxyOptions {
   token: string | null | undefined;
 }
 
+/** Redirect statuses that keep the method and body (the ones Starlette emits). */
+const METHOD_PRESERVING_REDIRECTS = new Set([307, 308]);
+
+/**
+ * When the upstream answers with a redirect that only appends a trailing
+ * slash to the requested path (Starlette's `redirect_slashes` for routes
+ * declared as `/`), return the slash-terminated target on the same fixed
+ * upstream; otherwise null.
+ *
+ * The Location header itself is never followed: it carries the upstream's own
+ * idea of scheme and host (plain http behind the ingress), which the browser
+ * would refuse as mixed content, and this app's routing strips trailing
+ * slashes before they reach this proxy, so the browser cannot ask for the
+ * canonical path itself.
+ */
+export function trailingSlashTarget(target: URL, upstream: Response): URL | null {
+  if (!METHOD_PRESERVING_REDIRECTS.has(upstream.status)) return null;
+  const location = upstream.headers.get('location');
+  if (!location) return null;
+
+  let resolved: URL;
+  try {
+    resolved = new URL(location, target);
+  } catch {
+    return null;
+  }
+  if (target.pathname.endsWith('/')) return null;
+  if (resolved.pathname !== `${target.pathname}/`) return null;
+  if (resolved.search !== target.search) return null;
+
+  const next = new URL(target);
+  next.pathname = `${target.pathname}/`;
+  return next;
+}
+
 export async function proxyToNexus(
   request: Request,
   segments: string[] | undefined,
@@ -87,16 +122,19 @@ export async function proxyToNexus(
 
   const method = request.method.toUpperCase();
   const hasBody = method !== 'GET' && method !== 'HEAD';
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+
+  const send = (url: URL) =>
+    fetch(url, { method, headers, body, redirect: 'manual', cache: 'no-store' });
 
   let upstream: Response;
   try {
-    upstream = await fetch(target, {
-      method,
-      headers,
-      body: hasBody ? await request.arrayBuffer() : undefined,
-      redirect: 'manual',
-      cache: 'no-store',
-    });
+    upstream = await send(target);
+    const slashTarget = trailingSlashTarget(target, upstream);
+    if (slashTarget) {
+      await upstream.body?.cancel();
+      upstream = await send(slashTarget);
+    }
   } catch {
     return Response.json({ error: 'upstream_unavailable' }, { status: 502 });
   }

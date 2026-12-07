@@ -134,6 +134,69 @@ describe('admin /api/nexus proxy', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('follows a trailing-slash redirect on the fixed upstream instead of handing it to the browser', async () => {
+    const token = await januaToken();
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 307,
+          headers: { location: 'http://nexus.internal/api/v1/approvals/?limit=1' },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ items: [], total: 0, limit: 1, offset: 0 }));
+
+    const res = await GET(
+      req('/api/nexus/api/v1/approvals?limit=1', { 'janua-session': token }),
+      ctx(['api', 'v1', 'approvals']),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('location')).toBeNull();
+    expect(await res.json()).toEqual({ items: [], total: 0, limit: 1, offset: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [second, init] = fetchMock.mock.calls[1] as [URL, RequestInit];
+    // Same fixed upstream (scheme and host from configuration, never from Location).
+    expect(second.toString()).toBe('https://nexus.example.test/api/v1/approvals/?limit=1');
+    expect((init.headers as Headers).get('authorization')).toBe(`Bearer ${token}`);
+  });
+
+  it('replays the method and body when following the trailing-slash redirect', async () => {
+    const token = await januaToken();
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(null, { status: 307, headers: { location: 'http://nexus.internal/api/v1/agents/' } }),
+      )
+      .mockResolvedValueOnce(Response.json({ id: 'a1' }, { status: 201 }));
+
+    const res = await POST(
+      req('/api/nexus/api/v1/agents', { 'janua-session': token }, { method: 'POST', body: '{"name":"a"}' }),
+      ctx(['api', 'v1', 'agents']),
+    );
+
+    expect(res.status).toBe(201);
+    const [second, init] = fetchMock.mock.calls[1] as [URL, RequestInit];
+    expect(second.toString()).toBe('https://nexus.example.test/api/v1/agents/');
+    expect(init.method).toBe('POST');
+    expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe('{"name":"a"}');
+  });
+
+  it('passes any other redirect through without following it', async () => {
+    const token = await januaToken();
+    // A different path, not the same one with a slash appended.
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, { status: 307, headers: { location: 'https://elsewhere.example.test/api/v1/other/' } }),
+    );
+    fetchMock.mockResolvedValueOnce(Response.json({ unexpected: true }));
+
+    const res = await GET(
+      req('/api/nexus/api/v1/agents', { 'janua-session': token }),
+      ctx(['api', 'v1', 'agents']),
+    );
+
+    expect(res.status).toBe(307);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses paths outside /api/v1', async () => {
     const res = await GET(req('/api/nexus/x', { 'janua-session': await januaToken() }), ctx(['metrics']));
     expect(res.status).toBe(404);
