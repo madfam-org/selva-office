@@ -7,7 +7,12 @@ import type {
   ComputeTokenBucket,
   Department,
 } from '@selva/shared-types';
-import { apiFetch } from '@/lib/api';
+import {
+  apiFetch,
+  pageItems,
+  pageTotal,
+  type ComputeTokenStatus,
+} from '@/lib/api';
 
 interface SystemOverview {
   totalAgents: number;
@@ -47,29 +52,28 @@ export default function AdminDashboard() {
           [
             apiFetch('/api/v1/agents'),
             apiFetch('/api/v1/departments'),
-            apiFetch('/api/v1/approvals/pending'),
+            apiFetch('/api/v1/approvals?limit=1'),
             apiFetch('/api/v1/billing/tokens'),
           ],
         );
 
-        const agents: Agent[] = agentsRes.ok ? await agentsRes.json() : [];
-        const departments: Department[] = depsRes.ok
-          ? await depsRes.json()
-          : [];
-        const pendingApprovals: { count: number } = approvalsRes.ok
-          ? await approvalsRes.json()
-          : { count: 0 };
+        const agentsPage: unknown = agentsRes.ok ? await agentsRes.json() : [];
+        const depsPage: unknown = depsRes.ok ? await depsRes.json() : [];
+        // The approvals list is already limited to pending requests.
+        const pendingApprovals = approvalsRes.ok
+          ? pageTotal(await approvalsRes.json())
+          : 0;
         const computeTokens: ComputeTokenBucket = tokensRes.ok
-          ? await tokensRes.json()
+          ? toComputeTokenBucket(await tokensRes.json())
           : { dailyLimit: 10000, used: 0, remaining: 10000, resetAt: '' };
 
         setOverview({
-          totalAgents: agents.length,
-          totalDepartments: departments.length,
-          pendingApprovals: pendingApprovals.count,
+          totalAgents: pageTotal(agentsPage),
+          totalDepartments: pageTotal(depsPage),
+          pendingApprovals,
           computeTokens,
-          agents,
-          departments,
+          agents: pageItems<Agent>(agentsPage),
+          departments: pageItems<Department>(depsPage),
         });
       } catch (err) {
         setError(
@@ -183,6 +187,15 @@ export default function AdminDashboard() {
       )}
     </div>
   );
+}
+
+function toComputeTokenBucket(raw: ComputeTokenStatus): ComputeTokenBucket {
+  return {
+    dailyLimit: raw.daily_limit,
+    used: raw.used,
+    remaining: raw.remaining,
+    resetAt: raw.reset_at,
+  };
 }
 
 function StatCard({

@@ -24,3 +24,34 @@ export async function apiFetch(
     credentials: 'same-origin',
   });
 }
+
+/**
+ * Nexus list endpoints answer with a page, `{ items, total, limit, offset }`.
+ * These read one defensively: a bare array is accepted as the items, and any
+ * other body yields an empty list.
+ */
+export function pageItems<T>(body: unknown): T[] {
+  if (Array.isArray(body)) return body as T[];
+  if (body && typeof body === 'object') {
+    const items = (body as { items?: unknown }).items;
+    if (Array.isArray(items)) return items as T[];
+  }
+  return [];
+}
+
+/** The `total` of a Nexus page, falling back to the number of items. */
+export function pageTotal(body: unknown): number {
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const total = (body as { total?: unknown }).total;
+    if (typeof total === 'number' && Number.isFinite(total)) return total;
+  }
+  return pageItems(body).length;
+}
+
+/** `GET /api/v1/billing/tokens` answers in snake_case. */
+export interface ComputeTokenStatus {
+  daily_limit: number;
+  used: number;
+  remaining: number;
+  reset_at: string;
+}

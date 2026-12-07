@@ -2,6 +2,9 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AgentsPage from '../app/agents/page';
 
+/** Nexus list endpoints answer with a page, not a bare array. */
+const page = <T,>(items: T[]) => ({ items, total: items.length, limit: 50, offset: 0 });
+
 const mockAgents = [
   {
     id: 'a1',
@@ -35,13 +38,13 @@ function mockFetchForAgents() {
     if (urlStr.includes('/api/v1/departments')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve(mockDepartments),
+        json: () => Promise.resolve(page(mockDepartments)),
       } as Response);
     }
     if (urlStr.includes('/api/v1/agents')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve(mockAgents),
+        json: () => Promise.resolve(page(mockAgents)),
       } as Response);
     }
 
@@ -170,12 +173,12 @@ describe('AgentsPage', () => {
       if (urlStr.includes('/api/v1/departments')) {
         return Promise.resolve({
           ok: true,
-          json: () => Promise.resolve(mockDepartments),
+          json: () => Promise.resolve(page(mockDepartments)),
         } as Response);
       }
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve(mockAgents),
+        json: () => Promise.resolve(page(mockAgents)),
       } as Response);
     });
 
