@@ -104,15 +104,35 @@ async def billing_status() -> dict[str, object]:
                 headers={"Authorization": f"Bearer {settings.dhanam_webhook_secret}"},
             )
             response.raise_for_status()
-            return response.json()
+            body: dict[str, object] = response.json()
     except httpx.HTTPError as exc:
         logger.warning("Dhanam billing API unreachable: %s", exc)
-        # Return a graceful degradation response.
+        # Return a graceful degradation response. ``daily_limit`` stays null:
+        # this tier is a placeholder, not one Dhanam reported, so no limit
+        # is derived from it.
         return {
             "tier": "starter",
             "is_active": True,
             "message": "Billing service temporarily unavailable; showing cached tier",
+            "daily_limit": None,
         }
+    if not isinstance(body.get("daily_limit"), int):
+        body["daily_limit"] = _tier_daily_limit(body.get("tier"))
+    return body
+
+
+def _tier_daily_limit(tier: object) -> int | None:
+    """Daily compute-token limit for a tier slug from the pricing table.
+
+    Unlike ``get_daily_limit`` this does not fall back to the default tier:
+    an unknown slug answers ``None`` so the admin UI shows no limit rather
+    than a number that belongs to another tier.
+    """
+    from ..billing_tiers import TIER_DAILY_TASK_LIMIT
+
+    if not isinstance(tier, str):
+        return None
+    return TIER_DAILY_TASK_LIMIT.get(tier)
 
 
 @router.get("/usage")

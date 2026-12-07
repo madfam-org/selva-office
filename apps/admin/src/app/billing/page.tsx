@@ -2,12 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@selva/ui';
-import { apiFetch, type ComputeTokenStatus } from '@/lib/api';
-
-interface BillingStatus {
-  tier: string;
-  daily_limit: number;
-}
+import { apiFetch, type BillingStatus, type ComputeTokenStatus } from '@/lib/api';
 
 /** `GET /api/v1/billing/tokens` (see `ComputeTokenStatus` in lib/api). */
 type TokenUsage = ComputeTokenStatus;
@@ -89,9 +84,11 @@ export default function BillingPage() {
             <p className="text-3xl font-bold text-indigo-400">
               {status?.tier ?? 'Unknown'}
             </p>
-            <p className="mt-2 font-mono text-xs text-slate-500">
-              Daily limit: {status?.daily_limit?.toLocaleString() ?? '—'} tokens
-            </p>
+            {typeof status?.daily_limit === 'number' && (
+              <p className="mt-2 font-mono text-xs text-slate-500">
+                Daily limit: {status.daily_limit.toLocaleString()} tokens
+              </p>
+            )}
             <div className="mt-4">
               <a
                 href={process.env.NEXT_PUBLIC_DHANAM_URL ?? 'https://api.dhan.am'}

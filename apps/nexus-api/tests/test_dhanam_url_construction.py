@@ -26,6 +26,7 @@ import httpx
 import pytest
 
 from nexus_api.billing_client import DhanamClient, get_billing_status
+from nexus_api.billing_tiers import TIER_DAILY_TASK_LIMIT
 from nexus_api.config import Settings
 from nexus_api.services.checkout_tiers import reset_catalog_cache
 
@@ -355,6 +356,41 @@ class TestBillingRouterUrls:
             resp = await client.get("/api/v1/billing/status", headers=auth_headers)
         assert resp.status_code == 200
         assert rec.url == "https://api.dhan.am/v1/subscription/status"
+        # The admin tier card reads daily_limit; the route adds it from the
+        # pricing table for the tier Dhanam reported.
+        assert resp.json() == {
+            "tier": "starter",
+            "is_active": True,
+            "daily_limit": TIER_DAILY_TASK_LIMIT["starter"],
+        }
+
+    async def test_status_route_unknown_tier_has_no_limit(
+        self, client: httpx.AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        # No fallback to the default tier's number: an unknown slug is null.
+        rec = _Recorder(body={"tier": "not_a_tier", "is_active": True})
+        with (
+            patch("nexus_api.routers.billing.get_settings", return_value=_settings_with_dhanam()),
+            _intercept(rec),
+        ):
+            resp = await client.get("/api/v1/billing/status", headers=auth_headers)
+        assert resp.status_code == 200
+        assert resp.json()["daily_limit"] is None
+
+    async def test_status_route_fallback_has_no_limit(
+        self, client: httpx.AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        # Dhanam unreachable: the placeholder tier carries no derived limit.
+        rec = _Recorder(status_code=404, body={"message": "Not Found"})
+        with (
+            patch("nexus_api.routers.billing.get_settings", return_value=_settings_with_dhanam()),
+            _intercept(rec),
+        ):
+            resp = await client.get("/api/v1/billing/status", headers=auth_headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert set(body) == {"tier", "is_active", "message", "daily_limit"}
+        assert body["daily_limit"] is None
 
 
 @pytest.mark.asyncio
