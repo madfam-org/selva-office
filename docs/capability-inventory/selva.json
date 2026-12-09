@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "product": "selva",
+  "service": "selva-office",
+  "owner": "madfam-org/selva-office",
+  "coverage": "partial",
+  "source_revision": "efd7195a34cfa74e9bcd85c64af7f5941f5d8da5",
+  "observed_at": "2026-12-09T13:15:05Z",
+  "capabilities": [
+    {
+      "id": "office-space",
+      "label": "Oficina virtual",
+      "job": "Entrar al espacio de trabajo una vez completada la configuración inicial.",
+      "audience": "authenticated",
+      "lifecycle": "implemented",
+      "evidence_url": "https://github.com/madfam-org/selva-office/blob/efd7195a34cfa74e9bcd85c64af7f5941f5d8da5/apps/office-ui/src/app/office/page.tsx",
+      "surfaces": [
+        {
+          "kind": "browser",
+          "entry": "/office",
+          "action": "read",
+          "access": "authenticated",
+          "observed": "source_reviewed",
+          "evidence_url": "https://github.com/madfam-org/selva-office/blob/efd7195a34cfa74e9bcd85c64af7f5941f5d8da5/apps/office-ui/src/app/office/page.tsx"
+        }
+      ],
+      "offers": []
+    },
+    {
+      "id": "compute-budget",
+      "label": "Presupuesto diario de cómputo",
+      "job": "Consultar el saldo disponible de cómputo para la organización.",
+      "audience": "authenticated",
+      "lifecycle": "implemented",
+      "evidence_url": "https://github.com/madfam-org/selva-office/blob/efd7195a34cfa74e9bcd85c64af7f5941f5d8da5/apps/nexus-api/nexus_api/routers/billing_internal.py",
+      "surfaces": [
+        {
+          "kind": "api",
+          "entry": "POST /api/v1/billing/check-budget",
+          "action": "read",
+          "access": "authorized_organization_user",
+          "observed": "source_reviewed",
+          "evidence_url": "https://github.com/madfam-org/selva-office/blob/efd7195a34cfa74e9bcd85c64af7f5941f5d8da5/apps/nexus-api/nexus_api/routers/billing_internal.py"
+        }
+      ],
+      "offers": []
+    }
+  ]
+}

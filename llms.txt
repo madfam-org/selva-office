@@ -58,3 +58,7 @@ Compact LLM context index for this repository.
 Routine production operations are Enclii-first. Use Enclii web, API, or CLI
 before raw infrastructure tools. Direct `kubectl`, `helm`, SSH, provider CLIs,
 `docker exec`, or direct container access is bootstrap/break-glass only.
+
+## Machine-readable capabilities
+
+- [selva capability inventory](docs/capability-inventory/selva.json)
