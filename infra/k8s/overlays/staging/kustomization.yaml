@@ -87,6 +87,10 @@ patches:
     target:
       kind: ExternalSecret
       name: selva-provider-grants
+  - path: patch-delete-anthropic-tenant-e6cb-externalsecret.yaml
+    target:
+      kind: ExternalSecret
+      name: selva-anthropic-tenant-e6cb
   - path: patch-delete-inference-gateway.yaml
     target:
       kind: Deployment

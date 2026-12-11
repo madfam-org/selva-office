@@ -29,6 +29,20 @@ data:
         adapter: anthropic
         api_key_env: ANTHROPIC_API_KEY_OPS
 
+      # A client's OWN Anthropic API account (its organization, its contract,
+      # its workspace spend limit), for that client's tenant only. Inert
+      # without its key: ANTHROPIC_API_KEY_TENANT_E6CB comes from the ExternalSecret
+      # selva-anthropic-tenant-e6cb (Vault secret/selva, anthropic_api_key_tenant_e6cb, filled
+      # by the client through the Enclii intake); absent ⇒ not registered ⇒
+      # no call. Listed in PROVIDER_GRANTS_REQUIRED_FOR, so it spends only
+      # under a grant whose provider is `anthropic-tenant-e6cb` (the spend ceiling:
+      # amount_usd − safety_margin_usd per window, in Vault). In NO priority
+      # list and NO assignment: only a tenant task exception that names it
+      # (tenant-policies.yaml) reaches it.
+      anthropic-tenant-e6cb:
+        adapter: anthropic
+        api_key_env: ANTHROPIC_API_KEY_TENANT_E6CB
+
     # ── Task-type model assignments ───────────────────────────────────────
     # DeepInfra is the only provider with active credits right now, so all
     # chat/completion and embedding task types are pinned there. When another

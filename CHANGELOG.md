@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A tenant's own Anthropic account in a task exception, off** — the tenant
+  policy book gains `extra_provider_accounts`, an explicit allow-list of extra
+  accounts (`anthropic-<suffix>`) a task exception may name in
+  `allowed_providers`; unlisted or malformed names are refused at load and the
+  floor stays. Production declares `anthropic-tenant-e6cb` (org-config entry,
+  `PROVIDER_GRANTS_REQUIRED_FOR`, optional key from the new ExternalSecret
+  `selva-anthropic-tenant-e6cb`, deleted in staging) and lists it; no exception
+  names it, no key exists, so nothing routes to it. See
+  `docs/PROVIDER_CREDIT_GRANTS.md` → A tenant's own account.
 - **Infra self-healing agent, v1 (RFC 0047), off by default** — Alertmanager
   receiver `POST /api/v1/infra/autoheal/alertmanager` (bearer, not in the
   OpenAPI schema) queues allowlisted alert groups as incidents (dedup by
