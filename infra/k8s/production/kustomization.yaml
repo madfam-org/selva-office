@@ -58,6 +58,10 @@ resources:
 - selva-secret-writer-sa.yaml
 - phynd-external-secret.yaml
 - provider-grants-external-secret.yaml
+# A client's own Anthropic key for the `anthropic-tenant-e6cb` extra account
+# (secret/selva). Parks in SecretSyncError until the client enters it through
+# the Enclii intake; consumers are optional. See the file's header.
+- anthropic-tenant-e6cb-external-secret.yaml
 - network-policies.yaml
 
 commonLabels:

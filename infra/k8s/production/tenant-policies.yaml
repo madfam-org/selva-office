@@ -31,6 +31,19 @@ data:
     default_request_timeout_seconds: 45
     default_max_tokens_cap: 4096
 
+    # ── Extra vendor accounts a task exception may name ────────────────
+    # An explicit allow-list (names only, never a pattern). A task exception
+    # may put a name from this list in `allowed_providers`; an extra account
+    # NOT listed here is refused at load like an unknown provider, and the
+    # tenant's floor stays. Listing a name routes nothing by itself.
+    #   anthropic-tenant-e6cb — the OWN Anthropic API account of the vCTO
+    #     client below (tenant e6cbd51d-…; org-config `providers`). No
+    #     exception names it yet: switching that tenant's family-feedback
+    #     exception to it is the owner's step once the client's key is in
+    #     Vault and its grant is declared.
+    extra_provider_accounts:
+      - anthropic-tenant-e6cb
+
     tenants:
       # ── A vCTO client tenant under a data-processing contract ─────
       # Org id issued by Janua; sent by the tenant's app as

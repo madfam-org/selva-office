@@ -158,10 +158,25 @@ spec:
                   name: selva-llm-secrets
                   key: ANTHROPIC_API_KEY_OPS
                   optional: true
+            # A client's OWN Anthropic API account, registered as provider
+            # `anthropic-tenant-e6cb` (org-config `providers`). The key is the client's,
+            # entered by the client through the Enclii secret intake into Vault
+            # secret/selva property anthropic_api_key_tenant_e6cb and projected by the
+            # ExternalSecret selva-anthropic-tenant-e6cb (anthropic-tenant-e6cb-external-secret.yaml).
+            # Absent Secret ⇒ provider not registered ⇒ no call. Even with the
+            # key it spends ONLY under a grant whose provider is `anthropic-tenant-e6cb`
+            # (REQUIRED_FOR below), and is reached ONLY by a tenant task
+            # exception that names it (tenant-policies.yaml).
+            - name: ANTHROPIC_API_KEY_TENANT_E6CB
+              valueFrom:
+                secretKeyRef:
+                  name: selva-anthropic-tenant-e6cb
+                  key: ANTHROPIC_API_KEY_TENANT_E6CB
+                  optional: true
             - name: PROVIDER_GRANTS_PATH
               value: "/etc/selva/provider-grants/provider-grants.json"
             - name: PROVIDER_GRANTS_REQUIRED_FOR
-              value: "anthropic,anthropic-ops"
+              value: "anthropic,anthropic-ops,anthropic-tenant-e6cb"
           workingDir: /data
           volumeMounts:
             - name: tmp

@@ -102,6 +102,42 @@ before (or with) the key, and declare its grant in Vault. A grant for an
 extra account is accepted by the strict loader today, because `provider` is a
 free name; nothing new is added to the grant schema.
 
+### A tenant's own account (the client pays and signs)
+
+A client tenant may contract its own Anthropic API organization (its commercial
+terms, its data-processing terms, its workspace spend limit) and have Selva
+call it for that tenant only. It is an extra account like any other, plus:
+
+- **The key never passes through a person at MADFAM.** The client enters it
+  through the Enclii secret intake into Vault `secret/selva`; a dedicated
+  ExternalSecret projects that one property into its own Secret, which the
+  tenant-proxy consumers (inference-gateway, nexus-api) mount `optional: true`.
+  Absent key ⇒ the account is not registered ⇒ no call. Staging deletes the
+  ExternalSecret, so the client's key never reaches `selva-staging`.
+- **The tenant's task exception names it.** `tenant-policies.yaml` carries a
+  top-level `extra_provider_accounts` allow-list (names only, never a pattern);
+  a task exception may put a listed name in `allowed_providers`. An extra
+  account that is not listed is refused at load like an unknown provider, and
+  the tenant's floor stays (code: `madfam_inference.tenant_policy`). Listing a
+  name routes nothing by itself.
+- **The spend ceiling is its grant.** One grant per calendar month with
+  `provider` = the account name, `key_env` = its env var, `allowed_orgs` = the
+  tenant's org id and `amount_usd` = the client's monthly limit (the same
+  number it sets on its workspace in its own Console). Several grants may be
+  declared ahead: the guard uses the active one. No grant, or the ceiling
+  reached ⇒ the account is unavailable and the exception's request fails
+  instead of moving to another payer (unless the exception also lists one).
+
+Production declares `anthropic-tenant-e6cb` for the restricted vCTO tenant
+(org-config, `PROVIDER_GRANTS_REQUIRED_FOR` on all three consumers, Vault
+property `anthropic_api_key_tenant_e6cb` → ExternalSecret and Secret
+`selva-anthropic-tenant-e6cb`, key `ANTHROPIC_API_KEY_TENANT_E6CB`) and lists
+it in `extra_provider_accounts`. No exception names it yet. Order to switch it
+on: the client's key through the intake, the grant in Vault, a rollout of
+inference-gateway and nexus-api, the startup line `org config provider
+'anthropic-tenant-e6cb' registered`, then the exception edit
+(`allowed_providers` and `models`) and a second rollout.
+
 ## The fail-closed guarantee
 
 A provider in `PROVIDER_GRANTS_REQUIRED_FOR` is used for a call only when ALL hold:

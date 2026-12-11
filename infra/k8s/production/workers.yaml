@@ -190,10 +190,14 @@ spec:
                   name: selva-llm-secrets
                   key: ANTHROPIC_API_KEY_OPS
                   optional: true
+            # `anthropic-tenant-e6cb` is listed so the shared org config never registers
+            # it unguarded; this deployment mounts no key for it (the client's
+            # account serves only the tenant proxy on inference-gateway and
+            # nexus-api), so it is never registered here.
             - name: PROVIDER_GRANTS_PATH
               value: "/etc/selva/provider-grants/provider-grants.json"
             - name: PROVIDER_GRANTS_REQUIRED_FOR
-              value: "anthropic,anthropic-ops"
+              value: "anthropic,anthropic-ops,anthropic-tenant-e6cb"
           volumeMounts:
             - name: tmp
               mountPath: /tmp

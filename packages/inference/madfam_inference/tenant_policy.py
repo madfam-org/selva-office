@@ -38,7 +38,10 @@ owner-authorized, per-task exception for pseudonymized payloads. It is as
 narrow as the code can make it — one tenant, one task type, a request that
 declares ``internal`` and attests ``X-Pseudonymized: true``, a named list of
 providers intersected with the router's ``internal`` set, and models pinned
-per provider. Anything short of all of that gets the floor, and a malformed
+per provider. A provider is a built-in ``internal`` name or an extra account
+of a vendor (``anthropic-<suffix>``, e.g. a client's own API account) that
+the book lists by name in ``extra_provider_accounts`` — never a pattern.
+Anything short of all of that gets the floor, and a malformed
 exception is dropped at load (logged at ERROR) while the tenant and its
 floor still load: an exception fails CLOSED, never the floor.
 
@@ -57,12 +60,37 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
+from . import credentials as _credentials
 from .router import CLOUD_PRIORITY
 from .types import Sensitivity
 
 logger = logging.getLogger(__name__)
+
+#: Validation-context key that carries the book's ``extra_provider_accounts``
+#: into :class:`TaskException` validation.
+EXTRA_ACCOUNTS_CONTEXT_KEY = "extra_provider_accounts"
+
+
+def _extra_accounts_from(info: ValidationInfo) -> frozenset[str]:
+    """The extra accounts a task exception may name, from validation context.
+
+    No context (or a context without the key) means none: the exception may
+    then name only the router's canonical ``internal`` providers.
+    """
+    context = info.context if isinstance(info.context, dict) else {}
+    raw = context.get(EXTRA_ACCOUNTS_CONTEXT_KEY) or ()
+    return frozenset(str(name) for name in raw)
+
 
 #: The one attestation a task exception accepts: the client's statement that
 #: it pseudonymized the payload (stripped every name) before sending it.
@@ -150,15 +178,26 @@ class TaskException(BaseModel):
 
     @field_validator("allowed_providers")
     @classmethod
-    def _internal_set_providers_only(cls, value: list[str]) -> list[str]:
+    def _internal_set_providers_only(cls, value: list[str], info: ValidationInfo) -> list[str]:
         names = [name.strip() for name in value]
         if not names or any(not name for name in names):
             raise ValueError("allowed_providers must name at least one provider, none blank")
         if len(set(names)) != len(names):
             raise ValueError("allowed_providers names a provider twice")
-        outside = [name for name in names if name not in CLOUD_PRIORITY]
+        # An extra account of a vendor (``anthropic-<suffix>``) is accepted
+        # only when the policy book lists it by name in
+        # ``extra_provider_accounts`` (passed here as validation context).
+        # Validated without that context, as before, only the router's
+        # canonical ``internal`` names pass.
+        extra_accounts = _extra_accounts_from(info)
+        outside = [
+            name for name in names if name not in CLOUD_PRIORITY and name not in extra_accounts
+        ]
         if outside:
-            raise ValueError(f"allowed_providers {outside} are not in the router's internal set")
+            raise ValueError(
+                f"allowed_providers {outside} are not in the router's internal set nor in "
+                "the policy book's extra_provider_accounts"
+            )
         return names
 
     @field_validator("requires_header")
@@ -279,6 +318,15 @@ class TenantPolicyBook(BaseModel):
     #: Applied to every tenant that has no explicit policy of its own.
     default_request_timeout_seconds: float = 45.0
     default_max_tokens_cap: int = 4096
+    #: Extra vendor accounts (``anthropic-<suffix>``, see
+    #: ``madfam_inference.credentials``) that a task exception may name in
+    #: ``allowed_providers``, listed one by one. An explicit allow-list, never
+    #: a pattern: an extra account not listed here is refused at load exactly
+    #: like an unknown provider. Listing a name changes no routing by itself;
+    #: the account is reachable only when an exception names it, its key is
+    #: mounted, it is in ``PROVIDER_GRANTS_REQUIRED_FOR`` and it has a grant
+    #: for the tenant's org.
+    extra_provider_accounts: list[str] = Field(default_factory=list)
     tenants: dict[str, TenantPolicy] = Field(default_factory=dict)
 
     def for_org(self, org_id: str | None) -> TenantPolicy | None:
@@ -308,8 +356,50 @@ def _validation_reason(exc: ValidationError) -> str:
     )
 
 
+def _parse_extra_accounts(raw: Any) -> list[str]:
+    """Validate the book's ``extra_provider_accounts`` allow-list.
+
+    Fails CLOSED per entry and LOUDLY: a block that is not a list yields no
+    extra account; an entry that is not a well-formed extra-credential name
+    of a vendor family the router knows (``anthropic-<suffix>`` today) is
+    dropped with an ERROR. Patterns are not names: ``anthropic-*`` fails the
+    name check, so there is no wildcard.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        logger.error(
+            "tenant policy: extra_provider_accounts must be a list of account names; "
+            "NONE is accepted and task exceptions may name only built-in providers"
+        )
+        return []
+    accepted: list[str] = []
+    for entry in raw:
+        name = str(entry).strip() if isinstance(entry, str) else ""
+        family = _credentials.provider_family(name) if name else ""
+        if (
+            not name
+            or not _credentials.is_extra_credential(name)
+            or not _credentials.valid_credential_name(name)
+            or family not in CLOUD_PRIORITY
+        ):
+            logger.error(
+                "tenant policy: extra provider account %r is INVALID and NOT accepted; "
+                "an extra account is named anthropic-<suffix> (lowercase letters, digits, "
+                "dashes)",
+                entry,
+            )
+            continue
+        if name not in accepted:
+            accepted.append(name)
+    return accepted
+
+
 def _parse_task_exceptions(
-    org_id: str, raw: Any, allowed_task_types: list[str]
+    org_id: str,
+    raw: Any,
+    allowed_task_types: list[str],
+    extra_accounts: list[str] | None = None,
 ) -> dict[str, TaskException]:
     """Validate a tenant's ``task_exceptions`` block one entry at a time.
 
@@ -337,7 +427,9 @@ def _parse_task_exceptions(
             reason = "the task type is not in this tenant's allowed_task_types"
         else:
             try:
-                exceptions[task_type] = TaskException.model_validate(body)
+                exceptions[task_type] = TaskException.model_validate(
+                    body, context={EXTRA_ACCOUNTS_CONTEXT_KEY: list(extra_accounts or ())}
+                )
                 continue
             except ValidationError as exc:
                 reason = _validation_reason(exc)
@@ -362,6 +454,7 @@ def _parse_book(raw: dict[str, Any]) -> TenantPolicyBook:
     """
     tenants_raw = raw.get("tenants") or {}
     tenants: dict[str, TenantPolicy] = {}
+    extra_accounts = _parse_extra_accounts(raw.get("extra_provider_accounts"))
 
     if isinstance(tenants_raw, dict):
         items = [
@@ -389,11 +482,11 @@ def _parse_book(raw: dict[str, Any]) -> TenantPolicyBook:
             )
             continue
         policy.task_exceptions = _parse_task_exceptions(
-            policy.org_id, raw_exceptions, policy.allowed_task_types
+            policy.org_id, raw_exceptions, policy.allowed_task_types, extra_accounts
         )
         tenants[policy.org_id] = policy
 
-    book_kwargs: dict[str, Any] = {"tenants": tenants}
+    book_kwargs: dict[str, Any] = {"tenants": tenants, "extra_provider_accounts": extra_accounts}
     for key in ("default_request_timeout_seconds", "default_max_tokens_cap"):
         if key in raw and raw[key] is not None:
             book_kwargs[key] = raw[key]
@@ -432,6 +525,11 @@ def load_tenant_policies(path: Path | None = None) -> TenantPolicyBook:
             config_path,
             ", ".join(sorted(book.tenants)) or "(none)",
         )
+        if book.extra_provider_accounts:
+            logger.info(
+                "tenant policy: extra provider accounts a task exception may name: %s",
+                ", ".join(book.extra_provider_accounts),
+            )
         # One line per exception in force, so an operator can confirm at
         # startup exactly which exceptions exist — and that a removed one is
         # really gone.
