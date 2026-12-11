@@ -36,6 +36,9 @@ namespace: selva
 # Provider credit grants + grant-funded Anthropic key (secret/selva). Parks in
 # SecretSyncError until the Vault properties exist; consumers are optional.
 # One complete set; see the file's header before touching any part of it.
+# A client's own Anthropic key for the `anthropic-tenant-e6cb` extra account
+# (secret/selva). Parks in SecretSyncError until the client enters it through
+# the Enclii intake; consumers are optional. See the file's header.
 resources:
 - configmap.yaml
 - org-config.yaml
@@ -58,9 +61,6 @@ resources:
 - selva-secret-writer-sa.yaml
 - phynd-external-secret.yaml
 - provider-grants-external-secret.yaml
-# A client's own Anthropic key for the `anthropic-tenant-e6cb` extra account
-# (secret/selva). Parks in SecretSyncError until the client enters it through
-# the Enclii intake; consumers are optional. See the file's header.
 - anthropic-tenant-e6cb-external-secret.yaml
 - network-policies.yaml
 
@@ -100,16 +100,16 @@ images:
 - digest: sha256:cf5bbde0b1cfa33525c475607cfcaf9789af4fcdc11f98d5aa0345f348b84688
   name: ghcr.io/madfam-org/selva-gateway
   newName: ghcr.io/madfam-org/selva-gateway
-- digest: sha256:3041926e71541565825eddc8ed32392c7146c053059b06f245881d45ee90e22e
+- digest: sha256:53206ca6ca160c5ba9c7d03d61fb30ac7fa53b671204a6764735486ac01c3ea4
   name: ghcr.io/madfam-org/selva-inference-gateway
   newName: ghcr.io/madfam-org/selva-inference-gateway
-- digest: sha256:de23d53178cc00b4e488f89dc68387612641ccc23fea7e6550f31409e5831bed
+- digest: sha256:fc2156fb9dae7916f96c1333d56e6c12f32b09e1a9222c7c70dc4536b18b3be5
   name: ghcr.io/madfam-org/selva-nexus-api
   newName: ghcr.io/madfam-org/selva-nexus-api
 - digest: sha256:593092e4632ca9bb2ae485d82a8fc56c46f703ae71a4852e225dfdd3b6c53b4c
   name: ghcr.io/madfam-org/selva-office-ui
   newName: ghcr.io/madfam-org/selva-office-ui
-- digest: sha256:dd556984da21d6769a38c789a1f548c8491a9cc77bd625143e6d203f07ecaceb
+- digest: sha256:d30368580abc920a2b60268f111b208a30ae93e84c682feb8c9c9c6e82340ce9
   name: ghcr.io/madfam-org/selva-workers
   newName: ghcr.io/madfam-org/selva-workers
 
