@@ -42,7 +42,7 @@ spec:
                 - name: PHYND_CRM_API_URL
                   value: https://crm.madfam.io
                 - name: NEXUS_API_URL
-                  value: https://agents-api.madfam.io
+                  value: https://api.selva.town
                 - name: DHANAM_API_URL
                   value: https://api.dhan.am
                 - name: DHANAM_STRIPE_WEBHOOK_URL
