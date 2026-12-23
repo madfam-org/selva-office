@@ -21,7 +21,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-nexus-api
+  name: nexus-api
   project: selva-office
   description: Selva Office — Core orchestration API
 spec:
@@ -102,7 +102,8 @@ spec:
           name: selva-secrets
           key: janua-client-secret
   domains:
-    - domain: api.selva.town
+    - name: api.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -164,7 +165,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-office-ui
+  name: office-ui
   project: selva-office
   description: Selva Office — Spatial office UI
 spec:
@@ -203,19 +204,25 @@ spec:
   env:
     - name: NEXT_PUBLIC_DHANAM_URL
       value: https://app.dhan.am
+  # The `nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: selva.town
+    - name: selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
-    - domain: www.selva.town
+    - name: www.selva.town
+      port: 80
       tls: true
       redirect: selva.town
 ---
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-colyseus
+  name: colyseus
   project: selva-office
   description: Selva Office — Colyseus room server
 spec:
@@ -247,8 +254,13 @@ spec:
       path: /health
       initialDelaySeconds: 15
       periodSeconds: 10
+  # The `nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: ws.selva.town
+    - name: ws.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -256,7 +268,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-admin
+  name: admin
   project: selva-office
   description: Selva Office — Admin dashboard
 spec:
@@ -295,8 +307,13 @@ spec:
       path: /api/health
       initialDelaySeconds: 10
       periodSeconds: 30
+  # The `nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: admin.selva.town
+    - name: admin.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -304,7 +321,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-gateway
+  name: gateway
   project: selva-office
   description: Selva Office — WebSocket gateway
 spec:
@@ -336,8 +353,13 @@ spec:
       path: /health
       initialDelaySeconds: 15
       periodSeconds: 10
+  # The `nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: gw.selva.town
+    - name: gw.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -345,7 +367,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-workers
+  name: workers
   project: selva-office
   description: Selva Office — Background task workers
 spec:
@@ -389,7 +411,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-inference-gateway
+  name: inference-gateway
   project: selva-office
   description: Selva Office — OpenAI-compatible LLM inference gateway (/v1)
 spec:
@@ -469,7 +491,8 @@ spec:
     - name: TENANT_POLICY_PATH
       value: /etc/selva/tenant-policies/tenant-policies.yaml
   domains:
-    - domain: inference.selva.town
+    - name: inference.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
