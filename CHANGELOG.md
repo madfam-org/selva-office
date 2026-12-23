@@ -80,6 +80,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Fixed
+- **`enclii.yaml` hostnames** — each one uses `name:`, the key Enclii reads, and
+  the service documents are named like the Kubernetes Services that answer them
+  (`nexus-api`, not `selva-nexus-api`). Image names do not change.
 - **A2A task routes take a verified caller and an intake switch** —
   `tasks/send`, `tasks/sendSubscribe` and `tasks/{id}` now require a verified
   bearer token (`auth.require_a2a_caller`; guest and demo accounts refused)
