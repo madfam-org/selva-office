@@ -102,7 +102,8 @@ spec:
           name: selva-secrets
           key: janua-client-secret
   domains:
-    - domain: api.selva.town
+    - name: api.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -203,12 +204,18 @@ spec:
   env:
     - name: NEXT_PUBLIC_DHANAM_URL
       value: https://app.dhan.am
+  # The `selva-nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: selva.town
+    - name: selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
-    - domain: www.selva.town
+    - name: www.selva.town
+      port: 80
       tls: true
       redirect: selva.town
 ---
@@ -247,8 +254,13 @@ spec:
       path: /health
       initialDelaySeconds: 15
       periodSeconds: 10
+  # The `selva-nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: ws.selva.town
+    - name: ws.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -295,8 +307,13 @@ spec:
       path: /api/health
       initialDelaySeconds: 10
       periodSeconds: 30
+  # The `selva-nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: admin.selva.town
+    - name: admin.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -336,8 +353,13 @@ spec:
       path: /health
       initialDelaySeconds: 15
       periodSeconds: 10
+  # The `selva-nexus-api` document lists this project's status entries.
+  # Without this block Enclii would add one per hostname below.
+  status:
+    entries: []
   domains:
-    - domain: gw.selva.town
+    - name: gw.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
@@ -469,7 +491,8 @@ spec:
     - name: TENANT_POLICY_PATH
       value: /etc/selva/tenant-policies/tenant-policies.yaml
   domains:
-    - domain: inference.selva.town
+    - name: inference.selva.town
+      port: 80
       tls: true
       tlsIssuer: cloudflare
       primary: true
