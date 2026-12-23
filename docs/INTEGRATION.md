@@ -147,9 +147,9 @@ The `.enclii.yml` at the project root defines three services:
 
 | Service | Dockerfile | Port | Domain |
 |---------|-----------|------|--------|
-| `selva-nexus-api` | `infra/docker/Dockerfile.nexus-api` | 4300 | `api.selva.town` |
-| `selva-office-ui` | `infra/docker/Dockerfile.office-ui` | 3000 | `selva.town` |
-| `selva-colyseus` | `infra/docker/Dockerfile.colyseus` | 4303 | `ws.selva.town` |
+| `nexus-api` | `infra/docker/Dockerfile.nexus-api` | 4300 | `api.selva.town` |
+| `office-ui` | `infra/docker/Dockerfile.office-ui` | 3000 | `selva.town` |
+| `colyseus` | `infra/docker/Dockerfile.colyseus` | 4303 | `ws.selva.town` |
 
 ### Deployment Pipeline
 

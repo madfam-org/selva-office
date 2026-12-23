@@ -21,7 +21,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-nexus-api
+  name: nexus-api
   project: selva-office
   description: Selva Office — Core orchestration API
 spec:
@@ -165,7 +165,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-office-ui
+  name: office-ui
   project: selva-office
   description: Selva Office — Spatial office UI
 spec:
@@ -204,7 +204,7 @@ spec:
   env:
     - name: NEXT_PUBLIC_DHANAM_URL
       value: https://app.dhan.am
-  # The `selva-nexus-api` document lists this project's status entries.
+  # The `nexus-api` document lists this project's status entries.
   # Without this block Enclii would add one per hostname below.
   status:
     entries: []
@@ -222,7 +222,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-colyseus
+  name: colyseus
   project: selva-office
   description: Selva Office — Colyseus room server
 spec:
@@ -254,7 +254,7 @@ spec:
       path: /health
       initialDelaySeconds: 15
       periodSeconds: 10
-  # The `selva-nexus-api` document lists this project's status entries.
+  # The `nexus-api` document lists this project's status entries.
   # Without this block Enclii would add one per hostname below.
   status:
     entries: []
@@ -268,7 +268,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-admin
+  name: admin
   project: selva-office
   description: Selva Office — Admin dashboard
 spec:
@@ -307,7 +307,7 @@ spec:
       path: /api/health
       initialDelaySeconds: 10
       periodSeconds: 30
-  # The `selva-nexus-api` document lists this project's status entries.
+  # The `nexus-api` document lists this project's status entries.
   # Without this block Enclii would add one per hostname below.
   status:
     entries: []
@@ -321,7 +321,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-gateway
+  name: gateway
   project: selva-office
   description: Selva Office — WebSocket gateway
 spec:
@@ -353,7 +353,7 @@ spec:
       path: /health
       initialDelaySeconds: 15
       periodSeconds: 10
-  # The `selva-nexus-api` document lists this project's status entries.
+  # The `nexus-api` document lists this project's status entries.
   # Without this block Enclii would add one per hostname below.
   status:
     entries: []
@@ -367,7 +367,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-workers
+  name: workers
   project: selva-office
   description: Selva Office — Background task workers
 spec:
@@ -411,7 +411,7 @@ spec:
 apiVersion: enclii.dev/v1
 kind: Service
 metadata:
-  name: selva-inference-gateway
+  name: inference-gateway
   project: selva-office
   description: Selva Office — OpenAI-compatible LLM inference gateway (/v1)
 spec:
