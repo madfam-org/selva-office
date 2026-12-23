@@ -88,6 +88,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   handlers without `task_dependencies` unless the host passes
   `allow_anonymous_tasks=True`, so intake cannot be mounted without a caller
   check by accident.
+- **oauthlib 4.0.1 and postcss-selector-parser 6.1.6; six scan exceptions
+  removed** — oauthlib 3.3.1 → 4.0.1 fixes CVE-2026-49264, CVE-2026-49265,
+  CVE-2026-49272 and CVE-2026-118669. tweepy 4.17.0 (`selva-tools[x]`, in no
+  image) still declares `oauthlib<4`, so the floor is a uv override.
+  postcss-selector-parser 6.1.2 → 6.1.6 (Tailwind 3, build-time) fixes
+  CVE-2026-104844 and CVE-2026-144684. The braces advisory (CVE-2026-93687) was
+  withdrawn on 2026-10-23. `.trivyignore` keeps only the orjson entries.
 - **dnspython 2.9.0; oauthlib device-grant advisory recorded** — dnspython
   2.8.0 → 2.9.0 (CVE-2026-114605), with a `dnspython>=2.9.0` uv constraint so
   it cannot regress; it is reached only through `atproto`

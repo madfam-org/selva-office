@@ -84,6 +84,10 @@ constraint-dependencies = [
 ]
 override-dependencies = [
   "cryptography>=48.0.1",
+  # Four advisories against oauthlib 3.3.1 are fixed only from 4.0.0 (one of them from 4.0.1),
+  # and tweepy 4.17.0 (the selva-tools[x] extra, installed in no image) still declares
+  # oauthlib<4. Move this to constraint-dependencies once tweepy lifts that cap.
+  "oauthlib>=4.0.1",
 ]
 dev-dependencies = [
   "pytest>=8.3.4",

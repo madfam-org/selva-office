@@ -1209,7 +1209,8 @@ block pattern (see any existing platform module for template).
     and `@rollup/*`, `deprecated:` texts); keep those out of security PRs,
     `libc:` changes which optional native packages install on Linux.
   - Findings with no available fix live in `.trivyignore` with an `exp:` date
-    (braces, postcss-selector-parser 6.x, oauthlib on 2026-10-08). CI's Trivy
+    (only `orjson` since 2026-12-23). `oauthlib>=4.0.1` is a uv override
+    because tweepy still declares `<4`. CI's Trivy
     step skips dev dependencies; `trivy fs . --include-dev-deps --severity
     CRITICAL,HIGH,MEDIUM` is the wider view.
   - Test runner: vitest 4 on vite 7. vitest 4 requires `vite` as a peer, so it
