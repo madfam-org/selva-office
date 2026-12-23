@@ -61,3 +61,24 @@ CVE-2026-49272 exp:2026-12-31
 #     RequestValidator). Nothing in this repo imports oauthlib or hosts an OAuth2 provider (Janua owns
 #     auth); oauthlib is only the client helper under tweepy and kubernetes > requests-oauthlib.
 CVE-2026-118669 exp:2026-12-31
+
+# orjson 3.11.7, GHSA-x24x-6cph-g679 (CRITICAL, compact serializer) and GHSA-8w9h-qcf8-jg86
+# (HIGH, object-key cache in the parser). Added 2026-12-23, when the CI gate began reporting them.
+# (1) No fix: 3.13.0 is the latest release and is affected by both; neither advisory lists a
+#     patched version. Moving within the affected range does not help, and 3.12.0 and later add a
+#     third finding (CVE-2026-111186). Downgrading is ruled out too: langgraph-sdk and
+#     langgraph-checkpoint-postgres require orjson>=3.11.5.
+# (2) Not exposed: nothing in this repo imports orjson, and none of the code that calls it runs.
+#     It is installed only through langgraph-checkpoint-postgres, langgraph-sdk and langsmith:
+#       - langgraph-checkpoint-postgres calls it only in langgraph.store.postgres, which is never
+#         imported. The PostgresSaver the workers use serializes with ormsgpack and stdlib json.
+#       - langgraph-sdk calls it only in its LangGraph Server client (HTTP, SSE, websocket).
+#         Selva runs no such server and never builds that client; langgraph only imports it.
+#       - langsmith calls it only when tracing is on or its client is used. No code, manifest or
+#         ConfigMap here sets LANGSMITH_* or LANGCHAIN_*, and tracing is off by default.
+#     FastAPI uses it only in ORJSONResponse, which no route returns.
+#     This stops being true if LangSmith tracing, a LangGraph Server client, the Postgres store or
+#     ORJSONResponse is adopted: remove these entries first. Bump orjson as soon as a patched
+#     release exists.
+CVE-2026-120506 exp:2027-01-22
+CVE-2026-111182 exp:2027-01-22
