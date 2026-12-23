@@ -80,6 +80,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Fixed
+- **The `schedules` table exists** — no migration ever created it, so the
+  worker's schedule materializer failed every minute with `relation "schedules"
+  does not exist`. Migration 0045 creates it. `Schedule.action` is now stored as
+  the enum's value (`social_post`) in a VARCHAR, which is what the materializer
+  filters on; the model's previous mapping stored the member name.
 - **`enclii.yaml` hostnames** — each one uses `name:`, the key Enclii reads, and
   the service documents are named like the Kubernetes Services that answer them
   (`nexus-api`, not `selva-nexus-api`). Image names do not change.

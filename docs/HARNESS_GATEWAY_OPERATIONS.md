@@ -64,7 +64,7 @@ volumes:
 
 ## 3. Run Database Migration (Schedules Table)
 
-The Q2 Cron Scheduler feature adds a `schedules` table. Run the Alembic migration before deploying the new image:
+The Q2 Cron Scheduler feature needs a `schedules` table, created by migration 0045. In production the `nexus-api-migrate` PreSync job applies it before the new image rolls out. To apply it by hand elsewhere:
 
 ```bash
 # From inside the nexus-api pod or a migration job:
@@ -78,9 +78,8 @@ kubectl run alembic-migrate \
   -n selva \
   -- alembic upgrade head
 
-# Verify:
-kubectl exec -n selva deploy/selva-nexus-api -- \
-  python -c "from nexus_api.models import Schedule; print('Schedule table OK')"
+# Verify against the database (importing the model proves nothing about it):
+alembic -c apps/nexus-api/alembic.ini current   # expect 0045 or later
 ```
 
 ---

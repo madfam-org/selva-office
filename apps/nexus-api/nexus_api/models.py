@@ -582,7 +582,18 @@ class Schedule(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     cron_expr: Mapped[str] = mapped_column(String(100), nullable=False)
-    action: Mapped[ScheduledAction] = mapped_column(Enum(ScheduledAction), nullable=False)
+    # Stored as the enum's value in a VARCHAR: the worker's materializer filters
+    # on ``action = 'social_post'`` in raw SQL. SQLAlchemy's default would store
+    # the member name (``SOCIAL_POST``) in a native Postgres enum.
+    action: Mapped[ScheduledAction] = mapped_column(
+        Enum(
+            ScheduledAction,
+            values_callable=lambda actions: [a.value for a in actions],
+            native_enum=False,
+            length=64,
+        ),
+        nullable=False,
+    )
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
