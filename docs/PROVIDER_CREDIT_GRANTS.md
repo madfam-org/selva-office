@@ -136,7 +136,11 @@ it in `extra_provider_accounts`. No exception names it yet. Order to switch it
 on: the client's key through the intake, the grant in Vault, a rollout of
 inference-gateway and nexus-api, the startup line `org config provider
 'anthropic-tenant-e6cb' registered`, then the exception edit
-(`allowed_providers` and `models`) and a second rollout.
+(`allowed_providers` and `models`) and a second rollout. The exception edit also
+removes `argocd.argoproj.io/ignore-healthcheck` from the ExternalSecret: until
+the key exists its sync fails by design, and the annotation keeps that from
+marking the whole Application Degraded; once the account is in use, a failed
+sync has to show.
 
 ## The fail-closed guarantee
 
