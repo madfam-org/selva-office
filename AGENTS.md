@@ -1201,10 +1201,14 @@ block pattern (see any existing platform module for template).
     `[tool.uv] constraint-dependencies`: `pyjwt>=2.15.1`, `urllib3>=2.8.0`,
     `starlette>=1.3.1`, `cryptography>=48.0.1` and others (#301).
   - The fast-uri and brace-expansion floors are pnpm overrides in
-    `package.json`. Transitive npm advisories are pinned the same way, as
-    version-keyed overrides (`pkg@<vulnerable>: <first patched>`), so an entry
-    goes inert once nothing resolves to the vulnerable version; prune them when
-    the parent moves. Regenerating the lockfile with pnpm 9.15.4 also refreshes
+    `package.json`. Transitive npm advisories are handled the same way, as
+    version-keyed overrides (`pkg@<vulnerable>: ^<first patched>`). pnpm applies
+    an entry to every parent whose declared range includes the vulnerable
+    version, so give a floor, not an exact version: exact targets held undici,
+    hono, fast-uri and ip-address at releases that later got advisories. An
+    entry goes inert once no parent's range includes that version; prune it
+    then. An override also rewrites peer ranges, so packages that others name as
+    peers (`@babel/core`, `terser`) are bumped in the lockfile only. Regenerating the lockfile with pnpm 9.15.4 also refreshes
     registry metadata on unrelated snapshots (`libc:` lines on `@next/swc-*`
     and `@rollup/*`, `deprecated:` texts); keep those out of security PRs,
     `libc:` changes which optional native packages install on Linux.
@@ -1213,6 +1217,11 @@ block pattern (see any existing platform module for template).
     because tweepy still declares `<4`. CI's Trivy
     step skips dev dependencies; `trivy fs . --include-dev-deps --severity
     CRITICAL,HIGH,MEDIUM` is the wider view.
+  - npm advisories left open on 2026-12-23, all medium: `minimatch` 9 and 10
+    (fixed only in 11) and one of two in `glob` 13 (fixed only in 14). Their
+    parents, `@typescript-eslint` 7, `@sentry/nextjs` 10 and shadcn's
+    `ts-morph` 26, do not accept those majors, so they clear when the parents
+    move.
   - Test runner: vitest 4 on vite 7. vitest 4 requires `vite` as a peer, so it
     is an explicit devDependency beside `vitest` (7.x because
     `@vitejs/plugin-react` 4.x declares vite <= 7). Vitest 3+ no longer
