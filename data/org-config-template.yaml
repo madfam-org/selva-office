@@ -143,3 +143,6 @@ knowledge: []
 # ── Embedding config ──────────────────────────────────────────────────
 embedding_provider: openai
 embedding_model: text-embedding-3-small
+# Model on the local backend (OLLAMA_BASE_URL) for `confidential` and
+# `restricted` texts. Unset = /v1/embeddings answers 503 for those two levels.
+# local_embedding_model: nomic-embed-text

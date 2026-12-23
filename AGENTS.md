@@ -1618,8 +1618,10 @@ skill composes these four tools into a pre-submission gate.
 - **Inference proxy**: OpenAI-compatible gateway at `/v1/chat/completions` and
   `/v1/embeddings` (`routers/inference_proxy.py`). Ecosystem services (Fortuna,
   Yantra4D, PhyndCRM) point their OpenAI SDK `base_url` here to centralise all
-  LLM calls through the `ModelRouter`. Auth: Bearer `WORKER_API_TOKEN`. Optional
-  routing headers: `X-Task-Type`, `X-Sensitivity`.
+  LLM calls through the `ModelRouter`. Auth: Bearer `WORKER_API_TOKEN`.
+  `X-Sensitivity` is required on both routes (400 without it); `X-Task-Type` is
+  optional. `confidential` and `restricted` are served only by the local backend
+  (embeddings: org-config `local_embedding_model`), else 503.
 - **Service registry**: `OrgConfig.services` tracks external accounts (Resend,
   Anthropic, DeepInfra, Stripe, etc.) with plan, capacity, and payment status.
   Production config: `infra/k8s/production/org-config.yaml` (ConfigMap mounted
