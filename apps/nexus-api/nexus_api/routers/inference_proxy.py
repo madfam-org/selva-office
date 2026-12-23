@@ -10,7 +10,7 @@ authenticate with a Bearer token (the shared ``WORKER_API_TOKEN``).
 
 Data-handling contract
 ----------------------
-``X-Sensitivity`` is MANDATORY and fails CLOSED: a request without the
+``X-Sensitivity`` is MANDATORY on both routes and fails CLOSED: a request without the
 header, or with a value outside the enum, is rejected with 400. It used
 to default to ``public`` (and to swallow an invalid value silently),
 which made "the cheapest cloud vendor" the failure mode for a dropped
@@ -42,7 +42,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -52,6 +52,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth import get_current_user
 from ..database import get_db, tenant_session
 from ..services.inference_usage_ledger import record_inference_usage
+
+if TYPE_CHECKING:
+    from madfam_inference.tenant_policy import TaskException, TenantPolicy
+    from madfam_inference.types import Sensitivity
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +160,123 @@ def _error(status_code: int, message: str, code: str, error_type: str) -> JSONRe
     return JSONResponse(
         status_code=status_code,
         content={"error": {"message": message, "type": error_type, "code": code}},
+    )
+
+
+def _declared_sensitivity(
+    raw_header: str | None, *, org_id: str, task_type: str | None
+) -> Sensitivity | JSONResponse:
+    """Parse ``X-Sensitivity``, or return the 400 that refuses the request.
+
+    The one check every proxy route applies before anything else, so no route
+    can accept a request the others would refuse.
+    """
+    from madfam_inference.types import Sensitivity
+
+    raw_sensitivity = (raw_header or "").strip()
+    valid_levels = ", ".join(level.value for level in Sensitivity)
+    if not raw_sensitivity:
+        # No prompt text in this log line — only routing metadata.
+        logger.warning(
+            "Inference rejected: missing X-Sensitivity header (org=%s, task_type=%s)",
+            org_id,
+            task_type or "-",
+        )
+        return _error(
+            400,
+            (
+                "Missing required header 'X-Sensitivity'. Declare the data "
+                f"classification of this request; one of: {valid_levels}."
+            ),
+            "missing_sensitivity",
+            "invalid_request_error",
+        )
+    try:
+        return Sensitivity(raw_sensitivity.lower())
+    except ValueError:
+        # Echo the rejected value: it is a routing label chosen by the
+        # caller's code, never user or prompt content.
+        logger.warning(
+            "Inference rejected: invalid X-Sensitivity=%r (org=%s, task_type=%s)",
+            raw_sensitivity,
+            org_id,
+            task_type or "-",
+        )
+        return _error(
+            400,
+            (
+                f"Invalid 'X-Sensitivity' value {raw_sensitivity!r}. "
+                f"Must be one of: {valid_levels}."
+            ),
+            "invalid_sensitivity",
+            "invalid_request_error",
+        )
+
+
+def _effective_sensitivity(
+    declared: Sensitivity,
+    tenant_policy: TenantPolicy | None,
+    *,
+    org_id: str,
+    task_type: str | None,
+    pseudonymized: str | None,
+    task_exception: TaskException | None = None,
+) -> Sensitivity:
+    """Return the level a request is served at: the declared one, or stricter.
+
+    A matching pseudonymized-task exception replaces the tenant floor for this
+    request only. Without one, the tenant floor applies, and a request that
+    sent ``X-Pseudonymized`` anyway is served as ``restricted``.
+    """
+    from madfam_inference.tenant_policy import apply_floor, pseudonymization_header_sent
+    from madfam_inference.types import Sensitivity
+
+    if task_exception is not None:
+        return declared
+
+    sensitivity = declared
+    if tenant_policy is not None:
+        floored = apply_floor(sensitivity, tenant_policy.sensitivity_floor)
+        if floored is not sensitivity:
+            logger.info(
+                "Tenant %s: sensitivity raised %s → %s by tenant floor",
+                org_id,
+                sensitivity.value,
+                floored.value,
+            )
+            sensitivity = floored
+
+    if pseudonymization_header_sent(pseudonymized):
+        # Fail closed. The caller is on the pseudonymized path but no valid
+        # exception matched — wrong task, missing or broken config, a policy
+        # file that did not load. It declared `internal` only because it
+        # expected the exception's narrow provider list, so it is served as
+        # restricted rather than routed to the whole internal set.
+        raised = apply_floor(sensitivity, Sensitivity.RESTRICTED)
+        if raised is not sensitivity:
+            logger.warning(
+                "Tenant %s: X-Pseudonymized sent but no pseudonymized-task exception "
+                "applies (task_type=%s, declared=%s); served as restricted",
+                org_id,
+                task_type or "-",
+                sensitivity.value,
+            )
+            sensitivity = raised
+    return sensitivity
+
+
+def _local_backend_unavailable(sensitivity: Sensitivity, operator_step: str) -> JSONResponse:
+    """The 503 for data only a local backend may serve when there is none."""
+    return _error(
+        503,
+        (
+            f"No local inference backend is available to serve "
+            f"'{sensitivity.value}' data. This request is refused rather "
+            f"than routed to a third-party provider. Operator: {operator_step} "
+            "(see the restricted-tier operator runbook)."
+        ),
+        "local_backend_unavailable",
+        "server_error",
     )
 
 
@@ -457,54 +578,15 @@ async def chat_completions(
     pseudonymized-task exception; it has no effect on its own.
     """
     from madfam_inference.identifier_guard import KIND_LABELS, find_direct_identifiers
-    from madfam_inference.tenant_policy import (
-        apply_floor,
-        pseudonymization_header_sent,
-        resolve_task_exception,
-    )
+    from madfam_inference.tenant_policy import resolve_task_exception
     from madfam_inference.types import InferenceRequest, RoutingPolicy, Sensitivity
 
     org_id = user.get("org_id", "platform")
 
     # ── 1. Sensitivity: mandatory, fail CLOSED ─────────────────────────
-    raw_sensitivity = (x_sensitivity or "").strip()
-    valid_levels = ", ".join(level.value for level in Sensitivity)
-    if not raw_sensitivity:
-        # No prompt text in this log line — only routing metadata.
-        logger.warning(
-            "Inference rejected: missing X-Sensitivity header (org=%s, task_type=%s)",
-            org_id,
-            x_task_type or "-",
-        )
-        return _error(
-            400,
-            (
-                "Missing required header 'X-Sensitivity'. Declare the data "
-                f"classification of this request; one of: {valid_levels}."
-            ),
-            "missing_sensitivity",
-            "invalid_request_error",
-        )
-    try:
-        sensitivity = Sensitivity(raw_sensitivity.lower())
-    except ValueError:
-        # Echo the rejected value: it is a routing label chosen by the
-        # caller's code, never user or prompt content.
-        logger.warning(
-            "Inference rejected: invalid X-Sensitivity=%r (org=%s, task_type=%s)",
-            raw_sensitivity,
-            org_id,
-            x_task_type or "-",
-        )
-        return _error(
-            400,
-            (
-                f"Invalid 'X-Sensitivity' value {raw_sensitivity!r}. "
-                f"Must be one of: {valid_levels}."
-            ),
-            "invalid_sensitivity",
-            "invalid_request_error",
-        )
+    declared = _declared_sensitivity(x_sensitivity, org_id=org_id, task_type=x_task_type)
+    if isinstance(declared, JSONResponse):
+        return declared
 
     # ── 2. Tenant policy: floor, task-type allowlist, caps, rate limit ─
     policies = _get_tenant_policies()
@@ -516,7 +598,7 @@ async def chat_completions(
     task_exception = resolve_task_exception(
         tenant_policy,
         task_type=x_task_type,
-        declared=sensitivity,
+        declared=declared,
         pseudonymized=x_pseudonymized,
     )
     if task_exception is not None:
@@ -525,36 +607,17 @@ async def chat_completions(
             "served at %s via %s only",
             org_id,
             x_task_type,
-            sensitivity.value,
+            declared.value,
             ", ".join(task_exception.allowed_providers),
         )
-    elif tenant_policy is not None:
-        floored = apply_floor(sensitivity, tenant_policy.sensitivity_floor)
-        if floored is not sensitivity:
-            logger.info(
-                "Tenant %s: sensitivity raised %s → %s by tenant floor",
-                org_id,
-                sensitivity.value,
-                floored.value,
-            )
-            sensitivity = floored
-
-    if task_exception is None and pseudonymization_header_sent(x_pseudonymized):
-        # Fail closed. The caller is on the pseudonymized path but no valid
-        # exception matched — wrong task, missing or broken config, a policy
-        # file that did not load. It declared `internal` only because it
-        # expected the exception's narrow provider list, so it is served as
-        # restricted rather than routed to the whole internal set.
-        raised = apply_floor(sensitivity, Sensitivity.RESTRICTED)
-        if raised is not sensitivity:
-            logger.warning(
-                "Tenant %s: X-Pseudonymized sent but no pseudonymized-task exception "
-                "applies (task_type=%s, declared=%s); served as restricted",
-                org_id,
-                x_task_type or "-",
-                sensitivity.value,
-            )
-            sensitivity = raised
+    sensitivity = _effective_sensitivity(
+        declared,
+        tenant_policy,
+        org_id=org_id,
+        task_type=x_task_type,
+        pseudonymized=x_pseudonymized,
+        task_exception=task_exception,
+    )
 
     if tenant_policy is not None:
         if (
@@ -751,17 +814,8 @@ async def chat_completions(
             # Fail-closed by design: regulated data may only be served by
             # the local backend, so "no local backend" is an outage, never
             # a reason to reach for a cloud vendor.
-            return _error(
-                503,
-                (
-                    f"No local inference backend is available to serve "
-                    f"'{sensitivity.value}' data. This request is refused rather "
-                    "than routed to a third-party provider. Operator: deploy the "
-                    "local model backend and set OLLAMA_BASE_URL "
-                    "(see the restricted-tier operator runbook)."
-                ),
-                "local_backend_unavailable",
-                "server_error",
+            return _local_backend_unavailable(
+                sensitivity, "deploy the local model backend and set OLLAMA_BASE_URL"
             )
         return _error(
             503,
@@ -797,15 +851,40 @@ async def chat_completions(
 async def embeddings(
     body: EmbeddingRequest,
     user: dict = Depends(get_current_user),
+    x_task_type: str | None = Header(None, alias="X-Task-Type"),
+    x_sensitivity: str | None = Header(None, alias="X-Sensitivity"),
+    x_pseudonymized: str | None = Header(None, alias="X-Pseudonymized"),
 ):
-    """OpenAI-compatible embeddings endpoint."""
+    """OpenAI-compatible embeddings endpoint.
+
+    ``X-Sensitivity`` follows the chat route's rule: required, raised to the
+    tenant's floor, and ``confidential`` / ``restricted`` are served only by
+    the local backend (org-config ``local_embedding_model`` on
+    ``OLLAMA_BASE_URL``) or refused with 503. No pseudonymized-task exception
+    covers embeddings, so ``X-Pseudonymized`` can only raise the level here.
+    """
     from pathlib import Path
 
     import httpx
 
     from madfam_inference.org_config import load_org_config
+    from madfam_inference.router import LOCAL_ONLY_SENSITIVITIES
 
     from ..config import get_settings
+
+    org_id = user.get("org_id", "platform")
+    declared = _declared_sensitivity(x_sensitivity, org_id=org_id, task_type=x_task_type)
+    if isinstance(declared, JSONResponse):
+        return declared
+    sensitivity = _effective_sensitivity(
+        declared,
+        _get_tenant_policies().for_org(org_id),
+        org_id=org_id,
+        task_type=x_task_type,
+        pseudonymized=x_pseudonymized,
+    )
+    local_only = sensitivity in LOCAL_ONLY_SENSITIVITIES
+    local_backend_step = "set OLLAMA_BASE_URL and the org-config `local_embedding_model`"
 
     settings = get_settings()
 
@@ -837,7 +916,20 @@ async def embeddings(
     api_key = provider_key_map.get(embedding_provider)
     endpoint = provider_url_map.get(embedding_provider)
 
-    if not api_key or not endpoint:
+    if local_only:
+        if not org_config.local_embedding_model:
+            logger.error(
+                "Embeddings refused: no local embedding backend (org=%s, sensitivity=%s)",
+                org_id,
+                sensitivity.value,
+            )
+            return _local_backend_unavailable(sensitivity, local_backend_step)
+        # The local backend and its own model, whatever `embedding_provider`
+        # and the client-sent `model` say. Ollama ignores the bearer.
+        endpoint = f"{settings.ollama_base_url.rstrip('/')}/v1/embeddings"
+        embedding_model = org_config.local_embedding_model
+        api_key = "ollama"
+    elif not api_key or not endpoint:
         return JSONResponse(
             status_code=503,
             content={
@@ -880,6 +972,8 @@ async def embeddings(
             return resp.json()
     except httpx.HTTPError as exc:
         logger.error("Embedding request failed: %s", exc, exc_info=True)
+        if local_only:
+            return _local_backend_unavailable(sensitivity, local_backend_step)
         return JSONResponse(
             status_code=502,
             content={
