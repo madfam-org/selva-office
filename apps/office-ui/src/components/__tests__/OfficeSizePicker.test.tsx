@@ -17,8 +17,9 @@ describe('OfficeSizePicker', () => {
     for (const label of ['1–10', '11–20', '21–50', '51–80', '81–100']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    // First bucket is checked (exact name so it doesn't match 11–20 etc).
-    const first = screen.getByRole('radio', { name: '✓ 1–10 Starter' });
+    // First bucket is checked (whole name so it doesn't match 11–20 etc). The
+    // gaps are flex layout, which jsdom does not apply, so they may be absent.
+    const first = screen.getByRole('radio', { name: /^✓\s*1–10\s*Starter$/ });
     expect(first).toHaveAttribute('aria-checked', 'true');
   });
 

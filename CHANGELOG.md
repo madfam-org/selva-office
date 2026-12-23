@@ -98,6 +98,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   postcss-selector-parser 6.1.2 → 6.1.6 (Tailwind 3, build-time) fixes
   CVE-2026-104844 and CVE-2026-144684. The braces advisory (CVE-2026-93687) was
   withdrawn on 2026-10-23. `.trivyignore` keeps only the orjson entries.
+- **npm advisories CI's scan does not report** — vite 7.3.8, vitest 4.1.12,
+  undici 7.30.1, hono 4.13.26, @hono/node-server 2.1.6, fast-uri 3.1.9,
+  qs 6.16.1, ip-address 10.7.4, postcss-selector-parser 7.1.8, glob 13.0.7,
+  semver 6.3.2 and 7.8.6, terser 5.51.3 and @babel/core 7.29.7. jsdom 24 and 25
+  → 29.1.1, the test DOM, which brings parse5 8.1.1. The pnpm overrides
+  involved now set a floor instead of an exact version. Still open, all medium:
+  minimatch 9 and 10 and one glob 13 advisory, fixed only in majors their
+  parents do not accept (`AGENTS.md` → Dependency notes).
 - **dnspython 2.9.0; oauthlib device-grant advisory recorded** — dnspython
   2.8.0 → 2.9.0 (CVE-2026-114605), with a `dnspython>=2.9.0` uv constraint so
   it cannot regress; it is reached only through `atproto`
