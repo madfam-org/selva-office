@@ -119,6 +119,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   variable `STAGING_ENABLED` is `true`; its header and skip notice now say so.
   The scheduled voice-mode smoke (whose default target is staging) now uses
   the same switch; a manual dispatch still runs.
+- **Python packages with patched medium and low advisories** — langgraph
+  1.2.14, langgraph-sdk 0.4.6, langgraph-checkpoint-postgres 3.1.3,
+  opentelemetry-api 1.45.2 and pygments 2.20.0, each with a uv constraint so
+  it cannot regress. They bring langgraph-checkpoint 4.3.0, langchain-core
+  1.4.7 and the matching OpenTelemetry SDK and exporter. Checkpoints written by
+  the previous versions load and resume on these, and the reverse, so a
+  rollback can pick up paused tasks.
 - **Voice-mode smoke no longer passes with failed checks** — its step piped
   the script into `tee` without `pipefail`, so the job took `tee`'s exit
   status and stayed green while every check failed (since 2026-10-18 every
