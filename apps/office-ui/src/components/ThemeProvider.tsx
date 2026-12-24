@@ -67,32 +67,31 @@ export function useTheme(): ThemeContextValue {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>('auto');
-  const [resolved, setResolved] = useState<ResolvedTheme>('night');
+  // What the clock says. Null until the browser has been asked, so the server
+  // and the first client render agree.
+  const [clock, setClock] = useState<ResolvedTheme | null>(null);
 
-  // Initial read happens client-side only (SSR renders the default and the
-  // layout's inline script has already stamped the attribute).
-  useEffect(() => {
-    const stored = readStoredMode();
-    setModeState(stored);
-    setResolved(stored === 'auto' ? resolveByClock() : stored);
-  }, []);
+  // A saved choice always wins over the clock.
+  const resolved = mode === 'auto' ? (clock ?? 'night') : mode;
 
-  // Auto mode follows the sun (well, the clock).
   useEffect(() => {
-    if (mode !== 'auto') return;
-    const tick = () => setResolved(resolveByClock());
+    const tick = () => setClock(resolveByClock());
+    setModeState(readStoredMode());
     tick();
     const id = setInterval(tick, 60_000);
     return () => clearInterval(id);
-  }, [mode]);
+  }, []);
 
+  // Until the saved mode and the clock are read, the theme the inline script
+  // stamped is the right one: leave it alone.
   useEffect(() => {
+    if (clock === null) return;
     document.documentElement.setAttribute('data-theme', resolved);
-  }, [resolved]);
+  }, [clock, resolved]);
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);
-    setResolved(next === 'auto' ? resolveByClock() : next);
+    setClock(resolveByClock());
     try {
       if (
         typeof localStorage !== 'undefined' &&

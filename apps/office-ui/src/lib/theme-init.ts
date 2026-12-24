@@ -13,6 +13,7 @@ export const NIGHT_START_HOUR = 19;
 /**
  * Inline pre-hydration script body — stamped into the root layout <head>
  * so first paint already has the right palette. Mirrors readStoredMode +
- * resolveByClock in ThemeProvider; keep the three in sync.
+ * resolveByClock in ThemeProvider; keep the three in sync
+ * (ThemeProvider.test.tsx compares them at every hour).
  */
 export const THEME_INIT_SCRIPT = `(function(){try{var m='auto';try{if(typeof localStorage!=='undefined'&&typeof localStorage.getItem==='function'){var r=localStorage.getItem('${STORAGE_KEY}');if(r==='day'||r==='night'||r==='auto')m=r;}}catch(e){}var h=new Date().getHours();var t=m==='auto'?(h>=${DAY_START_HOUR}&&h<${NIGHT_START_HOUR}?'day':'night'):m;document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','night');}})();`;
