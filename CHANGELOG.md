@@ -103,6 +103,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - **One bad schedule no longer stops the others** — the worker handles each
   schedule in its own savepoint, and logs and skips one it cannot read or queue.
+- **Approving or denying a command, and posting a decision, save under row-level
+  security** — each writes rows of an organization the caller's token does not
+  name, which the strict policies refuse on the request's own session, so the
+  routes answered 500. `/api/v1/command-approvals/{id}/approve` and `/deny` now
+  save the resolution first, then the decision and the event in sessions of
+  their own organization; `POST /api/v1/hitl/decisions` writes as the
+  organization its body names.
 - **A key that is not expected yet no longer marks Selva as Degraded** — the
   ExternalSecret `selva-anthropic-tenant-e6cb` fails to sync by design until the
   tenant's key exists, which held the Argo CD Application at Degraded since

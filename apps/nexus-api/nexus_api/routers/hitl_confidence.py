@@ -39,7 +39,7 @@ from selva_permissions import (
 
 from ..auth import CurrentUser, require_platform_admin
 from ..config import get_settings
-from ..database import get_db
+from ..database import get_db, tenant_session
 from ..models import HitlConfidence, HitlConfidenceTier, HitlDecision, HitlOutcome
 
 logger = logging.getLogger(__name__)
@@ -259,67 +259,68 @@ async def _persist_decision_and_bucket(
 async def record_decision(
     body: RecordDecisionRequest,
     _auth: None = Depends(_require_worker_token),  # noqa: B008
-    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> RecordDecisionResponse:
     """Record a HITL decision into the append-only log + roll the bucket."""
     context_signature = compute_signature(body.action_category, body.context)
     bucket_key = compute_bucket_key(
         body.agent_id, body.action_category, body.org_id, context_signature
     )
-    _, state = await _load_bucket_state(db, bucket_key)
-    next_state = apply_decision(state, body.outcome)
-    # Sprint 2: on positive outcomes, let the bucket earn a higher tier.
-    # Negative outcomes (reject/timeout/revert) never promote — revert
-    # actively demotes inside apply_decision itself.
-    if body.outcome in (
-        DecisionOutcome.APPROVED_CLEAN,
-        DecisionOutcome.APPROVED_MODIFIED,
-    ):
-        next_state = promote_if_eligible(next_state, body.action_category)
+    # Not ``get_db``: the worker token names no organization, and row-level
+    # security only admits rows of the organization the session was opened for.
+    async with tenant_session(body.org_id) as db:
+        _, state = await _load_bucket_state(db, bucket_key)
+        next_state = apply_decision(state, body.outcome)
+        # Sprint 2: on positive outcomes, let the bucket earn a higher tier.
+        # Negative outcomes (reject/timeout/revert) never promote — revert
+        # actively demotes inside apply_decision itself.
+        if body.outcome in (
+            DecisionOutcome.APPROVED_CLEAN,
+            DecisionOutcome.APPROVED_MODIFIED,
+        ):
+            next_state = promote_if_eligible(next_state, body.action_category)
 
-    decision = await _persist_decision_and_bucket(
-        db,
-        agent_id=body.agent_id,
-        action_category=body.action_category,
-        org_id=body.org_id,
-        context_signature=context_signature,
-        bucket_key=bucket_key,
-        next_state=next_state,
-        outcome=body.outcome,
-        approver_id=body.approver_id,
-        latency_ms=body.latency_ms,
-        payload_hash=body.payload_hash,
-        diff_hash=body.diff_hash,
-        parent_decision_id=body.parent_decision_id,
-        notes=body.notes,
-    )
+        decision = await _persist_decision_and_bucket(
+            db,
+            agent_id=body.agent_id,
+            action_category=body.action_category,
+            org_id=body.org_id,
+            context_signature=context_signature,
+            bucket_key=bucket_key,
+            next_state=next_state,
+            outcome=body.outcome,
+            approver_id=body.approver_id,
+            latency_ms=body.latency_ms,
+            payload_hash=body.payload_hash,
+            diff_hash=body.diff_hash,
+            parent_decision_id=body.parent_decision_id,
+            notes=body.notes,
+        )
 
-    # Audit trail: emit an event when bucket configuration changes
-    # (tier promotion/demotion is the policy-relevant change). The
-    # ``org_id`` here is the worker-supplied org_id from the request
-    # body — this endpoint is worker-authenticated, so the body field
-    # is the only available signal. We do NOT include payload_hash /
-    # diff_hash / notes (PII risk); only IDs + tier + confidence.
-    # Late import to avoid circular import with the events router.
-    from .events import emit_event_db
+        # Audit trail: emit an event when bucket configuration changes
+        # (tier promotion/demotion is the policy-relevant change). The
+        # ``org_id`` here is the worker-supplied org_id from the request
+        # body — this endpoint is worker-authenticated, so the body field
+        # is the only available signal. We do NOT include payload_hash /
+        # diff_hash / notes (PII risk); only IDs + tier + confidence.
+        # Late import to avoid circular import with the events router.
+        from .events import emit_event_db
 
-    await emit_event_db(
-        db,
-        event_type="hitl_confidence.config_updated",
-        event_category="hitl",
-        agent_id=None,
-        org_id=body.org_id,
-        payload={
-            "decision_id": str(decision.id),
-            "bucket_key": bucket_key,
-            "action_category": body.action_category,
-            "outcome": body.outcome.value,
-            "tier": next_state.tier.value,
-            "confidence": next_state.confidence,
-            "n_observed": next_state.n_observed,
-        },
-    )
-    await db.commit()
+        await emit_event_db(
+            db,
+            event_type="hitl_confidence.config_updated",
+            event_category="hitl",
+            agent_id=None,
+            org_id=body.org_id,
+            payload={
+                "decision_id": str(decision.id),
+                "bucket_key": bucket_key,
+                "action_category": body.action_category,
+                "outcome": body.outcome.value,
+                "tier": next_state.tier.value,
+                "confidence": next_state.confidence,
+                "n_observed": next_state.n_observed,
+            },
+        )
 
     return RecordDecisionResponse(
         decision_id=str(decision.id),
