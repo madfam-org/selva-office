@@ -260,16 +260,13 @@ async def record_decision(
     body: RecordDecisionRequest,
     _auth: None = Depends(_require_worker_token),  # noqa: B008
 ) -> RecordDecisionResponse:
-    """Record a HITL decision into the append-only log + roll the bucket.
-
-    Uses ``tenant_session(body.org_id)`` instead of ``get_db``: the worker token
-    names no organization, and row-level security only admits rows of the
-    organization the session was opened for.
-    """
+    """Record a HITL decision into the append-only log + roll the bucket."""
     context_signature = compute_signature(body.action_category, body.context)
     bucket_key = compute_bucket_key(
         body.agent_id, body.action_category, body.org_id, context_signature
     )
+    # Not ``get_db``: the worker token names no organization, and row-level
+    # security only admits rows of the organization the session was opened for.
     async with tenant_session(body.org_id) as db:
         _, state = await _load_bucket_state(db, bucket_key)
         next_state = apply_decision(state, body.outcome)
