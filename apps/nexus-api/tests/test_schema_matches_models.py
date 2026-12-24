@@ -6,33 +6,22 @@ production. This runs every migration on an empty Postgres and compares the
 tables, the column names and the native enum labels with the models, and checks
 that every table with an ``org_id`` column keeps organizations apart.
 
-It runs when ``SELVA_RLS_TEST_DATABASE_URL`` names a server reachable as a
-superuser (migration 0028 needs BYPASSRLS; CI's test-nexus-api job sets it). It
-creates its own database and drops it.
+It runs when ``SELVA_RLS_TEST_DATABASE_URL`` is set, as in CI's test-nexus-api
+job: see the ``migrated_postgres`` fixture.
 """
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
-import uuid
-from pathlib import Path
 from typing import Any
 
-import pytest
 import sqlalchemy as sa
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 import nexus_api.models  # noqa: F401 -- registers every table on Base.metadata
 from nexus_api.database import Base
 
-_NEXUS_API = Path(__file__).resolve().parents[1]
-_PG_URL = os.environ.get("SELVA_RLS_TEST_DATABASE_URL", "")
-# Migration 0028 creates this role, and roles outlive the database.
-_MIGRATION_ROLE = "app_admin"
 # Tables with an ``org_id`` column and no row-level security. A new table does
 # not belong here: give it a policy in the migration that creates it, as 0036
 # does.
@@ -89,40 +78,10 @@ def _row_security_problems(conn: sa.Connection) -> list[str]:
     ]
 
 
-@pytest.mark.skipif(not _PG_URL, reason="SELVA_RLS_TEST_DATABASE_URL not set")
-async def test_migrations_build_the_schema_the_models_expect() -> None:
-    base = make_url(_PG_URL).set(drivername="postgresql+asyncpg")
-    name = f"schema_{uuid.uuid4().hex[:12]}"
-    url = base.set(database=name)
-    role_exists = sa.text("SELECT 1 FROM pg_roles WHERE rolname = :role")
-    server = create_async_engine(base, poolclass=NullPool, isolation_level="AUTOCOMMIT")
-    async with server.connect() as conn:
-        role_was_there = await conn.scalar(role_exists, {"role": _MIGRATION_ROLE})
-        await conn.execute(sa.text(f"CREATE DATABASE {name}"))
-    try:
-        upgrade = subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=_NEXUS_API,
-            env={
-                **os.environ,
-                "ENVIRONMENT": "development",
-                "DATABASE_URL": url.render_as_string(hide_password=False),
-            },
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        assert upgrade.returncode == 0, upgrade.stderr[-4000:]
-
-        migrated = create_async_engine(url, poolclass=NullPool)
-        async with migrated.connect() as conn:
-            differences = await conn.run_sync(_differences)
-            differences += await conn.run_sync(_row_security_problems)
-        await migrated.dispose()
-        assert not differences, "\n".join(differences)
-    finally:
-        async with server.connect() as conn:
-            await conn.execute(sa.text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-            if not role_was_there:
-                await conn.execute(sa.text(f"DROP ROLE IF EXISTS {_MIGRATION_ROLE}"))
-        await server.dispose()
+async def test_migrations_build_the_schema_the_models_expect(migrated_postgres: URL) -> None:
+    engine = create_async_engine(migrated_postgres, poolclass=NullPool)
+    async with engine.connect() as conn:
+        differences = await conn.run_sync(_differences)
+        differences += await conn.run_sync(_row_security_problems)
+    await engine.dispose()
+    assert not differences, "\n".join(differences)

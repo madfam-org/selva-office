@@ -22,6 +22,7 @@ contract.
 | `test-py` impeccable UI/UX gate | Vendored impeccable pin + generated skill in sync (`scripts/vendor-impeccable.py check`), skill loading for UI/UX tasks, `impeccable_detect` allowlist + telemetry-off env + pinned-version refusal, worker `ui_audit` findings loop and warn/block enforcement (fake engine; no network) | Backend/platform |
 | `test-nexus-api` | Every test file under `apps/nexus-api/tests`, split over parallel parts by position in the sorted file list, so a new file runs without a workflow change. PostgreSQL and Redis services are available to every part. The rows below name what the PostgreSQL-backed files prove | Backend/platform |
 | `test-nexus-api` platform-marker reads | `/metrics` DB gauges and the queue-stats in-flight count read every org's rows through `tenant_session("platform")` under the strict, FORCEd RLS of migration 0028, on the job's PostgreSQL service (throwaway schema and NOBYPASSRLS role); marker, empty and error paths on SQLite | Backend/platform |
+| `test-nexus-api` strict row-level security | On a database built by `alembic upgrade head`: a session with no organization reads nothing, a session of one organization reads only its own tasks, `admin_session()` reads and changes several organizations' tasks, and `/api/v1/health/rls-status` answers 200, or 503 when a table stops forcing row security | Backend/platform |
 | `test-nexus-api` schema and models | `alembic upgrade head` on an empty PostgreSQL creates every table, column and native enum the models declare, and every table with an `org_id` column has forced row-level security or a written reason in the test; migrations 0045 and 0046 and the HITL enum columns take writes through the application's own functions; `alembic` waits for a database that refuses it at first, and fails at once on a wrong password | Backend/platform |
 | `test-nexus-api` recurring schedules | Who may create, approve, list and cancel a schedule and who may queue or approve a post, over HTTP on SQLite; the API and the worker's materializer and executor together on the job's PostgreSQL service (throwaway schemas), with the posting tools replaced by a recorder; email refused on every route | Backend/platform |
 | `test-py` recurring schedules | Cron parser; what the executor sends for each platform against the parameters the real posting tool declares | Backend/platform |
@@ -52,7 +53,6 @@ remain, and each depends on the environment:
 
 | Test | Skips when | CI status |
 |---|---|---|
-| `apps/nexus-api/tests/test_rls_strict_mode.py` (five `postgres_only` cases) | the suite's own database is not PostgreSQL (conftest always pins SQLite, whatever `DATABASE_URL` says) | **Never run.** The rest of the file runs in `test-nexus-api`. Gap: move the five cases to a throwaway schema through `SELVA_RLS_TEST_DATABASE_URL`, like the other PostgreSQL-backed files. |
 | `apps/nexus-api/tests/test_tracing_middleware.py` (one case) | `opentelemetry` is not importable | Installed by `uv sync`, so it runs in `test-nexus-api`. |
 | `packages/budget-gate/tests/test_api.py` | `fastapi`/`httpx` missing (`importorskip`) | Both are installed by `uv sync`, so it runs wherever it is invoked. |
 | `packages/tools/tests/test_k8s_secret.py` (one case) | the nexus-api audit module is not importable | Runs in the full-workspace hardening run. |
@@ -64,7 +64,7 @@ finds 27. `community-skills/video-downloader/SKILL.md` declares the name
 any PR job. It belongs to the community-skills owner (see the Non-PR Gates
 table).
 
-Both gaps are tracked as H1 and H4 in the engineering backlog:
+The gap is tracked as H1 in the engineering backlog:
 [PHASE_0_REMEDIATION_PLAN.md → Dependency and test hygiene](./PHASE_0_REMEDIATION_PLAN.md#dependency-and-test-hygiene-open-reviewed-2026-10-02).
 
 The JWT verification tests (`test_auth_coverage.py`,
