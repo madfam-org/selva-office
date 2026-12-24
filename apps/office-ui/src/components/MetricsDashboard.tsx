@@ -74,8 +74,8 @@ function errorRateCard(rate: number | null): { value: string; subtext?: string; 
     return { value: '—', subtext: 'no task events in period' };
   }
   const value = `${rate.toFixed(1)}%`;
-  if (rate > 10) return { value, subtext: 'above 10%', valueClass: 'text-red-400 [[data-theme=day]_&]:text-red-700' };
-  if (rate > 5) return { value, subtext: 'above 5%', valueClass: 'text-amber-400 [[data-theme=day]_&]:text-amber-800' };
+  if (rate > 10) return { value, subtext: 'above 10%', valueClass: 'text-red-400' };
+  if (rate > 5) return { value, subtext: 'above 5%', valueClass: 'text-amber-400' };
   return { value };
 }
 
@@ -174,7 +174,7 @@ export const MetricsDashboard: FC<MetricsDashboardProps> = ({
           <div>
             <h2
               id="metrics-dashboard-title"
-              className="pixel-text text-sm uppercase tracking-wider text-amber-400 [[data-theme=day]_&]:text-amber-800"
+              className="pixel-text text-sm uppercase tracking-wider text-amber-400"
             >
               Ops Metrics
             </h2>
@@ -263,7 +263,7 @@ export const MetricsDashboard: FC<MetricsDashboardProps> = ({
               </div>
               <div className="retro-panel px-3 py-2">
                 <p className={`${LABEL} mb-1`}>Errors</p>
-                <Sparkline data={dashboard.trends.errors ?? []} className="text-red-400 [[data-theme=day]_&]:text-red-700" />
+                <Sparkline data={dashboard.trends.errors ?? []} className="text-red-400" />
               </div>
             </div>
 
@@ -282,11 +282,11 @@ export const MetricsDashboard: FC<MetricsDashboardProps> = ({
                         <span
                           className={`tabular-nums ${
                             status === 'completed'
-                              ? 'text-emerald-400 [[data-theme=day]_&]:text-emerald-800'
+                              ? 'text-emerald-400'
                               : status === 'failed'
-                                ? 'text-red-400 [[data-theme=day]_&]:text-red-700'
+                                ? 'text-red-400'
                                 : status === 'running'
-                                  ? 'text-blue-400 [[data-theme=day]_&]:text-blue-700'
+                                  ? 'text-blue-400'
                                   : 'text-white'
                           }`}
                         >
@@ -308,7 +308,7 @@ export const MetricsDashboard: FC<MetricsDashboardProps> = ({
                   {dashboard.recent_errors.map((err) => (
                     <li key={err.id} className="bg-slate-800/40 px-2 py-1 font-mono text-[10px]">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-red-400 [[data-theme=day]_&]:text-red-700">{err.event_type}</span>
+                        <span className="text-red-400">{err.event_type}</span>
                         <span className="text-slate-300">
                           {err.created_at ? formatHM(err.created_at) : ''}
                         </span>

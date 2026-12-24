@@ -11,6 +11,14 @@ const AGENTS = [
   { name: 'Espectro', role: 'MES Supervisor', level: 7, dept: 'Physical-Digital Bridge', color: '#fbbf24' },
 ];
 
+/** Badge tint per department. The dot above it keeps the raw `color`. */
+const DEPT_BADGE: Record<string, string> = {
+  'Executive Brain Trust': 'border-violet-400/25 bg-violet-400/10 text-violet-400',
+  'Build & Run Engine': 'border-cyan-300/25 bg-cyan-300/10 text-cyan-300',
+  'Growth & Market': 'border-pink-400/25 bg-pink-400/10 text-pink-400',
+  'Physical-Digital Bridge': 'border-amber-400/25 bg-amber-400/10 text-amber-400',
+};
+
 export function AgentRoster() {
   return (
     <section className="mx-auto max-w-6xl px-4 py-24">
@@ -26,7 +34,7 @@ export function AgentRoster() {
           >
             {/* Agent avatar placeholder */}
             <div
-              className="mb-3 flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold text-slate-950"
+              className="mb-3 flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold text-black"
               style={{ backgroundColor: agent.color }}
               aria-hidden="true"
             >
@@ -48,12 +56,7 @@ export function AgentRoster() {
 
             {/* Department badge */}
             <span
-              className="inline-block rounded-full px-2 py-0.5 text-[9px] font-medium"
-              style={{
-                backgroundColor: `${agent.color}20`,
-                color: agent.color,
-                border: `1px solid ${agent.color}40`,
-              }}
+              className={`inline-block rounded-full border px-2 py-0.5 text-[9px] font-medium ${DEPT_BADGE[agent.dept]}`}
             >
               {agent.dept}
             </span>

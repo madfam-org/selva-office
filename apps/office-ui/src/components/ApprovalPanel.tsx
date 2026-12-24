@@ -36,7 +36,7 @@ const URGENCY_STYLES: Record<string, string> = {
   low: 'text-slate-400 bg-slate-800',
   medium: 'text-amber-300 bg-amber-900/40',
   high: 'text-orange-300 bg-orange-900/40',
-  critical: 'text-red-300 bg-red-900/40 animate-pulse',
+  critical: 'text-red-300 bg-red-900/40 animate-pulse-border',
 };
 
 interface ApprovalPanelProps {
@@ -291,7 +291,7 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                                 : 'bg-indigo-950/50 text-indigo-300';
                             const activeClass = isActive
                               ? 'ring-1 ring-indigo-400'
-                              : 'opacity-60 hover:opacity-100';
+                              : 'hover:ring-1 hover:ring-slate-500';
                             return (
                               <button
                                 key={`${section.kind}:${section.path}:${sIdx}`}
@@ -356,13 +356,13 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                   <div className="flex gap-2 px-3 pb-2">
                     <button
                       onClick={() => handleApprove(request)}
-                      className="flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-white transition-colors hover:bg-emerald-600"
+                      className="flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-emerald-800"
                     >
                       Approve
                     </button>
                     <button
                       onClick={() => handleDeny(request)}
-                      className="flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-white transition-colors hover:bg-red-700"
+                      className="flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-red-700"
                     >
                       Deny
                     </button>

@@ -143,7 +143,7 @@ export function AtriumLaunchpad() {
                         isLoading ? 'loading' : gated ? 'not-entitled' : 'entitled'
                       }
                       className={`rounded-lg border bg-slate-900 p-4 transition ${TIER_TILE[entry.tier]} ${
-                        urlMissing || gated ? 'opacity-60' : ''
+                        urlMissing || gated ? 'border-dashed' : ''
                       }`}
                     >
                       <div className="mb-2 flex items-center justify-between">
@@ -157,7 +157,7 @@ export function AtriumLaunchpad() {
                       </p>
                       {!isLoading && !gated && userTier && (
                         <p
-                          className="mb-3 font-mono text-[10px] uppercase tracking-widest text-emerald-400/80"
+                          className="mb-3 font-mono text-[10px] uppercase tracking-widest text-emerald-400"
                           data-testid={`atrium-launchpad-tile-${entry.slug}-tier`}
                         >
                           Plan: {userTier}
@@ -176,7 +176,7 @@ export function AtriumLaunchpad() {
                             target="_blank"
                             rel="noopener noreferrer"
                             data-testid={`atrium-launchpad-tile-${entry.slug}-upgrade`}
-                            className="rounded bg-amber-500 px-3 py-1.5 text-xs font-medium text-slate-900 transition hover:bg-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                            className="rounded bg-amber-500 px-3 py-1.5 text-xs font-medium text-amber-950 transition hover:bg-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                             aria-label={`Upgrade to access ${entry.displayName}`}
                           >
                             Upgrade to access ↗
@@ -195,7 +195,7 @@ export function AtriumLaunchpad() {
                             className={`rounded px-3 py-1.5 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 ${
                               urlMissing
                                 ? 'cursor-not-allowed bg-slate-800 text-slate-500'
-                                : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                                : 'bg-emerald-700 text-solid-fg hover:bg-emerald-800'
                             }`}
                           >
                             Open in Atrium

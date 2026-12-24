@@ -70,6 +70,11 @@ describe('PixelButton', () => {
     render(<PixelButton size="lg">Large</PixelButton>);
     expect(screen.getByRole('button')).toHaveClass('text-retro-base');
   });
+
+  it('keeps its label colour next to its text size', () => {
+    render(<PixelButton size="sm">Run</PixelButton>);
+    expect(screen.getByRole('button')).toHaveClass('text-pixelact-primary-fg', 'text-retro-xs');
+  });
 });
 
 describe('PixelInput', () => {

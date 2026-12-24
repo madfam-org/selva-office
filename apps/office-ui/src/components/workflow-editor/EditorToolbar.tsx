@@ -135,7 +135,7 @@ export function EditorToolbar({
 
       {/* Status indicator */}
       {status === 'loading' && (
-        <span className="pixel-text text-retro-xs text-slate-500 animate-pulse">Loading...</span>
+        <span className="pixel-text text-retro-xs text-slate-500">Loading...</span>
       )}
       {validationResult && !validationResult.valid && (
         <span className="pixel-text text-retro-xs text-red-400 truncate max-w-[200px]">

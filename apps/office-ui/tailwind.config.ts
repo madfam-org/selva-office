@@ -1,4 +1,62 @@
 import type { Config } from 'tailwindcss';
+import colors from 'tailwindcss/colors';
+import plugin from 'tailwindcss/plugin';
+
+/**
+ * Status hues (approve, deny, warn, live…), themed only where contrast needs it.
+ *
+ *   100–500 as text    night: Tailwind's own values. Day: their dark mirror.
+ *   900–950 as a tint  night: Tailwind's own values. Day: their pale mirror.
+ *   500–800 as a fill  the same in both themes, so the label is `text-solid-fg`,
+ *                      never `text-white`, which turns into dark ink by day.
+ *
+ * On a surface that stays dark by day, put `data-theme="night"` on it.
+ */
+const STATUS_HUES = [
+  'red',
+  'orange',
+  'amber',
+  'green',
+  'emerald',
+  'teal',
+  'cyan',
+  'sky',
+  'blue',
+  'violet',
+  'purple',
+  'fuchsia',
+  'pink',
+  'rose',
+] as const;
+const DAY_TEXT = { 100: 950, 200: 900, 300: 900, 400: 800, 500: 800 } as const;
+const DAY_TINT = { 900: 100, 950: 50 } as const;
+
+type Shades = Record<number, string>;
+
+const triplet = (hex: string) =>
+  [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(' ');
+
+/** `--red-400: 248 113 113` … for every themed step. */
+export const statusVars = (theme: 'night' | 'day') =>
+  Object.fromEntries(
+    STATUS_HUES.flatMap((hue) =>
+      Object.entries({ ...DAY_TEXT, ...DAY_TINT }).map(([step, mirror]) => [
+        `--${hue}-${step}`,
+        triplet((colors[hue] as Shades)[theme === 'night' ? Number(step) : mirror]!),
+      ]),
+    ),
+  );
+
+/** The Tailwind classes that read those variables, for one group of steps. */
+const statusColors = (steps: object) =>
+  Object.fromEntries(
+    STATUS_HUES.map((hue) => [
+      hue,
+      Object.fromEntries(
+        Object.keys(steps).map((step) => [step, `rgb(var(--${hue}-${step}) / <alpha-value>)`]),
+      ),
+    ]),
+  );
 
 const config: Config = {
   content: [
@@ -53,6 +111,9 @@ const config: Config = {
           500: 'rgb(var(--accent-500) / <alpha-value>)',
           600: 'rgb(var(--accent-600) / <alpha-value>)',
           700: 'rgb(var(--accent-700) / <alpha-value>)',
+          800: 'rgb(var(--accent-800) / <alpha-value>)',
+          900: 'rgb(var(--accent-900) / <alpha-value>)',
+          950: 'rgb(var(--accent-950) / <alpha-value>)',
         },
         // Semantic aliases for NEW components (preferred over raw tones).
         surface: {
@@ -63,7 +124,10 @@ const config: Config = {
         ink: {
           DEFAULT: 'rgb(var(--ink) / <alpha-value>)',
           muted: 'rgb(var(--ink-muted) / <alpha-value>)',
+          faint: 'rgb(var(--ink-faint) / <alpha-value>)',
         },
+        // Text on a solid status fill (`bg-emerald-700`, `bg-red-800`…).
+        'solid-fg': 'rgb(var(--solid-fg) / <alpha-value>)',
         edge: 'rgb(var(--edge) / <alpha-value>)',
         accent: {
           DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
@@ -112,6 +176,44 @@ const config: Config = {
           accent: 'var(--pixelact-accent, #818cf8)',
         },
       },
+      // Text and tints need their own values where the palette above is made for
+      // borders, dots and fills: the same step cannot do both jobs in two themes.
+      textColor: {
+        ...statusColors(DAY_TEXT),
+        slate: {
+          400: 'rgb(var(--ink-muted) / <alpha-value>)',
+          500: 'rgb(var(--ink-faint) / <alpha-value>)',
+          600: 'rgb(var(--ink-faint) / <alpha-value>)',
+        },
+        indigo: {
+          200: 'rgb(var(--accent-text-200) / <alpha-value>)',
+          300: 'rgb(var(--accent-text-300) / <alpha-value>)',
+          400: 'rgb(var(--accent-text-400) / <alpha-value>)',
+        },
+        semantic: {
+          'success-light': 'rgb(var(--emerald-400) / <alpha-value>)',
+          'error-light': 'rgb(var(--red-400) / <alpha-value>)',
+        },
+        solarpunk: {
+          solar: 'rgb(var(--solar-text) / <alpha-value>)',
+          glass: 'rgb(var(--glass-text) / <alpha-value>)',
+        },
+      },
+      placeholderColor: {
+        slate: {
+          500: 'rgb(var(--ink-faint) / <alpha-value>)',
+          600: 'rgb(var(--ink-faint) / <alpha-value>)',
+        },
+      },
+      backgroundColor: statusColors(DAY_TINT),
+      gradientColorStops: {
+        ...statusColors(DAY_TINT),
+        // The landing headline: large type, so 3:1 is enough and it can stay vivid.
+        title: {
+          leaf: 'rgb(var(--title-leaf) / <alpha-value>)',
+          sun: 'rgb(var(--title-sun) / <alpha-value>)',
+        },
+      },
       // Z-index design system:
       //  - backdrop-below-hud (19): panel backdrops that sit *below* the HUD
       //    chrome (DashboardPanel, OpsFeed sliding panels). Click-to-close
@@ -151,7 +253,14 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addBase }) =>
+      addBase({
+        ":root, [data-theme='night']": statusVars('night'),
+        ":root[data-theme='day']": statusVars('day'),
+      }),
+    ),
+  ],
 };
 
 export default config;

@@ -9,8 +9,8 @@ const pixelButtonVariants = cva(
       variant: {
         default: 'bg-pixelact-primary text-pixelact-primary-fg',
         secondary: 'bg-pixelact-muted text-pixelact-muted-fg',
-        destructive: 'bg-semantic-error text-white',
-        success: 'bg-semantic-success text-white',
+        destructive: 'bg-semantic-error text-black',
+        success: 'bg-semantic-success text-black',
         ghost: 'bg-transparent border-transparent shadow-none hover:bg-pixelact-muted',
       },
       size: {

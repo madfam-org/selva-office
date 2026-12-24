@@ -91,6 +91,10 @@ patches:
     target:
       kind: ExternalSecret
       name: selva-anthropic-tenant-e6cb
+  - path: patch-delete-phynd-consent-externalsecret.yaml
+    target:
+      kind: ExternalSecret
+      name: selva-phynd-consent
   - path: patch-delete-inference-gateway.yaml
     target:
       kind: Deployment

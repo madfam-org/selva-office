@@ -19,9 +19,14 @@
  * Values are RGB triplets so Tailwind slash-opacity (`bg-white/10`)
  * keeps working. New components should prefer the semantic aliases at
  * the bottom over raw tones.
+ *
+ * Status hues (red, emerald, amber…) are themed in tailwind.config.ts.
+ *
+ * `data-theme="night"` also works on any element: it pins the night values
+ * for a surface that stays dark by day (a terminal, a portal, a video).
  */
 :root,
-:root[data-theme='night'] {
+[data-theme='night'] {
   --tone-950: 8 18 16;
   --tone-900: 13 27 22;
   --tone-800: 20 38 31;
@@ -29,7 +34,7 @@
   --tone-600: 42 74 57;
   --tone-500: 62 99 80;
   --tone-400: 107 138 120;
-  --tone-300: 155 179 164;
+  --tone-300: 160 184 169;
   --tone-200: 196 212 201;
   --tone-100: 225 234 227;
   --tone-50: 240 245 241;
@@ -41,6 +46,9 @@
   --accent-300: 134 239 172;
   --accent-200: 187 247 208;
   --accent-100: 220 252 231;
+  --accent-800: 22 101 52; /* 800–950 tint surfaces */
+  --accent-900: 20 83 45;
+  --accent-950: 5 46 22;
   --solar: 246 213 92;
   --scanline-opacity: 0.05;
 
@@ -51,11 +59,20 @@
   --surface-raised: var(--tone-800);
   --surface-overlay: var(--tone-700);
   --ink: var(--base-white);
-  --ink-muted: var(--tone-400);
+  --ink-muted: 131 159 142; /* 4.5:1 up to --tone-700 */
+  --ink-faint: 117 146 129; /* 4.5:1 up to --tone-800 */
   --edge: var(--tone-600);
   --accent: var(--accent-500);
   --accent-hover: var(--accent-400);
   --accent-fg: 8 18 16;
+  --accent-text-400: var(--accent-400);
+  --accent-text-300: var(--accent-300);
+  --accent-text-200: var(--accent-200);
+  --solar-text: 246 213 92;
+  --glass-text: 168 218 220;
+  --title-leaf: 52 211 153;
+  --title-sun: 252 211 77;
+  --solid-fg: 251 253 250;
 }
 
 :root[data-theme='day'] {
@@ -66,7 +83,7 @@
   --tone-600: 198 214 196;
   --tone-500: 159 179 160;
   --tone-400: 94 122 106;
-  --tone-300: 71 97 79;
+  --tone-300: 69 95 77;
   --tone-200: 53 80 63;
   --tone-100: 36 56 44;
   --tone-50: 22 36 28;
@@ -78,6 +95,9 @@
   --accent-300: 123 196 147;
   --accent-200: 178 224 194;
   --accent-100: 224 242 230;
+  --accent-800: 178 224 194;
+  --accent-900: 206 235 215;
+  --accent-950: 224 242 230;
   --solar: 212 164 58;
   --scanline-opacity: 0;
 
@@ -85,11 +105,20 @@
   --surface-raised: 255 255 255;
   --surface-overlay: var(--tone-800);
   --ink: var(--base-white);
-  --ink-muted: var(--tone-400);
+  --ink-muted: 76 102 84;
+  --ink-faint: 85 112 95;
   --edge: var(--tone-600);
   --accent: var(--accent-600);
   --accent-hover: var(--accent-700);
   --accent-fg: 251 253 250;
+  --accent-text-400: 40 110 66;
+  --accent-text-300: var(--accent-700);
+  --accent-text-200: 24 66 42;
+  --solar-text: 122 84 10;
+  --glass-text: 28 92 98;
+  --title-leaf: 4 120 87;
+  --title-sun: 180 83 9;
+  --solid-fg: 251 253 250;
 }
 
 @layer base {
@@ -102,6 +131,11 @@
     @apply bg-slate-900 text-white antialiased;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     image-rendering: pixelated;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: rgb(var(--ink-faint));
   }
 
   /* Scrollbar retro styling */
@@ -292,16 +326,26 @@
   }
 }
 
+/* Pixelact colours follow the theme, with or without a .pixelact wrapper. */
+:root,
+[data-theme] {
+  --pixelact-bg: rgb(var(--tone-800));
+  --pixelact-fg: rgb(var(--ink));
+  --pixelact-border: rgb(var(--tone-600));
+  --pixelact-primary: rgb(var(--accent));
+  --pixelact-primary-fg: rgb(var(--accent-fg));
+  --pixelact-muted: rgb(var(--tone-700));
+  --pixelact-muted-fg: rgb(var(--ink-muted));
+  --pixelact-accent: rgb(var(--accent-text-400));
+}
+
+.pxa-input {
+  background: var(--pixelact-bg);
+  color: var(--pixelact-fg);
+}
+
 /* Pixelact UI scoped styles — avoids collision with .retro-btn/.pixel-border */
 .pixelact {
-  --pixelact-bg: #1e293b;
-  --pixelact-fg: #f8fafc;
-  --pixelact-border: #475569;
-  --pixelact-primary: #6366f1;
-  --pixelact-primary-fg: #ffffff;
-  --pixelact-muted: #334155;
-  --pixelact-muted-fg: #94a3b8;
-  --pixelact-accent: #818cf8;
   /* Uses the same pixel font already loaded via next/font/google */
   font-family: var(--font-pixel, 'Press Start 2P'), monospace;
 }
@@ -346,8 +390,6 @@
   line-height: 14px;
   padding: 6px 8px;
   border: 2px solid #000;
-  background: var(--pixelact-bg);
-  color: var(--pixelact-fg);
   box-shadow: inset 1px 1px 0px 0px rgba(0, 0, 0, 0.4);
   image-rendering: pixelated;
 }

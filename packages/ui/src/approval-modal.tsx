@@ -16,7 +16,7 @@ const urgencyColors: Record<ApprovalRequest['urgency'], string> = {
   low: 'text-slate-400 bg-slate-800',
   medium: 'text-amber-300 bg-amber-900/40',
   high: 'text-orange-300 bg-orange-900/40',
-  critical: 'text-red-300 bg-red-900/40 animate-pulse',
+  critical: 'text-red-300 bg-red-900/40 animate-pulse-border',
 };
 
 export const ApprovalModal: FC<ApprovalModalProps> = ({
@@ -102,7 +102,10 @@ export const ApprovalModal: FC<ApprovalModalProps> = ({
               <h3 className="mb-1 text-xs font-bold uppercase tracking-wider text-slate-400">
                 Diff
               </h3>
-              <pre className="max-h-48 overflow-auto bg-black p-3 text-xs leading-relaxed">
+              <pre
+                data-theme="night"
+                className="max-h-48 overflow-auto bg-black p-3 text-xs leading-relaxed"
+              >
                 <code className="text-green-300">{request.diff}</code>
               </pre>
             </div>
@@ -140,7 +143,12 @@ export const ApprovalModal: FC<ApprovalModalProps> = ({
               <Button variant="deny" size="sm" onClick={handleDeny}>
                 Deny
               </Button>
-              <Button variant="approve" size="sm" onClick={handleApprove}>
+              <Button
+                variant="approve"
+                size="sm"
+                className="hover:bg-emerald-800"
+                onClick={handleApprove}
+              >
                 Approve
               </Button>
             </div>

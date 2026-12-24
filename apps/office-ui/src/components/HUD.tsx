@@ -302,7 +302,7 @@ export const HUD: FC<HUDProps> = ({
           </p>
           {pendingApprovalCount > 0 && (
             <span
-              className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center bg-red-600 pixel-text text-[7px] text-white shadow-[0_0_0_2px_#000] animate-pulse animate-pulse-border"
+              className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center bg-red-600 pixel-text text-[7px] text-solid-fg shadow-[0_0_0_2px_#000] animate-pulse-border"
               aria-label={`${pendingApprovalCount} pending approvals`}
               aria-live="polite"
               role="status"

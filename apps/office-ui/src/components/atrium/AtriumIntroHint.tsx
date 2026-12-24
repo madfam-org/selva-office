@@ -62,7 +62,7 @@ export function AtriumIntroHint() {
       <button
         type="button"
         onClick={dismiss}
-        className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+        className="rounded bg-emerald-700 px-2 py-1 text-[11px] font-medium text-solid-fg hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
         data-testid="atrium-intro-hint-dismiss"
       >
         Got it

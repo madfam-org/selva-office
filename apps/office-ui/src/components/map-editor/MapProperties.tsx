@@ -231,7 +231,7 @@ export const MapProperties: FC<MapPropertiesProps> = ({
         {/* Delete button */}
         <button
           onClick={() => onObjectRemove(selectedObject.id)}
-          className="w-full px-2 py-1.5 text-[8px] font-mono rounded bg-red-900/50 text-red-300 hover:bg-red-800 transition-colors"
+          className="w-full px-2 py-1.5 text-[8px] font-mono rounded bg-red-900/50 text-red-300 hover:bg-red-900 transition-colors"
         >
           Delete Object
         </button>

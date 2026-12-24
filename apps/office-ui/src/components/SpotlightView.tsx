@@ -74,7 +74,8 @@ export const SpotlightView: FC<SpotlightViewProps> = ({
   return (
     <div
       ref={focusTrapRef}
-      className="absolute inset-0 z-modal flex items-center justify-center bg-black/70 animate-fade-in"
+      className="absolute inset-0 z-modal flex items-center justify-center bg-black/85 animate-fade-in"
+      data-theme="night"
       role="dialog"
       aria-modal="true"
       aria-labelledby="spotlight-presenter-name"
@@ -92,14 +93,14 @@ export const SpotlightView: FC<SpotlightViewProps> = ({
           <div className="flex gap-2">
             <button
               onClick={() => setMinimized(true)}
-              className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 transition-colors"
+              className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200 transition-colors"
               aria-label="Minimize spotlight"
             >
               Minimize
             </button>
             <button
               onClick={onClose}
-              className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 transition-colors"
+              className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200 transition-colors"
               aria-label="Close spotlight view"
             >
               Close

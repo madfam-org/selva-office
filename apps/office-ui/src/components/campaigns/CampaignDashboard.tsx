@@ -490,7 +490,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                     type="button"
                     onClick={() => void handleHandoff()}
                     disabled={campaignStatus === 'loading'}
-                    className="rounded bg-emerald-700 px-3 py-1.5 font-mono text-[8px] text-white retro-btn disabled:opacity-50"
+                    className="rounded bg-emerald-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Submit CRM Handoff
                   </button>
@@ -521,7 +521,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                     type="button"
                     onClick={() => void handleScheduleSocial()}
                     disabled={campaignStatus === 'loading'}
-                    className="rounded bg-cyan-700 px-3 py-1.5 font-mono text-[8px] text-white retro-btn disabled:opacity-50"
+                    className="rounded bg-cyan-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Schedule Post (HITL)
                   </button>
@@ -540,7 +540,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                     type="button"
                     onClick={() => void handleFeedback()}
                     disabled={campaignStatus === 'loading'}
-                    className="rounded bg-purple-700 px-3 py-1.5 font-mono text-[8px] text-white retro-btn disabled:opacity-50"
+                    className="rounded bg-purple-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Push to Tulana
                   </button>

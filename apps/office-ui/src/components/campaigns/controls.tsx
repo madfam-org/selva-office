@@ -1,13 +1,12 @@
 import { Button } from '@selva/ui';
 import { useEffect, useRef, type ComponentProps, type FC, type ReactNode } from 'react';
 
-// The day theme turns `text-white` into dark ink, so filled buttons name a text
-// colour that stays light, or the accent pair made for both themes. They darken
-// on hover: a lighter or see-through fill drops the text under 4.5:1.
+// Filled buttons darken on hover: a lighter or see-through fill drops the text
+// under 4.5:1.
 const KINDS = {
   primary: { variant: 'default', className: 'bg-accent text-accent-fg hover:bg-indigo-700' },
-  approve: { variant: 'approve', className: 'text-emerald-50 hover:bg-emerald-800' },
-  danger: { variant: 'deny', className: 'text-red-50' },
+  approve: { variant: 'approve', className: 'hover:bg-emerald-800' },
+  danger: { variant: 'deny', className: '' },
   quiet: { variant: 'outline', className: 'border-slate-400 text-ink hover:text-ink' },
 } as const;
 

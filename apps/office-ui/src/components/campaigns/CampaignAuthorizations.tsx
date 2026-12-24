@@ -352,7 +352,7 @@ export const CampaignAuthorizations: FC = () => {
                 type="button"
                 disabled={busy}
                 onClick={() => void decide('authorized')}
-                className="rounded bg-emerald-700 px-4 py-1.5 font-mono text-[9px] text-white retro-btn hover:bg-emerald-600 disabled:opacity-50"
+                className="rounded bg-emerald-700 px-4 py-1.5 font-mono text-[9px] text-solid-fg retro-btn hover:bg-emerald-800 disabled:opacity-50"
               >
                 {busy ? 'Recording…' : 'Authorize send'}
               </button>
@@ -360,7 +360,7 @@ export const CampaignAuthorizations: FC = () => {
                 type="button"
                 disabled={busy}
                 onClick={() => void decide('rejected')}
-                className="rounded bg-red-800 px-4 py-1.5 font-mono text-[9px] text-white retro-btn hover:bg-red-700 disabled:opacity-50"
+                className="rounded bg-red-800 px-4 py-1.5 font-mono text-[9px] text-solid-fg retro-btn hover:bg-red-700 disabled:opacity-50"
               >
                 Reject
               </button>

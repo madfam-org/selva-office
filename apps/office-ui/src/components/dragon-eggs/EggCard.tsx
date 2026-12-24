@@ -76,9 +76,9 @@ export function EggCard({ egg, onSelect }: EggCardProps) {
           </p>
           <p className="text-xs text-slate-500">
             <span className="text-slate-400">{PLATFORM_LABELS[egg.platform]}</span>
-            <span className="px-1 text-slate-700">·</span>
+            <span className="px-1">·</span>
             <span>{stageLabel}</span>
-            <span className="px-1 text-slate-700">·</span>
+            <span className="px-1">·</span>
             <span>{stageDetail}</span>
           </p>
         </div>

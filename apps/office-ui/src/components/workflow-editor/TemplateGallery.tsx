@@ -272,7 +272,7 @@ export const TemplateGallery: FC<TemplateGalleryProps> = ({ open, onClose, onCre
           {/* Loading state */}
           {status === 'loading' && !selectedTemplate && (
             <div className="flex items-center justify-center py-12">
-              <p className="pixel-text animate-pulse text-[10px] text-slate-500">Loading...</p>
+              <p className="pixel-text text-[10px] text-slate-500">Loading...</p>
             </div>
           )}
 

@@ -28,7 +28,7 @@ export const RecordingControls: FC<RecordingControlsProps> = ({
       {recordingState === 'idle' && (
         <button
           onClick={onStart}
-          className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 transition-colors"
+          className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200 transition-colors"
           title="Start Recording"
           aria-label="Start recording"
         >
@@ -50,7 +50,7 @@ export const RecordingControls: FC<RecordingControlsProps> = ({
       {recordingState === 'recording' && (
         <button
           onClick={onStop}
-          className="rounded px-2 py-1 text-xs font-mono bg-red-900/80 text-red-300 hover:bg-red-800 transition-colors flex items-center gap-1.5 animate-pulse-border"
+          className="rounded px-2 py-1 text-xs font-mono bg-red-900/80 text-red-300 hover:bg-red-900 transition-colors flex items-center gap-1.5 animate-pulse-border"
           title="Stop Recording"
           aria-label="Stop recording"
         >

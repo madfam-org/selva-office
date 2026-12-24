@@ -14,7 +14,7 @@ const SEVERITY_STYLES: Record<ToastType['severity'], string> = {
 
 const SEVERITY_ICONS: Record<ToastType['severity'], { symbol: string; color: string }> = {
   success: { symbol: '\u2713', color: 'text-emerald-400' },
-  error: { symbol: '\u2717', color: 'text-red-400' },
+  error: { symbol: '\u2717', color: 'text-red-300' },
   warning: { symbol: '\u26A0', color: 'text-amber-400' },
   info: { symbol: '\u24D8', color: 'text-indigo-400' },
 };
@@ -63,7 +63,7 @@ function ToastContainer({
           <CloseButton
             onClick={() => onRemove(toast.id)}
             label="Dismiss"
-            className="ml-2 opacity-60 hover:opacity-100"
+            className="ml-2 !text-inherit hover:opacity-80"
           />
         </div>
       ))}

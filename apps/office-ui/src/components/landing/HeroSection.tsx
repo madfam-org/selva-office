@@ -34,7 +34,7 @@ export function HeroSection() {
       </div>
 
       {/* Brand */}
-      <h1 className="pixel-text animate-glow-pulse mb-4 bg-gradient-to-r from-emerald-400 via-amber-300 to-emerald-400 bg-clip-text text-3xl leading-relaxed text-transparent sm:text-5xl md:text-6xl">
+      <h1 className="pixel-text animate-glow-pulse mb-4 bg-gradient-to-r from-title-leaf via-title-sun to-title-leaf bg-clip-text text-3xl leading-relaxed text-transparent sm:text-5xl md:text-6xl">
         Selva
       </h1>
 
@@ -74,7 +74,7 @@ export function HeroSection() {
       <div className="flex flex-wrap items-center justify-center gap-4">
         <a
           href={`${appUrl}/demo`}
-          className="retro-btn pixel-border-accent group relative rounded bg-gradient-to-r from-emerald-600 to-emerald-500 px-10 py-4 text-sm font-semibold text-white shadow-lg shadow-emerald-900/30 transition-all hover:from-emerald-500 hover:to-emerald-400 hover:shadow-emerald-800/40"
+          className="retro-btn pixel-border-accent group relative rounded bg-gradient-to-r from-indigo-700 to-indigo-600 px-10 py-4 text-sm font-semibold text-accent-fg shadow-lg shadow-emerald-900/30 transition-all hover:from-accent-hover hover:to-accent-hover hover:shadow-emerald-800/40"
         >
           Try the Live Demo
           <span className="ml-2 inline-block transition-transform group-hover:translate-x-1">&rarr;</span>

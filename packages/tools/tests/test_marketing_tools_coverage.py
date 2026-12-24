@@ -24,12 +24,20 @@ import pytest
 
 from selva_tools.builtins import marketing_tools
 from selva_tools.builtins._spf_check import SpfResult
+from selva_tools.email_opt_outs import unsubscribe_url
 
 _TENANT_IDENTITY = {
     "user_email": "ada@example.com",
     "user_name": "Ada",
     "org_name": "MADFAM",
 }
+
+
+@pytest.fixture(autouse=True)
+def _nobody_opted_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the email itself; test_email_opt_outs.py has the gate."""
+    monkeypatch.setenv("PHYND_CONSENT_EVENTS_SECRET", "unsubscribe-secret-for-tests-only")
+    monkeypatch.setattr(marketing_tools, "marketing_email_refusal", AsyncMock(return_value=None))
 
 
 # ---------------------------------------------------------------------------
@@ -164,10 +172,10 @@ class TestBuildMadfamEmailHtml:
         )
         assert "Selva" in out
 
-    def test_unsubscribe_link_includes_email(self) -> None:
+    def test_unsubscribe_link_is_signed_for_the_recipient(self) -> None:
         out = marketing_tools._build_madfam_email_html("body", to_email="user@x.io")
-        assert "user@x.io" in out
-        assert "unsubscribe" in out
+        assert f'href="{unsubscribe_url("user@x.io")}"' in out
+        assert "user@x.io" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -353,8 +361,10 @@ class TestSendMarketingEmailTool:
         assert payload["reply_to"] == "ada@example.com"
         # CAN-SPAM: List-Unsubscribe header always present
         assert "List-Unsubscribe" in payload["headers"]
-        # Recipient masked into unsubscribe link
-        assert "lead@target.io" in payload["headers"]["List-Unsubscribe"]
+        # The same signed link in the header and the footer, with no UTM added
+        link = unsubscribe_url("lead@target.io")
+        assert payload["headers"]["List-Unsubscribe"] == f"<{link}>"
+        assert f'href="{link}"' in payload["html"]
 
     async def test_dyad_mode_template_off_skips_madfam_wrap(self) -> None:
         """template='none' kwarg should suppress the MADFAM wrap."""
