@@ -130,6 +130,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Public pages arrive with their text** — `/`, `/login`, `/demo` and `/guest`
+  reached the browser empty, so crawlers and link previews that do not run
+  JavaScript saw nothing. The page view tracker and two pages read the address
+  with `useSearchParams()`, which leaves everything around it out of a
+  prerendered page. The tracker now sits alone, and the pages read the address
+  in the browser. A name typed before the page is interactive is kept. The build
+  fails if one of these pages loses its heading or text again
+  (`apps/office-ui/scripts/check-server-html.mjs`).
+- **Page views are counted** — office-ui looked for PostHog on `window`, where
+  the npm package never puts it, so no page view was ever sent. It now sends one
+  per navigation. Nothing is sent without `NEXT_PUBLIC_POSTHOG_KEY`, which the
+  production image does not set.
 - **Administrators see the admin controls** — the Atrium launchpad and
   dock looked for the administrator flag in a cookie that a real sign-in keeps
   from scripts, so no signed-in administrator ever saw a link to an admin

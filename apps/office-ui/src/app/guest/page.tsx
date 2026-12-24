@@ -1,7 +1,8 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
-import { FormEvent, Suspense, useCallback, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useEarlyInput } from '@/hooks/useEarlyInput';
 
 const JANUA_URL =
   process.env.NEXT_PUBLIC_JANUA_ISSUER_URL ?? '';
@@ -15,22 +16,24 @@ interface InviteInfo {
   room_id?: string;
 }
 
-function GuestJoinForm() {
+export default function GuestPage() {
   const router = useRouter();
-  const params = useSearchParams();
-  const inviteToken = params.get('invite') ?? '';
+  // Null until the browser has read it from the address: useSearchParams()
+  // would leave the form out of the server HTML. The form stays closed until
+  // then, because submitting it would reload the page without the invite.
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
 
   const [displayName, setDisplayName] = useState('');
-  const [state, setState] = useState<GuestState>(inviteToken ? 'validating' : 'idle');
+  const displayNameRef = useEarlyInput(setDisplayName);
+  const [state, setState] = useState<GuestState>('idle');
   const [error, setError] = useState('');
   const [inviteInfo, setInviteInfo] = useState<InviteInfo | null>(null);
 
-  // Validate invite token on mount if present
-  const validateInvite = useCallback(async () => {
-    if (!inviteToken) return;
+  const validateInvite = useCallback(async (token: string) => {
+    setState('validating');
     try {
       const resp = await fetch(
-        `${JANUA_URL}/api/v1/auth/guest/validate/${inviteToken}`,
+        `${JANUA_URL}/api/v1/auth/guest/validate/${token}`,
       );
       if (resp.ok) {
         const data = await resp.json();
@@ -44,12 +47,13 @@ function GuestJoinForm() {
       setState('error');
       setError('Unable to validate invite. Please try again.');
     }
-  }, [inviteToken]);
+  }, []);
 
-  // Validate on first render
-  useState(() => {
-    if (inviteToken) validateInvite();
-  });
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get('invite') ?? '';
+    setInviteToken(token);
+    if (token) void validateInvite(token);
+  }, [validateInvite]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -91,6 +95,8 @@ function GuestJoinForm() {
     }
   };
 
+  const busy = state === 'joining' || state === 'validating';
+
   if (!GUEST_ENABLED) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-950">
@@ -129,6 +135,7 @@ function GuestJoinForm() {
             </label>
             <input
               id="displayName"
+              ref={displayNameRef}
               name="displayName"
               type="text"
               value={displayName}
@@ -147,8 +154,8 @@ function GuestJoinForm() {
 
           <button
             type="submit"
-            disabled={state === 'joining' || state === 'validating'}
-            className="retro-btn w-full px-4 py-2 text-retro-sm disabled:opacity-50"
+            disabled={busy || inviteToken === null}
+            className={`retro-btn w-full px-4 py-2 text-retro-sm ${busy ? 'opacity-50' : ''}`}
           >
             {state === 'joining'
               ? 'Joining...'
@@ -168,19 +175,5 @@ function GuestJoinForm() {
         </div>
       </div>
     </div>
-  );
-}
-
-export default function GuestPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-slate-950">
-          <p className="text-retro-sm text-slate-400">Loading...</p>
-        </div>
-      }
-    >
-      <GuestJoinForm />
-    </Suspense>
   );
 }

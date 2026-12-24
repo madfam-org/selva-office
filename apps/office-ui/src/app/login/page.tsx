@@ -1,7 +1,6 @@
 'use client';
 
-import { Suspense } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useCallback } from 'react';
 
 const DUMMY_JWT_PAYLOAD =
@@ -12,21 +11,27 @@ const DUMMY_JWT = `eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.${DUMMY_JWT_PAYLOAD}.`;
 
 const JANUA_ISSUER_URL = process.env.NEXT_PUBLIC_JANUA_ISSUER_URL ?? '';
 
-function LoginForm() {
-  const searchParams = useSearchParams();
+/**
+ * Where to go after signing in. Read when a button is pressed, not while
+ * rendering: useSearchParams() would leave the page out of the server HTML.
+ */
+function redirectTarget(): string {
+  return new URLSearchParams(window.location.search).get('redirect') ?? '/office';
+}
+
+export default function LoginPage() {
   const router = useRouter();
-  const redirect = searchParams.get('redirect') ?? '/office';
 
   const handleDevLogin = useCallback(() => {
     document.cookie = `janua-session=${DUMMY_JWT}; path=/; max-age=86400; SameSite=Lax`;
-    router.push(redirect);
-  }, [redirect, router]);
+    router.push(redirectTarget());
+  }, [router]);
 
   const handleJanuaLogin = useCallback(() => {
     // The server route generates state + PKCE, keeps them in an httpOnly
     // cookie, and redirects to Janua; the callback verifies them.
-    window.location.assign(`/api/auth/login?redirect=${encodeURIComponent(redirect)}`);
-  }, [redirect]);
+    window.location.assign(`/api/auth/login?redirect=${encodeURIComponent(redirectTarget())}`);
+  }, []);
 
   const hasJanua = Boolean(JANUA_ISSUER_URL);
 
@@ -79,13 +84,5 @@ function LoginForm() {
         </p>
       </div>
     </main>
-  );
-}
-
-export default function LoginPage() {
-  return (
-    <Suspense>
-      <LoginForm />
-    </Suspense>
   );
 }

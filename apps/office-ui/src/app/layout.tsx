@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { Inter, Press_Start_2P } from 'next/font/google';
 import { JanuaProvider } from '@janua/nextjs-sdk';
-import { PostHogProvider } from '@/components/PostHogProvider';
+import { PostHogPageViews } from '@/components/PostHogPageViews';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 import { EcosystemBannerClient } from '@/components/EcosystemBannerClient';
 import { ThemeProvider } from '@/components/ThemeProvider';
@@ -55,18 +55,19 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen font-sans">
         <ServiceWorkerRegistrar />
+        {/* Keep the page out of this boundary: on a prerendered page its
+            contents are missing from the server HTML. */}
         <Suspense>
-          <PostHogProvider>
-            <JanuaProvider
-              config={{ baseURL: process.env.NEXT_PUBLIC_JANUA_ISSUER_URL ?? '' }}
-            >
-              <ThemeProvider>
-                {children}
-                <EcosystemBannerClient />
-              </ThemeProvider>
-            </JanuaProvider>
-          </PostHogProvider>
+          <PostHogPageViews />
         </Suspense>
+        <JanuaProvider
+          config={{ baseURL: process.env.NEXT_PUBLIC_JANUA_ISSUER_URL ?? '' }}
+        >
+          <ThemeProvider>
+            {children}
+            <EcosystemBannerClient />
+          </ThemeProvider>
+        </JanuaProvider>
       </body>
     </html>
   );
