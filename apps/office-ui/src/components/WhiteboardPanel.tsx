@@ -211,7 +211,7 @@ export const WhiteboardPanel: FC<WhiteboardPanelProps> = ({
           {/* Clear */}
           <button
             onClick={onClear}
-            className="retro-btn rounded bg-red-800/80 px-2 py-1 text-xs text-red-200 hover:bg-red-700"
+            className="retro-btn rounded bg-red-900/80 px-2 py-1 text-xs text-red-200 hover:bg-red-900"
             aria-label="Clear whiteboard"
           >
             Clear

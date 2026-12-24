@@ -301,7 +301,7 @@ export function EcosystemWindow({
               e.stopPropagation();
               close(w.slug);
             }}
-            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-600 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-rose-600 hover:text-solid-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
             aria-label={`Close ${w.title}`}
             data-testid={`atrium-window-${w.slug}-close`}
           >
@@ -331,7 +331,7 @@ export function EcosystemWindow({
                 href={w.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-medium text-solid-fg hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                 data-testid={`atrium-window-${w.slug}-open-tab`}
               >
                 Open in new tab

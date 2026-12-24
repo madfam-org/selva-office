@@ -121,13 +121,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Small text in the office reads at 4.5:1 or more in both themes** — grey
+  labels, placeholders, labels on red and green buttons, green text by day and
+  the tinted chips, toasts and diffs fell as low as 1.1:1. Text, tints and fills
+  now take separate values from the theme: status hues get a dark text step and a
+  pale tint by day, `text-slate-500` is the faintest grey that reads, and the new
+  `text-solid-fg` is the label for a solid status fill. `data-theme="night"` on
+  an element pins a surface that stays dark by day. `PixelButton` keeps its label
+  colour, which its text size used to remove. The admin app looks the same.
+  `text-contrast.test.ts` measures every class string of the office and
+  `packages/ui`.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
   the new alias `--accent-hover` (`accent-400` at night, `accent-700` by day), so
   every solid accent button is at least 4.5:1 at rest and on hover. The pill
   buttons no longer fade on hover, which took them to 4.24:1 by day.
-  `accent-contrast.test.ts` computes the ratios from `globals.css`.
+  `text-contrast.test.ts` computes the ratios from `globals.css`.
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,
   account and destination as the worker sends them, and offers Approve and Deny

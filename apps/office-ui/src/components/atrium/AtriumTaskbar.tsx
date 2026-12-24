@@ -79,7 +79,7 @@ export function AtriumTaskbar() {
               isMinimized
                 ? 'border border-dashed border-slate-600 bg-slate-800/50 text-slate-400'
                 : isFocused
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-700 text-solid-fg'
                   : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
             } focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300`}
           >
@@ -95,7 +95,10 @@ export function AtriumTaskbar() {
             />
             <span className="truncate">{w.title}</span>
             {w.variant === 'admin' && (
-              <span className="font-mono text-[9px] uppercase text-amber-400" aria-hidden="true">
+              <span
+                className={`font-mono text-[9px] uppercase ${isFocused ? '' : 'text-amber-400'}`}
+                aria-hidden="true"
+              >
                 admin
               </span>
             )}

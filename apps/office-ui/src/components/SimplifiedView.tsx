@@ -115,7 +115,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
           {onOpenMarketplace && (
             <button
               onClick={onOpenMarketplace}
-              className="rounded bg-purple-600 px-2 py-1 font-mono text-[8px] text-white transition-colors hover:bg-purple-500"
+              className="rounded bg-purple-600 px-2 py-1 font-mono text-[8px] text-solid-fg transition-colors hover:bg-purple-700"
             >
               Skills
             </button>
@@ -260,14 +260,14 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
                     <div className="flex gap-2">
                       <button
                         onClick={() => onApprove(approval.id)}
-                        className="flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-white transition-colors hover:bg-emerald-600"
+                        className="flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-emerald-800"
                         aria-label={`Approve action by ${approval.agentName}`}
                       >
                         Approve
                       </button>
                       <button
                         onClick={() => onDeny(approval.id)}
-                        className="flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-white transition-colors hover:bg-red-700"
+                        className="flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-red-700"
                         aria-label={`Deny action by ${approval.agentName}`}
                       >
                         Deny

@@ -175,7 +175,7 @@ export const MapToolbar: FC<MapToolbarProps> = ({
 
       {/* Status indicator */}
       {status === 'loading' && (
-        <span className="text-[8px] text-amber-400 font-mono animate-pulse">Loading...</span>
+        <span className="text-[8px] text-amber-400 font-mono">Loading...</span>
       )}
       {status === 'error' && (
         <span className="text-[8px] text-red-400 font-mono">Error</span>
@@ -185,7 +185,7 @@ export const MapToolbar: FC<MapToolbarProps> = ({
       <div className="flex-1" />
 
       {/* Close */}
-      <button onClick={onClose} className={`${btnBase} bg-red-900/50 text-red-300 hover:bg-red-800`}>
+      <button onClick={onClose} className={`${btnBase} bg-red-900/50 text-red-300 hover:bg-red-900`}>
         Close
       </button>
     </div>

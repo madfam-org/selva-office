@@ -2220,9 +2220,10 @@ skill composes these four tools into a pre-submission gate.
 
 ### Pixelact UI Components
 
-- **Scoped namespace**: `.pixelact` class in `globals.css` defines CSS variables
-  (`--pixelact-bg`, `--pixelact-fg`, etc.) and `.pxa-btn`/`.pxa-input` styles
-  with 3D pixel press effects. Avoids collision with `.retro-btn`/`.pixel-border`.
+- **Scoped namespace**: `.pixelact` class in `globals.css` scopes the
+  `.pxa-btn`/`.pxa-input` styles with 3D pixel press effects. Avoids collision
+  with `.retro-btn`/`.pixel-border`. The CSS variables (`--pixelact-bg`,
+  `--pixelact-fg`, etc.) follow the active theme everywhere.
 - **Pixelact colors** in `tailwind.config.ts`: `pixelact-bg`, `pixelact-fg`,
   `pixelact-border`, `pixelact-primary`, etc. Map to CSS variables.
 - **Pixelact shadows**: `shadow-pixelact-raised` (3D raised) and

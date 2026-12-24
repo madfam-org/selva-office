@@ -5,6 +5,10 @@ import { cn } from './utils';
 const pixelBorderBase =
   'box-shadow: 0 0 0 2px #000, inset 0 0 0 1px rgba(255,255,255,0.15)';
 
+// office-ui points `text-white` at the page ink and `indigo` at its green accent,
+// so these labels do not use `text-white`: the status variants spell out `#fff`,
+// and the default one reads the office's accent colours, with the plain white and
+// indigo of the other apps as the fallback.
 const buttonVariants = cva(
   [
     'inline-flex items-center justify-center gap-2',
@@ -20,12 +24,12 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: [
-          'bg-indigo-600 text-white',
-          'hover:bg-indigo-500',
+          'bg-indigo-600 text-[rgb(var(--accent-fg,255_255_255))]',
+          'hover:bg-[rgb(var(--accent-hover,99_102_241))]',
           'focus-visible:ring-indigo-400',
         ].join(' '),
         destructive: [
-          'bg-red-700 text-white',
+          'bg-red-700 text-[#fff]',
           'hover:bg-red-600',
           'focus-visible:ring-red-400',
         ].join(' '),
@@ -40,13 +44,13 @@ const buttonVariants = cva(
           'focus-visible:ring-slate-400',
         ].join(' '),
         approve: [
-          'bg-emerald-700 text-white',
+          'bg-emerald-700 text-[#fff]',
           'shadow-[0_0_0_2px_#065f46,_0_0_0_4px_#10b981,_inset_0_0_0_1px_rgba(255,255,255,0.2)]',
           'hover:bg-emerald-600',
           'focus-visible:ring-emerald-400',
         ].join(' '),
         deny: [
-          'bg-red-800 text-white',
+          'bg-red-800 text-[#fff]',
           'shadow-[0_0_0_2px_#7f1d1d,_0_0_0_4px_#ef4444,_inset_0_0_0_1px_rgba(255,255,255,0.2)]',
           'hover:bg-red-700',
           'focus-visible:ring-red-400',

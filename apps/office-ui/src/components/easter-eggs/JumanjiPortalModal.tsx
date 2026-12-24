@@ -75,6 +75,7 @@ export function JumanjiPortalModal({
 
   return (
     <div
+      data-theme="night"
       role="dialog"
       aria-modal="true"
       aria-labelledby="jumanji-portal-title"

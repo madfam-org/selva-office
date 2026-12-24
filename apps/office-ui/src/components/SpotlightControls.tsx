@@ -26,7 +26,7 @@ export const SpotlightControls: FC<SpotlightControlsProps> = ({
       {!active && (
         <button
           onClick={onStart}
-          className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 transition-colors"
+          className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200 transition-colors"
           title="Start Spotlight Presentation"
           aria-label="Start spotlight presentation"
         >
@@ -37,7 +37,7 @@ export const SpotlightControls: FC<SpotlightControlsProps> = ({
       {active && isPresenting && (
         <button
           onClick={onStop}
-          className="rounded px-2 py-1 text-xs font-mono bg-violet-900/80 text-violet-300 hover:bg-violet-800 transition-colors flex items-center gap-1.5 animate-pulse-border"
+          className="rounded px-2 py-1 text-xs font-mono bg-violet-900/80 text-violet-300 hover:bg-violet-900 transition-colors flex items-center gap-1.5 animate-pulse-border"
           title="Stop Spotlight"
           aria-label="Stop spotlight presentation"
         >

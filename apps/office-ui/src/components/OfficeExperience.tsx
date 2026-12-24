@@ -728,7 +728,7 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
                   setDashboardOpen(false);
                 }}
                 className={`rounded px-3 py-2 font-mono text-xs min-h-[44px] md:px-2 md:py-1 md:text-[8px] md:min-h-0 retro-btn ${
-                  opsFeedOpen ? 'bg-emerald-600 text-white' : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                  opsFeedOpen ? 'bg-emerald-700 text-solid-fg' : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
                 }`}
                 aria-label="Toggle ops feed"
               >
@@ -743,7 +743,7 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
               </button>
               <button
                 onClick={handleCampaignDashboardOpen}
-                className="rounded bg-rose-900/90 px-3 py-2 font-mono text-xs min-h-[44px] md:px-2 md:py-1 md:text-[8px] md:min-h-0 text-rose-200 retro-btn hover:bg-rose-800"
+                className="rounded bg-rose-900/90 px-3 py-2 font-mono text-xs min-h-[44px] md:px-2 md:py-1 md:text-[8px] md:min-h-0 text-rose-200 retro-btn hover:bg-rose-900"
                 aria-label="Open campaign dashboard"
               >
                 Campaigns

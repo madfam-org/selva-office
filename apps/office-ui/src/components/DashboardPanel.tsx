@@ -226,7 +226,7 @@ export const DashboardPanel: FC<DashboardPanelProps> = ({
               {onOpenMarketplace && (
                 <button
                   onClick={onOpenMarketplace}
-                  className="touch-target rounded bg-purple-600 px-2 py-1 font-mono text-[8px] text-white hover:bg-purple-500 transition-colors"
+                  className="touch-target rounded bg-purple-600 px-2 py-1 font-mono text-[8px] text-solid-fg hover:bg-purple-700 transition-colors"
                   aria-label="Open skill marketplace"
                 >
                   Skills
@@ -235,7 +235,7 @@ export const DashboardPanel: FC<DashboardPanelProps> = ({
               {onOpenCampaigns && (
                 <button
                   onClick={onOpenCampaigns}
-                  className="touch-target rounded bg-rose-700 px-2 py-1 font-mono text-[8px] text-white hover:bg-rose-600 transition-colors"
+                  className="touch-target rounded bg-rose-700 px-2 py-1 font-mono text-[8px] text-solid-fg hover:bg-rose-600 transition-colors"
                   aria-label="Open campaign dashboard"
                 >
                   Campaigns
@@ -244,7 +244,7 @@ export const DashboardPanel: FC<DashboardPanelProps> = ({
               {onOpenMapEditor && (
                 <button
                   onClick={onOpenMapEditor}
-                  className="touch-target rounded bg-teal-600 px-2 py-1 font-mono text-[8px] text-white hover:bg-teal-500 transition-colors"
+                  className="touch-target rounded bg-teal-700 px-2 py-1 font-mono text-[8px] text-solid-fg hover:bg-teal-800 transition-colors"
                   aria-label="Open map editor"
                 >
                   Map Editor

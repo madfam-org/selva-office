@@ -16,18 +16,18 @@ const roleIcons: Record<AgentRole, string> = {
 };
 
 const roleBadgeColors: Record<AgentRole, string> = {
-  planner: 'bg-violet-800 text-violet-200',
-  coder: 'bg-cyan-800 text-cyan-200',
-  reviewer: 'bg-amber-800 text-amber-200',
-  researcher: 'bg-emerald-800 text-emerald-200',
-  crm: 'bg-rose-800 text-rose-200',
-  support: 'bg-sky-800 text-sky-200',
+  planner: 'bg-violet-900 text-violet-200',
+  coder: 'bg-cyan-900 text-cyan-200',
+  reviewer: 'bg-amber-900 text-amber-200',
+  researcher: 'bg-emerald-900 text-emerald-200',
+  crm: 'bg-rose-900 text-rose-200',
+  support: 'bg-sky-900 text-sky-200',
 };
 
 const statusColors: Record<AgentStatus, { dot: string; text: string; bg: string }> = {
   idle: {
     dot: 'bg-gray-400',
-    text: 'text-gray-400',
+    text: 'text-slate-400',
     bg: 'border-gray-600',
   },
   working: {

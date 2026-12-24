@@ -133,7 +133,7 @@ export function ChatPanel({ messages, onSend, localSessionId, forceCollapsed, on
                   <span className={`font-semibold text-[9px] ${isLocal ? 'text-indigo-400' : 'text-emerald-400'}`}>
                     {msg.senderName}
                   </span>
-                  <span className="text-slate-600 text-[8px]">{formatHM(msg.timestamp)}</span>
+                  <span className="text-slate-400 text-[8px]">{formatHM(msg.timestamp)}</span>
                 </div>
                 <span className="text-slate-300">{msg.content}</span>
               </div>

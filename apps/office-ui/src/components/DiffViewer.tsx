@@ -43,7 +43,7 @@ export const DiffViewer: FC<DiffViewerProps> = ({
     <div
       role="region"
       aria-label={ariaLabel}
-      className="rounded border border-slate-800 bg-black/60"
+      className="rounded border border-slate-800 bg-slate-950"
     >
       {lines.map((line, idx) => {
         // Order matters — file-header markers (`+++`, `---`) must be

@@ -162,8 +162,9 @@ export function JumanjiDeviceImpl({
 
           {state === 'portal' && (
             <span
+              data-theme="night"
               role="status"
-              className="jumanji-step-in-cta absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-sm border border-emerald-500/70 bg-emerald-900/80 px-2 py-0.5 text-[9px] uppercase tracking-widest text-emerald-200 shadow-[0_0_12px_rgba(95,196,138,0.6)]"
+              className="jumanji-step-in-cta absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-sm border border-emerald-500/70 bg-emerald-900 px-2 py-0.5 text-[9px] uppercase tracking-widest text-emerald-200 shadow-[0_0_12px_rgba(95,196,138,0.6)]"
             >
               Step in →
             </span>

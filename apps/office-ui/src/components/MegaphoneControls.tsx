@@ -26,7 +26,7 @@ export const MegaphoneControls: FC<MegaphoneControlsProps> = ({
       {!active && (
         <button
           onClick={onStart}
-          className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 transition-colors"
+          className="rounded px-2 py-1 text-xs font-mono bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200 transition-colors"
           title="Start Megaphone"
           aria-label="Start megaphone broadcast"
         >
@@ -37,7 +37,7 @@ export const MegaphoneControls: FC<MegaphoneControlsProps> = ({
       {active && isLocalSpeaker && (
         <button
           onClick={onStop}
-          className="rounded px-2 py-1 text-xs font-mono bg-amber-900/80 text-amber-300 hover:bg-amber-800 transition-colors flex items-center gap-1.5 animate-pulse-border"
+          className="rounded px-2 py-1 text-xs font-mono bg-amber-900/80 text-amber-300 hover:bg-amber-900 transition-colors flex items-center gap-1.5 animate-pulse-border"
           title="Stop Megaphone"
           aria-label="Stop megaphone broadcast"
         >
