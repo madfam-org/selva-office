@@ -4,19 +4,20 @@
  * Dragon-egg admin surface.
  *
  * Phase 1: admin-only. The middleware (``apps/office-ui/src/middleware.ts``)
- * redirects unauthenticated users to /login. The admin gate here
- * additionally rejects authenticated non-admin users — they see a
- * 403 panel rather than a redirect, since they ARE logged in,
- * just not entitled to this page yet.
+ * redirects unauthenticated users to /login. Who else may come in is the
+ * API's decision: it serves the egg list to exactly the people who may use
+ * this page, so its answer is the check, and a 403 shows a panel rather than
+ * a redirect, since they ARE logged in. Nothing here reads the session
+ * cookie, which is httpOnly.
  *
- * Phase 2 will replace the admin gate with a tenant-feature-flag
- * check; the page surface below is forward-compatible.
+ * Phase 2 opens the API to tenants with the feature; this page follows it
+ * without a change.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 
-import { getSessionUser, isAdmin } from '@/lib/api';
+import { ApiError } from '@/lib/api-error';
 import { listEggs } from '@/components/dragon-eggs/api';
 import { EggDetail } from '@/components/dragon-eggs/EggDetail';
 import { EggGrid } from '@/components/dragon-eggs/EggGrid';
@@ -30,17 +31,11 @@ import {
   type EggStatus,
 } from '@/components/dragon-eggs/types';
 
-const ADMIN_EMAILS = new Set(['admin@madfam.io']);
-
-function isDragonEggAdmin(): boolean {
-  const user = getSessionUser();
-  if (!user) return false;
-  if (ADMIN_EMAILS.has(user.email)) return true;
-  return isAdmin();
-}
+/** `unknown`: the API could not be asked, so the page stays closed. */
+type Access = 'checking' | 'allowed' | 'refused' | 'unknown';
 
 export default function DragonEggsPage() {
-  const [authorized, setAuthorized] = useState<boolean | null>(null);
+  const [access, setAccess] = useState<Access>('checking');
   const [eggs, setEggs] = useState<Egg[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,14 +43,6 @@ export default function DragonEggsPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<EggStatus | ''>('');
   const [platformFilter, setPlatformFilter] = useState<EggPlatform | ''>('');
-
-  // Resolve auth client-side. Server components don't have access to
-  // the JWT cookie's payload without re-implementing decode, so we
-  // gate on the client. The middleware has already enforced "logged
-  // in".
-  useEffect(() => {
-    setAuthorized(isDragonEggAdmin());
-  }, []);
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -66,16 +53,23 @@ export default function DragonEggsPage() {
         platform: platformFilter || undefined,
       });
       setEggs(list);
+      setAccess('allowed');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load eggs');
+      if (e instanceof ApiError && e.status === 403) {
+        setEggs([]);
+        setAccess('refused');
+      } else {
+        setAccess((current) => (current === 'checking' ? 'unknown' : current));
+        setError(e instanceof Error ? e.message : 'Failed to load eggs');
+      }
     } finally {
       setLoading(false);
     }
   }, [statusFilter, platformFilter]);
 
   useEffect(() => {
-    if (authorized) void refresh();
-  }, [authorized, refresh]);
+    void refresh();
+  }, [refresh]);
 
   const stats = useMemo(() => {
     const counts: Record<EggStatus, number> = {
@@ -89,7 +83,7 @@ export default function DragonEggsPage() {
     return counts;
   }, [eggs]);
 
-  if (authorized === null) {
+  if (access === 'checking') {
     return (
       <main className="min-h-screen bg-slate-950 p-8 text-slate-100" aria-busy="true">
         <p className="text-sm text-slate-400">Loading…</p>
@@ -97,7 +91,43 @@ export default function DragonEggsPage() {
     );
   }
 
-  if (!authorized) {
+  if (access === 'unknown') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-950 p-8 text-slate-100">
+        <div
+          className="max-w-md space-y-4 rounded-md border border-slate-800 bg-slate-900/60 p-8 text-center"
+          role="alert"
+          aria-labelledby="dragon-unknown-title"
+        >
+          <h1 id="dragon-unknown-title" className="text-base font-semibold text-slate-200">
+            Dragon eggs did not load
+          </h1>
+          <p className="text-sm text-slate-400">
+            Selva could not check whether you may use this page. Try again in a moment.
+          </p>
+          {error && <p className="text-sm text-slate-400">Reason: {error}</p>}
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              disabled={loading}
+              className="rounded-md border border-solarpunk-solar/60 bg-solarpunk-solar/10 px-4 py-2 text-sm font-medium text-solarpunk-solar transition hover:bg-solarpunk-solar/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solarpunk-solar disabled:cursor-wait disabled:opacity-60"
+            >
+              Try again
+            </button>
+            <Link
+              href="/office"
+              className="rounded-md border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:border-slate-600"
+            >
+              ← Back to office
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (access === 'refused') {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 p-8 text-slate-100">
         <div

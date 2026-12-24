@@ -1,12 +1,13 @@
 /**
  * Thin wrappers around ``apiFetch`` for the dragon-egg endpoints.
  *
- * The shared ``apiFetch`` already attaches the Janua bearer token,
- * sets Content-Type, and handles credentials. We only add JSON
+ * The shared ``apiFetch`` goes through the same-origin proxy, which
+ * attaches the Janua bearer token, and sets Content-Type. We only add JSON
  * parsing + error normalization on top.
  */
 
 import { apiFetch } from '@/lib/api';
+import { ApiError } from '@/lib/api-error';
 
 import type { Egg, EggDetail, LayEggRequest } from './types';
 
@@ -19,7 +20,7 @@ async function parseOrThrow<T>(response: Response): Promise<T> {
     } catch {
       // body wasn't JSON — fall back to status line.
     }
-    throw new Error(detail);
+    throw new ApiError(detail, response.status);
   }
   if (response.status === 204) {
     return undefined as unknown as T;

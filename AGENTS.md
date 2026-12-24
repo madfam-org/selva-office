@@ -1582,13 +1582,20 @@ skill composes these four tools into a pre-submission gate.
   `POST /api/v1/admin/kick` (publish to Redis channel),
   `POST /api/v1/admin/room-config`. All require `admin` JWT role.
 - **AdminPanel component**: user list with kick, MOTD config form.
+- **Who the UI treats as an administrator**: a real sign-in leaves an httpOnly
+  session cookie, so no hook may read it from `document.cookie`. The browser
+  asks `GET /api/session` (`{ sub, platform_admin }`, from verified claims)
+  through `useSession`, and `useIsMadfamAdmin` is false until the server says
+  otherwise and on any error. The Dragon Eggs page asks its own API and shows
+  what that API answers. The UI only decides what to show; every API enforces
+  the role itself.
 - **Guest access**: Implemented via Janua `POST /api/v1/auth/guest` endpoint.
   `GuestInvite` model for invite links. `require_non_guest()` FastAPI dependency
   blocks guests from dispatch, approve/deny, workflow/map CRUD, marketplace
   publish/rate/install, calendar connect/disconnect. Colyseus `onAuth` verifies
   JWT via `jose` + JWKS, blocks guests from `approve`, `deny`,
-  `megaphone_start`, `spotlight_start`. Frontend `/guest` page, `useUserPermissions`
-  hook, `isGuest()` helper in `api.ts`. `TacticianSchema.isGuest` field.
+  `megaphone_start`, `spotlight_start`. Frontend `/guest` page, `isGuest()`
+  helper in `api.ts`. `TacticianSchema.isGuest` field.
 
 ### Meeting Title Badge
 - `TacticianSchema.meetingTitle` (`@type("string")`, default `""`). Set by

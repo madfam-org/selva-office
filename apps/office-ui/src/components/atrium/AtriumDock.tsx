@@ -8,7 +8,7 @@
  * EcosystemWindow.
  *
  * The dock respects admin gating: non-admin operators only see
- * non-adminOnly entries, and the admin variant is launchable only
+ * non-adminOnly entries, and the link to an admin console shows only
  * when the operator is an admin AND the entry has an adminUrl.
  *
  * Tile layout: each platform shows the first letter of its name in
@@ -57,8 +57,8 @@ export function AtriumDock({ className = '' }: AtriumDockProps) {
   const visible = visibleCatalog(isAdmin);
 
   const handleLaunch = useCallback(
-    (entry: AtriumPlatform, variant: 'app' | 'admin' | 'public') => {
-      const url = resolveLaunchUrl(entry, variant);
+    (entry: AtriumPlatform) => {
+      const url = resolveLaunchUrl(entry, 'app');
       if (!url) return;
       // If already open, focus to bring to front.
       if (windows[entry.slug]) {
@@ -69,7 +69,7 @@ export function AtriumDock({ className = '' }: AtriumDockProps) {
         slug: entry.slug,
         url,
         title: entry.displayName,
-        variant,
+        variant: 'app',
       });
     },
     [windows, open, focus],
@@ -95,12 +95,13 @@ export function AtriumDock({ className = '' }: AtriumDockProps) {
         const isOpen = !!windows[entry.slug];
         const isFocused = focusedSlug === entry.slug;
         const colors = TIER_COLORS[entry.tier];
+        const showAdmin = isAdmin && !!entry.adminUrl && !disabled;
 
         return (
           <div key={entry.slug} className="group relative">
             <button
               type="button"
-              onClick={() => !disabled && handleLaunch(entry, 'app')}
+              onClick={() => !disabled && handleLaunch(entry)}
               disabled={disabled}
               data-testid={`atrium-dock-${entry.slug}`}
               data-tier={entry.tier}
@@ -124,29 +125,37 @@ export function AtriumDock({ className = '' }: AtriumDockProps) {
             >
               {entry.displayName.charAt(0).toUpperCase()}
             </button>
-            {/* Hover label — pointer-events-none so it doesn't steal hover */}
+            {/* Hover label. It ignores the pointer unless it holds the admin
+                link: then it starts at the tile's edge, so the pointer can cross
+                to the link without the label closing. Focus on the tile opens it
+                too, but on the office page Tab belongs to the map explorer, so
+                by keyboard the way to these links is /atrium. */}
             <div
-              role="tooltip"
-              className="pointer-events-none absolute left-12 top-0 z-50 hidden whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 shadow-lg group-hover:block"
+              className={`absolute left-full top-0 z-50 hidden whitespace-nowrap pl-2 text-[11px] group-hover:block group-has-[:focus-visible]:block ${
+                showAdmin ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
             >
-              <div className="font-medium">{entry.displayName}</div>
-              <div className="text-slate-400">{entry.tagline}</div>
-              {isAdmin && entry.adminUrl && !disabled && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleLaunch(entry, 'admin');
-                  }}
-                  className="mt-1 pointer-events-auto block w-full rounded bg-amber-500/20 px-1.5 py-0.5 text-left font-mono text-[10px] uppercase text-amber-300 hover:bg-amber-500/30"
-                  data-testid={`atrium-dock-${entry.slug}-admin`}
-                >
-                  Open admin
-                </button>
-              )}
-              {disabled && (
-                <div className="mt-0.5 italic text-slate-500">unavailable</div>
-              )}
+              <div className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100 shadow-lg">
+                <div role="tooltip">
+                  <div className="font-medium">{entry.displayName}</div>
+                  <div className="text-slate-400">{entry.tagline}</div>
+                  {disabled && (
+                    <div className="mt-0.5 italic text-slate-500">unavailable</div>
+                  )}
+                </div>
+                {showAdmin && (
+                  <a
+                    href={entry.adminUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="my-1 block rounded bg-amber-500/20 px-2 py-1 font-medium text-amber-300 hover:bg-amber-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                    data-testid={`atrium-dock-${entry.slug}-admin`}
+                    aria-label={`Open ${entry.displayName} admin console in a new tab`}
+                  >
+                    Admin ↗
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         );
