@@ -7,6 +7,11 @@
  *
  * Only `/api/v1/...` paths are forwarded, to one fixed upstream; cookies are
  * never forwarded upstream and upstream `Set-Cookie` headers are dropped.
+ *
+ * Collection routes end in a slash upstream (`/api/v1/schedules/`), but Next
+ * strips it from the incoming URL. The upstream then answers with a redirect to
+ * its own address, which the browser cannot use, so the proxy asks again with
+ * the slash. It follows no other redirect.
  */
 
 export const NEXUS_PROXY_PREFIX = '/api/nexus';
@@ -54,6 +59,14 @@ export function upstreamPath(segments: string[] | undefined): string | null {
   return `/${segments.map(encodeURIComponent).join('/')}`;
 }
 
+/** Whether the upstream redirects to the same path with a slash at the end. */
+function onlyAddsTrailingSlash(upstream: Response, target: URL): boolean {
+  if (upstream.status !== 307 && upstream.status !== 308) return false;
+  const location = upstream.headers.get('location');
+  if (!location || !URL.canParse(location, target)) return false;
+  return new URL(location, target).pathname === `${target.pathname}/`;
+}
+
 export interface ProxyOptions {
   upstreamBase: string;
   token: string | null | undefined;
@@ -90,13 +103,15 @@ export async function proxyToNexus(
 
   let upstream: Response;
   try {
-    upstream = await fetch(target, {
-      method,
-      headers,
-      body: hasBody ? await request.arrayBuffer() : undefined,
-      redirect: 'manual',
-      cache: 'no-store',
-    });
+    const body = hasBody ? await request.arrayBuffer() : undefined;
+    const send = (url: URL) =>
+      fetch(url, { method, headers, body, redirect: 'manual', cache: 'no-store' });
+    upstream = await send(target);
+    if (onlyAddsTrailingSlash(upstream, target)) {
+      const withSlash = new URL(target);
+      withSlash.pathname += '/';
+      upstream = await send(withSlash);
+    }
   } catch {
     return Response.json({ error: 'upstream_unavailable' }, { status: 502 });
   }

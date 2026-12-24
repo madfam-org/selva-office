@@ -88,3 +88,39 @@ export function formatDuration(seconds: number): string {
   const rest = s % 60;
   return rest > 0 ? `${m}m ${rest}s` : `${m}m`;
 }
+
+function dateParts(d: Date, timeZone?: string): Record<string, string> {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+  return Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+}
+
+/** Format in UTC and say so: `Mon 28 Dec 2026, 09:00 UTC`. */
+export function formatUtc(input: TimeInput): string {
+  const d = toDate(input);
+  if (!d) return '';
+  const p = dateParts(d, 'UTC');
+  return `${p.weekday} ${p.day} ${p.month} ${p.year}, ${p.hour}:${p.minute} UTC`;
+}
+
+/**
+ * The same moment on the reader's clock, `03:00 your time`, with the weekday
+ * when it is another day there. Empty when that clock reads the same as UTC.
+ */
+export function formatYourTime(input: TimeInput, timeZone?: string): string {
+  const d = toDate(input);
+  if (!d) return '';
+  const utc = dateParts(d, 'UTC');
+  const local = dateParts(d, timeZone);
+  const sameDay = utc.weekday === local.weekday;
+  if (sameDay && utc.hour === local.hour && utc.minute === local.minute) return '';
+  return `${sameDay ? '' : `${local.weekday} `}${local.hour}:${local.minute} your time`;
+}

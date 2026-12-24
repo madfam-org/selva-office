@@ -32,6 +32,7 @@ import { verifySessionToken } from '../lib/verify-session';
 import { isPlatformAdminClaims } from '../lib/madfam-admin';
 import { bundlesAccess } from '../app/bundles/access';
 import { GET as proxyGet, POST as proxyPost } from '../app/api/nexus/[...path]/route';
+import { GET as sessionGet } from '../app/api/session/route';
 
 const ISSUER = 'https://auth.example.test';
 const CLIENT_ID = 'selva-office-test';
@@ -310,5 +311,71 @@ describe('/api/nexus proxy', () => {
     fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
     const res = await proxyGet(req('/api/nexus/api/v1/agents', { cookie: await token() }), ctx(['api', 'v1', 'agents']));
     expect(res.status).toBe(502);
+  });
+
+  const redirectTo = (location: string, status = 307) =>
+    new Response(null, { status, headers: { location } });
+
+  it('asks again with the trailing slash that Nexus wants, and keeps the body', async () => {
+    fetchMock.mockResolvedValueOnce(redirectTo('http://nexus.example.test/api/v1/schedules/?limit=5'));
+    const res = await proxyPost(
+      req('/api/nexus/api/v1/schedules?limit=5', {
+        cookie: await token(),
+        method: 'POST',
+        body: '{"a":1}',
+      }),
+      ctx(['api', 'v1', 'schedules']),
+    );
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [target, init] = fetchMock.mock.calls[1] as [URL, RequestInit];
+    // The scheme of our own upstream, not the one in the redirect.
+    expect(target.toString()).toBe('https://nexus.example.test/api/v1/schedules/?limit=5');
+    expect(init.method).toBe('POST');
+    expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe('{"a":1}');
+  });
+
+  it('never sends the token to the host a redirect names', async () => {
+    const cookie = await token();
+    fetchMock.mockResolvedValueOnce(redirectTo('https://elsewhere.example/api/v1/agents/'));
+    await proxyGet(req('/api/nexus/api/v1/agents', { cookie }), ctx(['api', 'v1', 'agents']));
+    for (const [target] of fetchMock.mock.calls as [URL][]) {
+      expect(target.origin).toBe('https://nexus.example.test');
+    }
+
+    // Any other path is not the slash case: nothing is asked again.
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValueOnce(redirectTo('https://elsewhere.example/other'));
+    await proxyGet(req('/api/nexus/api/v1/agents', { cookie }), ctx(['api', 'v1', 'agents']));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again only once', async () => {
+    fetchMock.mockImplementation(async () => redirectTo('/api/v1/agents/'));
+    const res = await proxyGet(
+      req('/api/nexus/api/v1/agents', { cookie: await token() }),
+      ctx(['api', 'v1', 'agents']),
+    );
+    expect(res.status).toBe(307);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('/api/session', () => {
+  it('tells a signed-in person their own id and nothing else', async () => {
+    const res = await sessionGet(
+      req('/api/session', { cookie: await token({ claims: { sub: 'user-7', email: 'a@example.test' } }) }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ sub: 'user-7' });
+  });
+
+  it('answers 401 when the session does not verify', async () => {
+    for (const cookie of [undefined, 'garbage', await token({ key: otherKey })]) {
+      const res = await sessionGet(req('/api/session', { cookie }));
+      expect(res.status).toBe(401);
+    }
   });
 });

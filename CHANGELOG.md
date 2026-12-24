@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Migration 0047 adds `org_id`, `hitl_status` and who decided and when. The API
   accepts only `social_post`, the one action the worker runs. See
   `docs/INTEGRATION.md` → Recurring schedules and approval.
+- **Recurring posts in the Campaigns dashboard** — a tab where an organization
+  administrator creates, lists, approves, denies and cancels schedules. It says
+  in words when each one repeats, lists its next runs in UTC and in the reader's
+  own time, counts the posts of the next 30 days, and names who created and who
+  approved it. Other people see why the tab is closed to them.
 - **One cron parser for the API and the worker** (`selva_workflows.cron`) —
   ranges with steps (`9-17/2`) and month and weekday names (`MON-FRI`) now work,
   a day matches when either restricted day field does, as in standard cron, and
@@ -110,6 +115,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every waiting post an approval state.
 
 ### Fixed
+- **Queued posts show what they say before anyone approves them** — the
+  Scheduled Posts tab showed the platform and time only. It now shows the text,
+  account and destination as the worker sends them, and offers Approve and Deny
+  only to organization administrators, the people the API accepts. A failed load
+  or a refused decision says so instead of showing an empty list or nothing.
+- **Office pages reach API routes that end in a slash** — Next removes the slash
+  from `/api/v1/schedules/` and similar routes, and the browser cannot follow
+  the redirect that comes back. The proxy now asks again with the slash, always
+  at its own fixed address.
 - **A deploy no longer depends on the migration job's retries to reach the
   database** — the database can refuse a new pod for its first seconds, and
   the `nexus-api-migrate` job connected right away, so its first attempt could
