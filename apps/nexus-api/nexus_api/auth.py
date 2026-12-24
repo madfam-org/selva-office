@@ -78,6 +78,17 @@ class _UnknownKeyIdError(InvalidTokenError):
     """The token's ``kid`` is not in the JWKS (possibly a key rotation)."""
 
 
+def _cached_jwks() -> dict[str, Any] | None:
+    """The JWKS fetched within the last hour, or None."""
+    if (
+        _jwks_cache is not None
+        and _jwks_cache_time is not None
+        and (time.monotonic() - _jwks_cache_time) < _JWKS_TTL_SECONDS
+    ):
+        return _jwks_cache
+    return None
+
+
 async def _fetch_jwks(issuer_url: str, *, force: bool = False) -> dict[str, Any]:
     """Fetch the JSON Web Key Set from the Janua OIDC well-known endpoint.
 
@@ -87,15 +98,11 @@ async def _fetch_jwks(issuer_url: str, *, force: bool = False) -> dict[str, Any]
     """
     global _jwks_cache, _jwks_cache_time  # noqa: PLW0603
 
-    now = time.monotonic()
-    if (
-        not force
-        and _jwks_cache is not None
-        and _jwks_cache_time is not None
-        and (now - _jwks_cache_time) < _JWKS_TTL_SECONDS
-    ):
-        return _jwks_cache
+    cached = None if force else _cached_jwks()
+    if cached is not None:
+        return cached
 
+    now = time.monotonic()
     jwks_url = f"{issuer_url.rstrip('/')}/.well-known/jwks.json"
     async with httpx.AsyncClient(timeout=_JWKS_FETCH_TIMEOUT_S) as client:
         response = await client.get(jwks_url)
@@ -157,6 +164,47 @@ def _verification_key(jwk: dict[str, Any]) -> jwt.PyJWK:
     return jwt.PyJWK(jwk, algorithm=_JANUA_ALGORITHMS[0])
 
 
+def _decode_jwt(token: str, jwks: dict[str, Any], settings: Settings) -> dict[str, Any]:
+    """Verify a Janua token with the given JWKS (the checks ``verify_jwt`` lists).
+
+    Raises:
+        jwt.PyJWTError: when the token does not verify.
+    """
+    payload: dict[str, Any] = jwt.decode(
+        token,
+        _verification_key(_get_signing_key(jwks, token)),
+        algorithms=_JANUA_ALGORITHMS,
+        audience=settings.janua_client_id,
+        issuer=settings.janua_issuer_url,
+        leeway=_JANUA_LEEWAY_SECONDS,
+        options={"require": _JANUA_REQUIRED_CLAIMS},
+    )
+    return payload
+
+
+def signed_in_account(token: str, settings: Settings) -> str | None:
+    """The account id (``sub``) of a token that verifies, for counting its requests.
+
+    None for anything else: a token that does not verify, the worker's shared
+    secret, and guest and demo accounts. It uses only the signing keys already
+    in memory, so it never waits for Janua; until ``verify_jwt`` has fetched
+    them it returns None. It does not authorize anything: routes still go
+    through ``get_current_user``.
+    """
+    jwks = _cached_jwks()
+    if jwks is None:
+        return None
+    try:
+        payload = _decode_jwt(token, jwks, settings)
+    except PyJWTError:
+        return None
+    roles = _string_list(payload.get("roles"))
+    if "guest" in roles or "demo" in roles:
+        return None
+    account = payload.get("sub")
+    return account if isinstance(account, str) and account else None
+
+
 async def verify_jwt(token: str, settings: Settings | None = None) -> dict[str, Any]:
     """Decode and validate a Janua-issued RS256 JWT.
 
@@ -179,24 +227,13 @@ async def verify_jwt(token: str, settings: Settings | None = None) -> dict[str, 
     try:
         jwks = await _fetch_jwks(settings.janua_issuer_url)
         try:
-            signing_key = _get_signing_key(jwks, token)
+            return _decode_jwt(token, jwks, settings)
         except _UnknownKeyIdError:
             if not _claim_forced_refresh():
                 raise
             logger.info("Token kid not in cached JWKS; refetching once (key rotation)")
             jwks = await _fetch_jwks(settings.janua_issuer_url, force=True)
-            signing_key = _get_signing_key(jwks, token)
-
-        payload: dict[str, Any] = jwt.decode(
-            token,
-            _verification_key(signing_key),
-            algorithms=_JANUA_ALGORITHMS,
-            audience=settings.janua_client_id,
-            issuer=settings.janua_issuer_url,
-            leeway=_JANUA_LEEWAY_SECONDS,
-            options={"require": _JANUA_REQUIRED_CLAIMS},
-        )
-        return payload
+            return _decode_jwt(token, jwks, settings)
 
     except PyJWTError as exc:
         logger.warning("JWT verification failed: %s", exc)

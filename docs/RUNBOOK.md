@@ -855,14 +855,15 @@ redis-cli PUBSUB NUMSUB selva:approvals
 ### Rate Limiting Keys
 
 ```bash
-# Find rate limit keys (pattern depends on middleware implementation)
-redis-cli KEYS "ratelimit:*"
+# selva:ratelimit:account:<sub>:<minute>  a signed-in account
+# selva:ratelimit:<address>:<minute>      everyone else, by client address
+redis-cli KEYS "selva:ratelimit:*"
 
 # Check TTL on a rate limit key
-redis-cli TTL "ratelimit:<key>"
+redis-cli TTL "selva:ratelimit:<key>"
 
 # Clear all rate limit state (use during incidents if rate limiting is blocking recovery)
-redis-cli EVAL "for _,k in pairs(redis.call('KEYS','ratelimit:*')) do redis.call('DEL',k) end" 0
+redis-cli EVAL "for _,k in pairs(redis.call('KEYS','selva:ratelimit:*')) do redis.call('DEL',k) end" 0
 ```
 
 ### Maintenance

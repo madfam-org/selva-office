@@ -1,4 +1,4 @@
-"""Redis token-bucket rate limiter middleware."""
+"""Redis rate limiter middleware: requests per minute, per account or address."""
 
 from __future__ import annotations
 
@@ -12,31 +12,45 @@ from starlette.types import ASGIApp
 
 from selva_redis_pool import get_redis_pool
 
+from ..auth import bearer_token_from_request, signed_in_account
+from ..config import get_settings
+
 logger = logging.getLogger(__name__)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Token-bucket rate limiter keyed by client IP.
+    """Allows ``requests_per_minute`` to each signed-in account.
 
-    Uses Redis INCR + EXPIRE for a simple sliding-window counter.
+    Browsers reach the API through the office-ui server, so many people share
+    one address. A request whose token verifies counts for its account alone;
+    every other request counts for the client address: no token, a token that
+    does not verify, the worker's shared secret, guest and demo accounts.
+
+    Uses Redis INCR + EXPIRE with one counter per clock minute.
     Falls back to allowing all requests if Redis is unavailable.
     """
 
-    def __init__(
-        self, app: ASGIApp, redis_url: str, requests_per_minute: int = 60
-    ) -> None:
+    def __init__(self, app: ASGIApp, redis_url: str, requests_per_minute: int = 60) -> None:
         super().__init__(app)
         self.redis_url = redis_url
         self.requests_per_minute = requests_per_minute
+
+    @staticmethod
+    def _caller(request: Request) -> str:
+        """Whose counter a request adds to."""
+        token = bearer_token_from_request(request)
+        account = signed_in_account(token, get_settings()) if token else None
+        if account:
+            return f"account:{account}"
+        return request.client.host if request.client else "unknown"
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         # Exempt health endpoints from rate limiting (K8s probes)
         if request.url.path.startswith("/api/v1/health"):
             return await call_next(request)
 
-        client_ip = request.client.host if request.client else "unknown"
         window = int(time.time()) // 60
-        key = f"selva:ratelimit:{client_ip}:{window}"
+        key = f"selva:ratelimit:{self._caller(request)}:{window}"
 
         try:
             pool = get_redis_pool(url=self.redis_url)

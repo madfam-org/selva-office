@@ -130,6 +130,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **API request limit per person** — nexus-api counts `RATE_LIMIT_PER_MINUTE`
+  for each signed-in account instead of for the address it comes from, because
+  browsers reach the API through the office-ui server. Requests without a valid
+  sign-in, guest and demo accounts and the worker token still count for the
+  address. Counting uses the signing keys already in memory and never waits for
+  Janua.
 - **Office panels no longer cover each other** — the Atrium bar is now a
   full-height bar on the left edge, and the roster, the chat, the top controls
   and the simple view start after it. Avatar, Calendar, the status buttons, Ops
