@@ -6,6 +6,7 @@ texts went: the configured provider, the local backend, or nowhere.
 
 from __future__ import annotations
 
+import json
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +28,7 @@ TEXT = "Texto de prueba para el vector."
 PROVIDER_URL = "https://api.openai.com/v1/embeddings"
 LOCAL_URL = "http://ollama.test:11434/v1/embeddings"
 LOCAL_MODEL = "local-embedder"
+CONFIGURED_MODEL = "configured-embedder"
 VECTORS = {
     "object": "list",
     "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
@@ -170,6 +172,51 @@ class TestPublicAndInternal:
         resp = await _embed(outbound, {"X-Sensitivity": "internal"})
         assert resp.status_code == 502
         assert resp.json()["error"]["code"] == "embedding_error"
+
+
+@pytest.mark.asyncio
+class TestModelChoice:
+    """``auto`` or no model means the org-config's, as on the chat route."""
+
+    @pytest.mark.parametrize("fields", [{"model": "auto"}, {}, {"model": ""}])
+    async def test_auto_or_no_model_uses_the_configured_one(
+        self, outbound: _Outbound, fields: dict[str, str]
+    ) -> None:
+        resp = await _embed(
+            outbound,
+            {"X-Sensitivity": "internal"},
+            org_config=OrgConfig(embedding_model=CONFIGURED_MODEL),
+            body={"input": [TEXT], **fields},
+        )
+        assert resp.status_code == 200
+        assert outbound.urls == [PROVIDER_URL]
+        assert json.loads(outbound.requests[0].content)["model"] == CONFIGURED_MODEL
+
+    async def test_a_named_model_reaches_the_provider_unchanged(self, outbound: _Outbound) -> None:
+        resp = await _embed(
+            outbound,
+            {"X-Sensitivity": "internal"},
+            org_config=OrgConfig(embedding_model=CONFIGURED_MODEL),
+            body={"input": [TEXT], "model": "named-embedder"},
+        )
+        assert resp.status_code == 200
+        assert json.loads(outbound.requests[0].content)["model"] == "named-embedder"
+
+    @pytest.mark.parametrize("level", PRIVATE_LEVELS)
+    async def test_auto_is_the_local_model_for_private_levels(
+        self, outbound: _Outbound, level: str
+    ) -> None:
+        resp = await _embed(
+            outbound,
+            {"X-Sensitivity": level},
+            org_config=OrgConfig(
+                embedding_model=CONFIGURED_MODEL, local_embedding_model=LOCAL_MODEL
+            ),
+            body={"input": [TEXT], "model": "auto"},
+        )
+        assert resp.status_code == 200
+        assert outbound.urls == [LOCAL_URL]
+        assert json.loads(outbound.requests[0].content)["model"] == LOCAL_MODEL
 
 
 @pytest.mark.asyncio
