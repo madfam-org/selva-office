@@ -35,7 +35,7 @@ export const StatusSelector: FC<StatusSelectorProps> = ({ currentStatus, onStatu
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="retro-panel touch-target flex items-center gap-2 px-3 py-1.5 font-mono text-[8px] cursor-pointer hover:bg-slate-700/50 transition-colors"
+        className="retro-panel touch-target flex w-full items-center gap-2 px-3 py-1.5 font-mono text-[8px] cursor-pointer hover:bg-slate-700/50 transition-colors"
         aria-label={`Status: ${current.label}. Click to change.`}
         aria-haspopup="listbox"
         aria-expanded={open}

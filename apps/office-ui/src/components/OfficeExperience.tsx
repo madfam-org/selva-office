@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ToastProvider } from '@/components/Toast';
-import { HUD } from '@/components/HUD';
+import { HUD, HUD_BUTTON, HUD_BUTTON_NEUTRAL } from '@/components/HUD';
 import { SpaceRoster } from '@/components/SpaceRoster';
 import { WelcomeTour, hasSeenWelcomeTour } from '@/components/WelcomeTour';
 import { CommandPalette, type PaletteAction } from '@/components/CommandPalette';
@@ -47,12 +47,12 @@ import { useNotifications } from '@/hooks/useNotifications';
 import type { VoiceMode } from '@/hooks/useVoiceMode';
 import { MobileNav } from '@/components/MobileNav';
 import { AtriumOverlay } from '@/components/atrium/AtriumOverlay';
+import { useAtriumStore } from '@/stores/atrium-windows';
 import { MegaphoneControls } from '@/components/MegaphoneControls';
 import { SpotlightControls } from '@/components/SpotlightControls';
 import { SpotlightView } from '@/components/SpotlightView';
 import { RoomNavigator } from '@/components/RoomNavigator';
 import { SimplifiedView } from '@/components/SimplifiedView';
-import { VoiceModeButton } from '@/components/VoiceModeButton';
 import { OpsFeed } from '@/components/OpsFeed';
 import { MetricsDashboard } from '@/components/MetricsDashboard';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
@@ -94,6 +94,7 @@ export interface OfficeExperienceProps {
 
 export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeExperienceProps) {
   const isDemo = mode === 'demo';
+  const atriumWindowOpen = useAtriumStore((s) => Object.keys(s.windows).length > 0);
 
   // Real daily compute-token usage for the HUD meter (disabled in demo,
   // which has no billing). Replaces the old hardcoded {used:0, limit:10000}.
@@ -477,6 +478,19 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
     setDispatchPanelOpen(false);
   }, []);
 
+  // A phone on its side is too low for the chat and the controls together, so the
+  // chat starts as its button there. Same condition as `low:` in Tailwind.
+  useEffect(() => {
+    const sideways = window.matchMedia?.('(orientation: landscape) and (max-height: 500px)');
+    if (!sideways) return;
+    const closeChat = () => {
+      if (sideways.matches) setChatForceCollapsed(true);
+    };
+    closeChat();
+    sideways.addEventListener('change', closeChat);
+    return () => sideways.removeEventListener('change', closeChat);
+  }, []);
+
   const handleMobileTabChange = useCallback((tab: string) => {
     setMobileTab(tab);
     if (tab === 'chat') {
@@ -648,7 +662,15 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
   return (
     <ErrorBoundary>
     <ToastProvider>
-    <main className="relative h-screen w-screen overflow-hidden bg-slate-900 scanline-overlay">
+    {/* The data attributes set the edges in globals.css (.office-shell) that every
+        floating panel below measures from. */}
+    <main
+      className="office-shell relative h-screen w-screen overflow-hidden bg-slate-900 scanline-overlay"
+      data-demo={isDemo}
+      data-rail={!isDemo}
+      data-roster={viewMode === 'game' && rosterOpen}
+      data-taskbar={!isDemo && atriumWindowOpen}
+    >
       {isDemo && <DemoBanner />}
 
       {viewMode === 'game' ? (
@@ -677,27 +699,157 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
             onApprovalClick={handleApprovalPanelOpen}
             followingPlayer={followingPlayer}
             explorerMode={explorerMode}
-            rosterInset={rosterOpen}
             viewMode={viewMode}
             onToggleViewMode={handleToggleViewMode}
             voiceMode={voiceMode}
             onChangeVoiceMode={onChangeVoiceMode}
+            controls={
+              !isDemo && (
+                <>
+                  <button
+                    onClick={() => {
+                      setOpsFeedOpen((prev) => {
+                        const next = !prev;
+                        if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
+                          setChatForceCollapsed(true);
+                        }
+                        return next;
+                      });
+                      setDashboardOpen(false);
+                    }}
+                    className={`${HUD_BUTTON} ${
+                      opsFeedOpen ? 'bg-emerald-700 text-solid-fg' : HUD_BUTTON_NEUTRAL
+                    }`}
+                    aria-label="Toggle ops feed"
+                  >
+                    Ops Feed
+                  </button>
+                  <button
+                    onClick={() => setMetricsDashboardOpen(true)}
+                    className={`${HUD_BUTTON} ${HUD_BUTTON_NEUTRAL}`}
+                    aria-label="Open metrics dashboard"
+                  >
+                    Metrics
+                  </button>
+                  <button
+                    onClick={handleCampaignDashboardOpen}
+                    className={`${HUD_BUTTON} bg-rose-900/90 text-rose-200 hover:bg-rose-900`}
+                    aria-label="Open campaign dashboard"
+                  >
+                    Campaigns
+                  </button>
+                </>
+              )
+            }
+            callControls={
+              (peers.length > 0 || localStream) && (
+                <>
+                  <MediaControls
+                    audioEnabled={audioEnabled}
+                    videoEnabled={videoEnabled}
+                    onToggleAudio={toggleAudio}
+                    onToggleVideo={toggleVideo}
+                    screenSharing={screenSharing}
+                    onToggleScreenShare={toggleScreenShare}
+                    screenShareQuality={screenShareQuality}
+                    onScreenShareQualityChange={setScreenShareQuality}
+                    bubbleLocked={bubbleLocked}
+                    noiseSuppression={noiseSuppression}
+                    onToggleNoiseSuppression={toggleNoiseSuppression}
+                    onToggleLockBubble={() => {
+                      if (bubbleLocked) {
+                        sendUnlockBubble();
+                        setBubbleLocked(false);
+                      } else {
+                        sendLockBubble();
+                        setBubbleLocked(true);
+                      }
+                    }}
+                    visible={peers.length > 0 || !!localStream}
+                  />
+                  <RecordingControls
+                    recordingState={recordingState}
+                    formattedDuration={formattedDuration}
+                    onStart={startRecording}
+                    onStop={stopRecording}
+                    visible={peers.length > 0 || !!localStream}
+                    lastRecordingUrl={lastRecordingUrl}
+                    onGenerateNotes={handleGenerateNotes}
+                  />
+                  <MegaphoneControls
+                    active={megaphoneActive}
+                    speakerName={megaphoneSpeaker}
+                    isLocalSpeaker={megaphoneActive && megaphoneSpeaker === ownName}
+                    onStart={() => { sendMegaphoneStart(); setMegaphoneActive(true); setMegaphoneSpeaker(ownName ?? 'You'); }}
+                    onStop={() => { sendMegaphoneStop(); setMegaphoneActive(false); setMegaphoneSpeaker(null); }}
+                    visible={peers.length > 0 || !!localStream}
+                  />
+                  <SpotlightControls
+                    active={spotlightActive}
+                    presenterName={spotlightPresenterName}
+                    isPresenting={spotlightIsPresenting}
+                    onStart={startSpotlight}
+                    onStop={stopSpotlight}
+                    visible={peers.length > 0 || !!localStream}
+                  />
+                </>
+              )
+            }
+            videos={
+              <VideoOverlay peers={peers} localStream={localStream} screenSharing={screenSharing} />
+            }
+            personal={
+              <>
+                <button
+                  onClick={() => setAvatarEditorOpen(true)}
+                  className="retro-btn rounded bg-slate-800/90 px-3 py-1 text-left text-xs text-slate-300 hover:bg-slate-700"
+                  aria-label="Open avatar editor"
+                >
+                  Avatar
+                </button>
+                {!isDemo && (
+                  <button
+                    onClick={() => {
+                      setCalendarPanelOpen((prev) => !prev);
+                      setDashboardOpen(false);
+                      setDispatchPanelOpen(false);
+                      setApprovalPanelOpen(false);
+                    }}
+                    className={`retro-btn rounded bg-slate-800/90 px-3 py-1 text-left text-xs ${
+                      calendarConnected
+                        ? calendarBusy
+                          ? 'text-amber-400 hover:bg-amber-900/40'
+                          : 'text-emerald-400 hover:bg-emerald-900/40'
+                        : 'text-slate-300 hover:bg-slate-700'
+                    }`}
+                    aria-label="Toggle calendar panel"
+                  >
+                    Calendar{calendarBusy ? ' (busy)' : ''}
+                  </button>
+                )}
+                <StatusSelector currentStatus={playerStatus} onStatusChange={changePlayerStatus} />
+                <MusicStatus
+                  currentStatus={musicStatus}
+                  onStatusChange={(status) => {
+                    setMusicStatus(status);
+                    sendMusicStatus(status);
+                  }}
+                />
+              </>
+            }
           />
 
-          {/* Phones hide the HUD's button row, so the same control sits in the
-              free space under Approvals there. */}
-          {voiceMode && onChangeVoiceMode && (
-            <VoiceModeButton
-              mode={voiceMode}
-              onClick={onChangeVoiceMode}
-              className="absolute right-2 top-32 z-hud min-h-[44px] rounded bg-slate-800/90 px-3 py-2 font-mono text-xs text-slate-300 retro-btn hover:bg-slate-700 sm:hidden"
-            />
-          )}
-
-          {/* Space roster — persistent left rail (Gather brief #1). Fixed
-              overlay so it never disturbs the Phaser canvas sizing. */}
-          {rosterOpen && (
-            <div className="absolute left-0 top-0 z-hud hidden h-full md:block">
+          {/* Left column: who is here, and the chat under them. With the roster
+              closed, and on phones, the chat floats in the bottom left corner. The
+              map keeps its size either way: the column is a fixed overlay. */}
+          <div
+            className={`pointer-events-none absolute bottom-[calc(var(--office-nav)+var(--office-dock)+0.5rem)] left-[calc(var(--office-rail)+0.5rem)] z-hud flex w-[calc(100vw-6rem)] max-w-72 flex-col sm:bottom-[calc(var(--office-nav)+var(--office-dock)+1rem)] sm:left-[calc(var(--office-rail)+1rem)] sm:w-80 sm:max-w-none ${
+              rosterOpen
+                ? 'md:bottom-[var(--office-nav)] md:left-[var(--office-rail)] md:top-[var(--office-top)] md:w-64'
+                : ''
+            }`}
+          >
+            {rosterOpen && (
               <SpaceRoster
                 spaceName={isDemo ? 'Selva Demo Office' : 'Your Office'}
                 players={officeState?.players ?? []}
@@ -705,26 +857,38 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
                 localSessionId={sessionId ?? ''}
                 onWave={handleWave}
               />
+            )}
+            <div
+              className={`flex flex-col ${
+                rosterOpen ? 'md:pointer-events-auto md:border-r md:border-edge md:bg-surface md:p-2' : ''
+              }`}
+            >
+              <ChatPanel
+                messages={officeState?.chatMessages ?? []}
+                onSend={sendChat}
+                localSessionId={sessionId ?? ''}
+                forceCollapsed={chatForceCollapsed}
+                onExpand={() => {
+                  setChatForceCollapsed(false);
+                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                    setOpsFeedOpen(false);
+                  }
+                }}
+              />
             </div>
-          )}
+          </div>
           <button
             type="button"
             onClick={() => setRosterOpen((v) => !v)}
             aria-label={rosterOpen ? 'Hide roster' : 'Show roster'}
             aria-pressed={rosterOpen}
-            className={`absolute top-1/2 z-hud hidden -translate-y-1/2 rounded-r-lg border border-l-0 border-edge bg-surface-raised px-1 py-3 text-ink-muted transition-all hover:text-ink md:block ${
-              rosterOpen ? 'left-64' : 'left-0'
-            }`}
+            className="absolute left-[var(--office-left)] top-1/2 z-hud hidden -translate-y-1/2 rounded-r-lg border border-l-0 border-edge bg-surface-raised px-1 py-3 text-ink-muted transition-all hover:text-ink md:block"
           >
             {rosterOpen ? '‹' : '›'}
           </button>
 
           {/* First-run welcome tour — orients a new arrival, shown once. */}
-          <WelcomeTour
-            open={tourOpen}
-            onClose={() => setTourOpen(false)}
-            rosterOpen={rosterOpen}
-          />
+          <WelcomeTour open={tourOpen} onClose={() => setTourOpen(false)} />
 
           {/* ⌘K command palette — search people, agents, and quick actions. */}
           <CommandPalette
@@ -734,44 +898,6 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
             departments={officeState?.departments ?? []}
             actions={paletteActions}
           />
-
-          {/* Ops controls (left side, below HUD) — hidden in demo */}
-          {!isDemo && (
-            <div className="absolute top-20 sm:top-24 left-2 sm:left-4 z-hud flex gap-1">
-              <button
-                onClick={() => {
-                  setOpsFeedOpen((prev) => {
-                    const next = !prev;
-                    if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
-                      setChatForceCollapsed(true);
-                    }
-                    return next;
-                  });
-                  setDashboardOpen(false);
-                }}
-                className={`rounded px-3 py-2 font-mono text-xs min-h-[44px] md:px-2 md:py-1 md:text-[8px] md:min-h-0 retro-btn ${
-                  opsFeedOpen ? 'bg-emerald-700 text-solid-fg' : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
-                }`}
-                aria-label="Toggle ops feed"
-              >
-                Ops Feed
-              </button>
-              <button
-                onClick={() => { setMetricsDashboardOpen(true); }}
-                className="rounded bg-slate-800/90 px-3 py-2 font-mono text-xs min-h-[44px] md:px-2 md:py-1 md:text-[8px] md:min-h-0 text-slate-300 retro-btn hover:bg-slate-700"
-                aria-label="Open metrics dashboard"
-              >
-                Metrics
-              </button>
-              <button
-                onClick={handleCampaignDashboardOpen}
-                className="rounded bg-rose-900/90 px-3 py-2 font-mono text-xs min-h-[44px] md:px-2 md:py-1 md:text-[8px] md:min-h-0 text-rose-200 retro-btn hover:bg-rose-900"
-                aria-label="Open campaign dashboard"
-              >
-                Campaigns
-              </button>
-            </div>
-          )}
 
           {!isDemo && (
             <OpsFeed
@@ -799,68 +925,6 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
             connected={approvalsConnected}
           />
 
-          <ChatPanel
-            messages={officeState?.chatMessages ?? []}
-            onSend={sendChat}
-            localSessionId={sessionId ?? ''}
-            forceCollapsed={chatForceCollapsed}
-            onExpand={() => {
-              setChatForceCollapsed(false);
-              if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                setOpsFeedOpen(false);
-              }
-            }}
-          />
-
-          <VideoOverlay peers={peers} localStream={localStream} screenSharing={screenSharing} />
-          <MediaControls
-            audioEnabled={audioEnabled}
-            videoEnabled={videoEnabled}
-            onToggleAudio={toggleAudio}
-            onToggleVideo={toggleVideo}
-            screenSharing={screenSharing}
-            onToggleScreenShare={toggleScreenShare}
-            screenShareQuality={screenShareQuality}
-            onScreenShareQualityChange={setScreenShareQuality}
-            bubbleLocked={bubbleLocked}
-            noiseSuppression={noiseSuppression}
-            onToggleNoiseSuppression={toggleNoiseSuppression}
-            onToggleLockBubble={() => {
-              if (bubbleLocked) {
-                sendUnlockBubble();
-                setBubbleLocked(false);
-              } else {
-                sendLockBubble();
-                setBubbleLocked(true);
-              }
-            }}
-            visible={peers.length > 0 || !!localStream}
-          />
-          <RecordingControls
-            recordingState={recordingState}
-            formattedDuration={formattedDuration}
-            onStart={startRecording}
-            onStop={stopRecording}
-            visible={peers.length > 0 || !!localStream}
-            lastRecordingUrl={lastRecordingUrl}
-            onGenerateNotes={handleGenerateNotes}
-          />
-          <MegaphoneControls
-            active={megaphoneActive}
-            speakerName={megaphoneSpeaker}
-            isLocalSpeaker={megaphoneActive && megaphoneSpeaker === ownName}
-            onStart={() => { sendMegaphoneStart(); setMegaphoneActive(true); setMegaphoneSpeaker(ownName ?? 'You'); }}
-            onStop={() => { sendMegaphoneStop(); setMegaphoneActive(false); setMegaphoneSpeaker(null); }}
-            visible={peers.length > 0 || !!localStream}
-          />
-          <SpotlightControls
-            active={spotlightActive}
-            presenterName={spotlightPresenterName}
-            isPresenting={spotlightIsPresenting}
-            onStart={startSpotlight}
-            onStop={stopSpotlight}
-            visible={peers.length > 0 || !!localStream}
-          />
           {!spotlightViewDismissed && (
             <SpotlightView
               active={spotlightActive}
@@ -871,13 +935,17 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
               onClose={() => setSpotlightViewDismissed(true)}
             />
           )}
-          <RoomNavigator
-            currentRoom={currentRoom}
-            onChangeRoom={(roomId) => setCurrentRoom(roomId)}
-            visible={colyseusConnected}
-          />
 
-          <EmotePicker onEmote={handleEmote} />
+          {/* Bottom right corner: rooms and emotes, stacked on upright phones,
+              where the chat needs the width. */}
+          <div className="absolute bottom-[calc(var(--office-nav)+0.5rem)] right-2 z-hud flex flex-col items-end gap-3 sm:bottom-[calc(var(--office-nav)+1rem)] sm:right-4 sm:flex-row low:flex-row">
+            <RoomNavigator
+              currentRoom={currentRoom}
+              onChangeRoom={(roomId) => setCurrentRoom(roomId)}
+              visible={colyseusConnected}
+            />
+            <EmotePicker onEmote={handleEmote} />
+          </div>
 
           <AvatarEditor
             open={avatarEditorOpen}
@@ -891,51 +959,6 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
               sendCompanion(type);
             }}
           />
-
-          <button
-            onClick={() => setAvatarEditorOpen(true)}
-            className="absolute top-4 right-4 z-hud hidden sm:block rounded bg-slate-800/90 px-3 py-1 text-xs text-slate-300 retro-btn hover:bg-slate-700"
-            aria-label="Open avatar editor"
-          >
-            Avatar
-          </button>
-
-          {/* Right-side controls — hide calendar in demo, hide most on mobile */}
-          <div className="absolute top-14 right-2 sm:right-4 z-hud hidden sm:flex flex-col gap-1">
-            {!isDemo && (
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    setCalendarPanelOpen((prev) => !prev);
-                    setDashboardOpen(false);
-                    setDispatchPanelOpen(false);
-                    setApprovalPanelOpen(false);
-                  }}
-                  className={`rounded bg-slate-800/90 px-3 py-1 text-xs retro-btn ${
-                    calendarConnected
-                      ? calendarBusy
-                        ? 'text-amber-400 hover:bg-amber-900/40'
-                        : 'text-emerald-400 hover:bg-emerald-900/40'
-                      : 'text-slate-300 hover:bg-slate-700'
-                  }`}
-                  aria-label="Toggle calendar panel"
-                >
-                  Calendar{calendarBusy ? ' (busy)' : ''}
-                </button>
-              </div>
-            )}
-            <StatusSelector
-              currentStatus={playerStatus}
-              onStatusChange={changePlayerStatus}
-            />
-            <MusicStatus
-              currentStatus={musicStatus}
-              onStatusChange={(status) => {
-                setMusicStatus(status);
-                sendMusicStatus(status);
-              }}
-            />
-          </div>
 
           <CoWebsitePanel
             url={coWebsite?.url ?? null}

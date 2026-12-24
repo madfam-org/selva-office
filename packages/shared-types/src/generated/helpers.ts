@@ -99,3 +99,9 @@ export type WireMetricsDashboard = Omit<
 export type WireRealtimeTicketRequest = components['schemas']['RealtimeTicketRequest'];
 
 export type WireRealtimeTicketResponse = components['schemas']['RealtimeTicketResponse'];
+
+// ---------------------------------------------------------------------------
+// Skill marketplace — /api/v1/marketplace/skills
+// ---------------------------------------------------------------------------
+
+export type WireMarketplaceListResponse = components['schemas']['MarketplaceListResponse'];

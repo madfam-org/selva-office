@@ -74,7 +74,7 @@ export function MediaControls({
   if (!visible) return null;
 
   return (
-    <div className="absolute top-28 left-4 z-video flex gap-2" role="toolbar" aria-label="Media controls">
+    <div className="pointer-events-auto flex shrink-0 items-center gap-2 sm:shrink sm:flex-wrap low:shrink-0 low:flex-nowrap" role="toolbar" aria-label="Media controls">
       <button
         onClick={onToggleAudio}
         className={`touch-target rounded px-2 py-1 text-xs font-mono transition-colors ${

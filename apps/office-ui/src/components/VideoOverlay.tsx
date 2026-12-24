@@ -40,7 +40,7 @@ export function VideoOverlay({ peers, localStream, screenSharing }: VideoOverlay
   if (activePeers.length === 0 && !localStream && leaving.size === 0) return null;
 
   return (
-    <div className="pointer-events-none absolute top-16 left-4 z-video flex flex-col gap-2">
+    <div className="pointer-events-none flex flex-wrap gap-2">
       {/* Local video preview (larger when screen sharing) */}
       {localStream && (
         <div className="relative animate-pop-in">

@@ -24,6 +24,7 @@ export type {
   WireApprovalAction,
   WireApprovalListResponse,
   WireApprovalRequest,
+  WireMarketplaceListResponse,
   WireMetricsDashboard,
   WireRealtimeTicketRequest,
   WireRealtimeTicketResponse,

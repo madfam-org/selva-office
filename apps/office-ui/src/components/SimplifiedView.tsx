@@ -93,7 +93,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
   const totalAgents = departments.reduce((sum, d) => sum + d.agents.length, 0);
 
   return (
-    <div className="flex h-full flex-col bg-slate-900 text-slate-200" role="main" aria-label="Selva Office - Simplified View">
+    <div className="flex h-full flex-col bg-slate-900 pb-[calc(var(--office-nav,0px)+var(--office-dock,0px))] pl-[var(--office-rail,0px)] pt-[var(--office-top,0px)] text-slate-200" role="main" aria-label="Selva Office - Simplified View">
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-900/95 px-4 py-3">
         <div className="flex items-center gap-3">
@@ -150,7 +150,8 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
       </header>
 
       {/* Main content */}
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 lg:flex-row">
+      {/* Upright phones: room on the left for the Atrium tab. */}
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pl-9 md:pl-4 low:pl-4 lg:flex-row">
         {/* Left column: Departments */}
         <div className="flex-1 min-w-0">
           <section aria-label="Departments">

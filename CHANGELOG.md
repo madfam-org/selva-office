@@ -130,6 +130,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Office panels no longer cover each other** — the Atrium bar is now a
+  full-height bar on the left edge, and the roster, the chat, the top controls
+  and the simple view start after it. Avatar, Calendar, the status buttons, Ops
+  Feed, Metrics, Campaigns and the call buttons moved into the HUD's own grid.
+  Every floating panel measures from the same edges (`.office-shell` in
+  `globals.css`). On an upright phone the Atrium waits behind a tab; on a phone
+  held sideways the chat starts closed.
+- **Skill Marketplace showed an empty box** — it read the API's page
+  (`{ entries, total }`) as if it were the list, so it showed neither skills nor
+  the message that there are none.
 - **The outbound voice button no longer covers other controls** — it was pinned
   to the top right corner of `/office`, over Skills, New Task and Game View in
   the simple view and over Avatar and Approvals in the game view, so they could

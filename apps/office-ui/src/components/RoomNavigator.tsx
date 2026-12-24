@@ -25,7 +25,7 @@ export const RoomNavigator: FC<RoomNavigatorProps> = ({
   if (!visible) return null;
 
   return (
-    <div className="absolute bottom-4 right-4 z-hud">
+    <div className="relative">
       <button
         onClick={() => setOpen(!open)}
         className="retro-panel px-3 py-2 font-mono text-[8px] text-slate-400 cursor-pointer hover:bg-slate-700/50 transition-colors"

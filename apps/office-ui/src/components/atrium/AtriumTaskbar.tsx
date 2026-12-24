@@ -59,7 +59,7 @@ export function AtriumTaskbar() {
       data-testid="atrium-taskbar"
       role="toolbar"
       aria-label="Open Atrium windows"
-      className="pointer-events-auto fixed bottom-0 left-1/2 z-30 flex max-w-[90vw] -translate-x-1/2 flex-wrap items-center gap-1 rounded-t-lg border border-b-0 border-slate-700 bg-slate-900/90 px-2 py-1 backdrop-blur-sm"
+      className="pointer-events-auto fixed bottom-[var(--office-nav,0px)] left-1/2 z-30 flex max-w-[90vw] -translate-x-1/2 flex-wrap items-center gap-1 rounded-t-lg border border-b-0 border-slate-700 bg-slate-900/90 px-2 py-1 backdrop-blur-sm"
     >
       {ordered.map((w) => {
         const isFocused = focusedSlug === w.slug;

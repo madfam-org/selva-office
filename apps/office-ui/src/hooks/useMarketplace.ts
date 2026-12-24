@@ -1,5 +1,6 @@
 'use client';
 
+import type { WireMarketplaceListResponse } from '@selva/shared-types';
 import { useState, useCallback } from 'react';
 import { apiFetch } from '@/lib/api';
 
@@ -55,8 +56,8 @@ export function useMarketplace() {
         const url = `/api/v1/marketplace/skills${qs ? `?${qs}` : ''}`;
         const res = await apiFetch(url);
         if (!res.ok) throw new Error(`Failed to load skills (${res.status})`);
-        const data = (await res.json()) as MarketplaceEntry[];
-        setEntries(data);
+        const page = (await res.json()) as WireMarketplaceListResponse;
+        setEntries(page.entries);
         setStatus('idle');
       } catch (err) {
         setError((err as Error).message);

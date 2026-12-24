@@ -152,7 +152,7 @@ export function SpaceRoster({
 
   return (
     <aside
-      className="pointer-events-auto hidden h-full w-64 flex-col border-r border-edge bg-surface md:flex"
+      className="pointer-events-auto hidden min-h-0 w-64 flex-1 flex-col border-r border-edge bg-surface md:flex"
       aria-label="Space roster"
     >
       <div className="border-b border-edge px-4 py-3">

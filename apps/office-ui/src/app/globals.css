@@ -446,6 +446,54 @@
   display: none;
 }
 
+/* ── Office shell ─────────────────────────────────
+   The edges every floating panel of /office measures from, so no panel has to
+   know how wide its neighbours are:
+     --office-rail  width of the Atrium bar (not on upright phones, not in the demo)
+     --office-left  where free space starts: after the bar and the open roster
+     --office-top   height of the demo banner
+     --office-nav   height of the touch navigation
+     --office-dock  height of the open-window taskbar, where it could cover the chat
+   They cascade from .office-shell; panels read them with a 0px fallback. */
+.office-shell {
+  --office-rail: 0px;
+  --office-roster: 0px;
+  --office-top: 0px;
+  --office-nav: 0px;
+  --office-dock: 0px;
+  --office-left: calc(var(--office-rail) + var(--office-roster));
+}
+.office-shell[data-demo='true'] {
+  --office-top: 2.25rem;
+}
+/* Second half: a phone on its side (`low:` in tailwind.config.ts). */
+@media (min-width: 768px), (orientation: landscape) and (max-height: 500px) {
+  .office-shell[data-rail='true'] {
+    --office-rail: 3.5rem;
+  }
+}
+@media (min-width: 768px) {
+  .office-shell[data-roster='true'] {
+    --office-roster: 16rem;
+  }
+}
+@media (max-width: 767.98px) {
+  .office-shell[data-taskbar='true'] {
+    --office-dock: 2.5rem;
+  }
+}
+/* Same condition as MobileNav: any touch screen, whatever its size. */
+@media (any-pointer: coarse) {
+  .office-shell {
+    --office-nav: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (pointer: coarse) {
+  .office-shell[data-demo='true'] {
+    --office-top: 3.75rem;
+  }
+}
+
 /* Mobile safe area for bottom nav */
 .safe-area-pb {
   padding-bottom: env(safe-area-inset-bottom, 0px);
