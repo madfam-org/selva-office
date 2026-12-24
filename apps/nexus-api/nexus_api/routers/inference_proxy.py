@@ -88,7 +88,7 @@ class ChatCompletionRequest(BaseModel):
 
 class EmbeddingRequest(BaseModel):
     input: str | list[str]
-    model: str = "text-embedding-3-small"
+    model: str = "auto"
     encoding_format: str = "float"
 
 
@@ -897,7 +897,10 @@ async def embeddings(
 
     # Determine which provider handles embeddings
     embedding_provider = org_config.embedding_provider  # "openai" by default
-    embedding_model = body.model or org_config.embedding_model
+    # "auto" is the gateway's routing sentinel, as on the chat route: the
+    # org-config picks the model. Any other name reaches the provider unchanged.
+    requested_model = body.model if body.model != "auto" else None
+    embedding_model = requested_model or org_config.embedding_model
 
     # Resolve the API key for the embedding provider
     provider_key_map = {
