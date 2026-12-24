@@ -139,6 +139,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Inference calls show in the activity feed** — the gateway's event for each
+  call went to an address the events API redirects, and was not saved. It is now
+  filed under the organization that made the call, sent without holding up other
+  requests, and an event that is not saved leaves a warning. The dashboard's
+  error rate leaves these events out. Billing never used them.
 - **API request limit per person** — nexus-api counts `RATE_LIMIT_PER_MINUTE`
   for each signed-in account instead of for the address it comes from, because
   browsers reach the API through the office-ui server. Requests without a valid

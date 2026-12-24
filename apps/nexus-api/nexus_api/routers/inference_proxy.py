@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import time
@@ -501,18 +502,22 @@ def _emit_proxy_event(
     duration_ms: int,
 ) -> None:
     """Fire-and-forget consumption event (the activity-stream / observability
-    record). The DURABLE, USD-priced billing record is written separately by
-    `_record_usage` (RFC 0034 P1) — this stays best-effort by design."""
+    record), sent from a thread so that no request waits for it. The DURABLE,
+    USD-priced billing record is written separately by `_record_usage`
+    (RFC 0034 P1) — this stays best-effort by design."""
     try:
         from ..service_tracking import emit_proxy_usage
 
-        emit_proxy_usage(
+        send = functools.partial(
+            emit_proxy_usage,
+            org_id=user.get("org_id") or "platform",
             caller=user.get("sub", "unknown"),
             provider=provider,
             model=model,
             usage=usage,
             duration_ms=duration_ms,
         )
+        asyncio.get_running_loop().run_in_executor(None, send)
     except Exception:
         logger.debug("Proxy event emission failed", exc_info=True)
 
