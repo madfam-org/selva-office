@@ -221,8 +221,11 @@ class TestSwitch:
     async def test_switch_forgives_case_and_spaces(
         self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(get_settings(), "selva_mcp_fleet_census_org", f" {_ORG.upper()} ")
-        assert (await _census(client))["isError"] is False
+        org = "abcdef11-1111-4111-8111-111111111111"
+        monkeypatch.setattr(get_settings(), "selva_mcp_read_client", f"{_CLIENT}@{org}")
+        monkeypatch.setattr(get_settings(), "selva_mcp_fleet_census_org", f" {org.upper()} ")
+        token = _token(org_id=org, tenant_id=org, scope=_SCOPE)
+        assert (await _post(client, _CENSUS, token)).json()["result"]["isError"] is False
 
     async def test_whole_mcp_off_is_404(
         self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
