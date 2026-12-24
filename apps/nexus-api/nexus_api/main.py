@@ -317,6 +317,7 @@ def create_app() -> FastAPI:
             """
             from .database import tenant_session
             from .models import SwarmTask
+            from .services.task_outbox import enqueue_task
 
             async with tenant_session(org_id="a2a-external") as db:
                 task = SwarmTask(
@@ -326,35 +327,9 @@ def create_app() -> FastAPI:
                     status="queued",
                     org_id="a2a-external",
                 )
-                db.add(task)
-                await db.flush()
-                await db.refresh(task)
-                task_id = str(task.id)
-
-                # Enqueue to Redis
-                try:
-                    import json as _json
-
-                    pool = get_redis_pool(url=settings.redis_url)
-                    task_msg = _json.dumps(
-                        {
-                            "task_id": task_id,
-                            "graph_type": task.graph_type,
-                            "description": task.description,
-                            "assigned_agent_ids": [],
-                            "required_skills": [],
-                            "payload": task.payload or {},
-                        }
-                    )
-                    await pool.execute_with_retry(
-                        "xadd", "selva:task-stream", {"data": task_msg}
-                    )
-                except Exception:
-                    task.status = "pending"
-                    await db.flush()
-
+                await enqueue_task(db, task, source="a2a")
                 await db.commit()
-                return task_id
+                return str(task.id)
 
         async def _get_a2a_task_status(task_id: str) -> A2ATaskResponse:
             """Look up internal task status for an A2A caller.
