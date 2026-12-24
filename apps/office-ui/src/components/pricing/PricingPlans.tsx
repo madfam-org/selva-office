@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { getSessionToken } from '@/lib/api';
 import type { SelvaPlan } from '@/lib/selva-catalog';
 import { useCheckout } from '@/hooks/useCheckout';
+import { useSession } from '@/hooks/useSession';
 import { ToastProvider } from '@/components/Toast';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
@@ -22,11 +22,8 @@ interface PricingPlansProps {
 function PlansInner({ plans }: PricingPlansProps) {
   const { loading, startCheckout } = useCheckout();
   const [pendingTier, setPendingTier] = useState<string | null>(null);
-  // Read after mount: the session cookie is not visible to the server render.
-  const [signedIn, setSignedIn] = useState(true);
-  useEffect(() => {
-    setSignedIn(getSessionToken() !== null);
-  }, []);
+  // Only once the server has said so: asking someone signed in to sign in is worse.
+  const signedOut = useSession() === null;
 
   const choose = useCallback(
     (slug: string) => {
@@ -49,7 +46,7 @@ function PlansInner({ plans }: PricingPlansProps) {
             Every plan sets your daily compute budget. Upgrade any time — your
             agents keep working.
           </p>
-          {!signedIn && (
+          {signedOut && (
             <p className="mt-3 text-sm text-ink-muted">
               <Link
                 href="/login?redirect=/pricing"

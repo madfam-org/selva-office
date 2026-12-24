@@ -1,12 +1,15 @@
 /**
- * JWT verification for Colyseus room authentication.
+ * Who is joining the office.
  *
- * Uses the `jose` library for JWKS-based verification.
+ * A signed-in person presents a single-use ticket from nexus-api; guests and the
+ * demo present the token they hold, verified against Janua's JWKS.
  * Falls back to accepting any connection when DEV_AUTH_BYPASS is enabled.
  */
 
+import { createHash } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { createLogger } from "@selva/config/logging";
+import { getRedisClient } from "./redis-client";
 
 const logger = createLogger({ service: "colyseus" }).child({ component: "auth" });
 
@@ -24,6 +27,11 @@ function getJWKS(): ReturnType<typeof createRemoteJWKSet> {
   return jwks;
 }
 
+/** `orgId` of a person whose session names no organization. */
+export const NO_ORG = "unknown";
+
+export const DEMO_ORG = "demo-public";
+
 export interface AuthResult {
   sub: string;
   orgId: string;
@@ -31,6 +39,58 @@ export interface AuthResult {
   name: string;
   isGuest: boolean;
   isDemo: boolean;
+}
+
+/**
+ * The one office a person may enter: their organization's, or one of their own
+ * when their session names no organization.
+ */
+export function officeOf(auth: AuthResult): string {
+  return auth.orgId === NO_ORG ? `user:${auth.sub}` : auth.orgId;
+}
+
+/** Contract with nexus-api, which issues the tickets (`realtime_tickets.py`). */
+const TICKET_KEY_PREFIX = "selva:realtime-ticket:office:";
+
+/** Redis answers in milliseconds; a join must not wait out a reconnect. */
+const TICKET_TIMEOUT_MS = 3_000;
+
+/** Use up a ticket from `POST /api/v1/realtime/tickets` and return its holder. */
+export async function redeemTicket(ticket: string): Promise<AuthResult> {
+  const key = TICKET_KEY_PREFIX + createHash("sha256").update(ticket).digest("hex");
+  let timer: NodeJS.Timeout | undefined;
+  const raw = await Promise.race([
+    getRedisClient().then((redis) => redis.getDel(key)),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Ticket store unavailable")), TICKET_TIMEOUT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  if (!raw) {
+    throw new Error("Invalid or expired ticket");
+  }
+
+  const holder = JSON.parse(raw) as {
+    sub: string;
+    org_id: string | null;
+    roles: string[];
+    name: string;
+  };
+  return {
+    sub: holder.sub,
+    orgId: holder.org_id || NO_ORG,
+    roles: holder.roles,
+    name: holder.name,
+    isGuest: holder.roles.includes("guest"),
+    isDemo: false,
+  };
+}
+
+const MAX_NAME_LENGTH = 80;
+
+/** The first readable name. A client writes its own options and demo token. */
+function displayName(...names: unknown[]): string {
+  const name = names.find((n): n is string => typeof n === "string" && n !== "");
+  return (name ?? "Player").slice(0, MAX_NAME_LENGTH);
 }
 
 /**
@@ -51,7 +111,7 @@ export async function verifyToken(
         const payload = JSON.parse(Buffer.from(parts[1], "base64").toString());
 
         // If not a demo token, require a signature
-        const isDemo = payload.org_id === "demo-public" && Array.isArray(payload.roles) && payload.roles.includes("demo");
+        const isDemo = payload.org_id === DEMO_ORG && Array.isArray(payload.roles) && payload.roles.includes("demo");
         if (!isDemo && (!parts[2] || parts[2] === "")) {
           throw new Error("Unsigned JWTs are not allowed for authenticated sessions");
         }
@@ -59,9 +119,9 @@ export async function verifyToken(
         if (isDemo) {
           return {
             sub: payload.sub ?? "demo-anon",
-            orgId: "demo-public",
+            orgId: DEMO_ORG,
             roles: ["demo"],
-            name: options?.name ?? payload.name ?? "Visitor",
+            name: displayName(options?.name, payload.name, "Visitor"),
             isGuest: false,
             isDemo: true,
           };
@@ -81,7 +141,7 @@ export async function verifyToken(
       sub: "dev-user-00000000",
       orgId: "dev-org",
       roles: ["admin", "tactician"],
-      name: options?.name ?? "Player",
+      name: displayName(options?.name),
       isGuest: false,
       isDemo: false,
     };
@@ -98,15 +158,15 @@ export async function verifyToken(
 
     const roles = (payload as JWTPayload & { roles?: string[] }).roles ?? [];
     const orgId =
-      (payload as JWTPayload & { org_id?: string; oid?: string }).org_id ??
-      (payload as JWTPayload & { oid?: string }).oid ??
-      "unknown";
+      (payload as JWTPayload & { org_id?: string; oid?: string }).org_id ||
+      (payload as JWTPayload & { oid?: string }).oid ||
+      NO_ORG;
 
     return {
       sub: payload.sub ?? "unknown",
       orgId,
       roles,
-      name: (payload as JWTPayload & { name?: string }).name ?? options?.name ?? "Player",
+      name: displayName(payload.name, options?.name),
       isGuest: roles.includes("guest"),
       isDemo: false,
     };

@@ -1,4 +1,4 @@
-import { Room, Client, CloseCode } from "@colyseus/core";
+import { Room, Client, CloseCode, ErrorCode, ServerError } from "@colyseus/core";
 import {
   OfficeStateSchema,
   DepartmentSchema,
@@ -47,11 +47,10 @@ import type {
 } from "../handlers/whiteboard";
 import { WhiteboardSchema } from "../schema/Whiteboard";
 import { MessageThrottler } from "../throttle";
-import { verifyToken, type AuthResult } from "../auth";
+import { DEMO_ORG, officeOf, redeemTicket, verifyToken, type AuthResult } from "../auth";
 import { DemoSimulator } from "../demo/DemoSimulator";
 import { createLogger } from "@selva/config/logging";
-import { getRedisClient, closeRedisClient } from "../redis-client";
-import type { RedisClientType } from "redis";
+import { getRedisSubscriber } from "../redis-client";
 
 const logger = createLogger({ service: "colyseus" }).child({ component: "OfficeRoom" });
 
@@ -92,9 +91,21 @@ interface StatusMessage {
 interface OfficeJoinOptions {
   nexusApiUrl?: string;
   name?: string;
+  /** Single-use ticket of a signed-in person. */
+  ticket?: string;
+  /** Token of a guest or the demo. */
   token?: string;
+  /** The office to join. `onAuth` sets it; whatever a client sends is replaced. */
   orgId?: string;
 }
+
+const AGENT_STATUS_CHANNEL = "selva:agent-status";
+
+/**
+ * Colyseus runs `onAuth` again, with the same options object, when a seat was
+ * lost to a closing room. A ticket is spent by then, so one join keeps one answer.
+ */
+const joinAuth = new WeakMap<OfficeJoinOptions, Promise<AuthResult>>();
 
 /** Message types that guests are blocked from sending. */
 const GUEST_BLOCKED_MESSAGES = new Set([
@@ -169,10 +180,13 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
   private nexusApiUrl: string = process.env.NEXUS_API_URL ?? "http://localhost:4300";
   private stopProximityLoop: (() => void) | null = null;
   private agentIndex = new Map<string, { deptId: string; agentIndex: number }>();
-  private redisSubscriber: RedisClientType | null = null;
+  /** Ends this room's agent-status subscription; the connection is shared. */
+  private stopAgentUpdates: (() => void) | null = null;
+  private disposed = false;
   private throttler = new MessageThrottler();
   private demoSimulator: DemoSimulator | null = null;
-  private roomOrgId: string | null = null;
+  /** Whose office this is (`officeOf`). Fixed when the room is created. */
+  private office = "";
 
   /**
    * Return the service-to-service auth token for nexus-api calls.
@@ -190,35 +204,20 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
   }
 
   /**
-   * Build the auth context for fire-and-forget chat-persistence calls
-   * to nexus-api. The org_id is taken from the joining client's verified
-   * Janua claims (when available); the room-level fallback is "default".
-   *
-   * Returns undefined when no service token is available -- the chat
-   * handler will then skip persistence rather than POST anonymously.
+   * Who chat is saved for. nexus-api files messages by organization, so a
+   * personal or demo office keeps its chat in the room only. Also undefined
+   * without a service token: the chat handler then saves nothing.
    */
-  private getChatAuth(client?: Client): ChatAuthContext | undefined {
-    const token = this.getServiceToken();
-    if (!token) {
-      return undefined;
-    }
-    let orgId = "default";
-    if (client) {
-      const auth = client.auth as AuthResult | undefined;
-      if (auth?.orgId) {
-        orgId = auth.orgId;
-      }
-    }
-    return { serviceToken: token, orgId };
+  private getChatAuth(): ChatAuthContext | undefined {
+    const orgId = this.getServiceTenantOrg();
+    if (!orgId) return undefined;
+    const serviceToken = this.getServiceToken();
+    return serviceToken ? { serviceToken, orgId } : undefined;
   }
 
+  /** The organization whose agents work here; none in a personal or demo office. */
   private getServiceTenantOrg(): string | null {
-    return (
-      this.roomOrgId ??
-      process.env.COLYSEUS_TENANT_ORG_ID ??
-      process.env.PLATFORM_ORG_ID ??
-      null
-    );
+    return this.office === DEMO_ORG || this.office.startsWith("user:") ? null : this.office || null;
   }
 
   private getServiceAuthHeaders(): Record<string, string> | null {
@@ -252,11 +251,33 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
   }
 
   /**
-   * Authenticate the client before allowing them to join.
-   * Verifies the JWT from Janua. Returns auth data stored on `client.auth`.
+   * Authenticate the client before a room is looked up, and point the lookup
+   * (`filterBy(["orgId"])`) at the office the verified identity belongs in.
+   * Returns auth data stored on `client.auth`.
    */
-  async onAuth(_client: Client, options: OfficeJoinOptions): Promise<AuthResult> {
-    return verifyToken(options.token, { name: options.name });
+  static override async onAuth(_token: string, options: OfficeJoinOptions): Promise<AuthResult> {
+    if (typeof options !== "object" || options === null) {
+      throw new ServerError(ErrorCode.AUTH_FAILED, "Join options must be an object");
+    }
+    let answer = joinAuth.get(options);
+    if (!answer) {
+      answer =
+        typeof options.ticket === "string"
+          ? redeemTicket(options.ticket)
+          : verifyToken(options.token, { name: options.name });
+      joinAuth.set(options, answer);
+    }
+    const auth = await answer;
+    options.orgId = officeOf(auth);
+    return auth;
+  }
+
+  /**
+   * Errors thrown by a handler end here, so what one client sends cannot stop the
+   * server for every office.
+   */
+  override onUncaughtException(err: Error, methodName: string): void {
+    logger.warn({ err, methodName }, "A room handler failed");
   }
 
   /** Check if a client is a guest and send a permission error if so. */
@@ -281,10 +302,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
       options.nexusApiUrl ??
       process.env.NEXUS_API_URL ??
       this.nexusApiUrl;
-    this.roomOrgId =
-      process.env.COLYSEUS_TENANT_ORG_ID ??
-      process.env.PLATFORM_ORG_ID ??
-      this.roomOrgId;
+    this.office = options.orgId ?? "";
 
     for (const dept of DEFAULT_DEPARTMENTS) {
       const department = new DepartmentSchema();
@@ -333,7 +351,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     });
 
     this.throttledMessage("chat", (client: Client, message: ChatMessage) => {
-      handleChat(this.state, client, message, "office", this.getChatAuth(client));
+      handleChat(this.state, client, message, "office", this.getChatAuth());
     });
 
     this.throttledMessage("emote", (client: Client, message: EmoteMessage) => {
@@ -458,20 +476,16 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     );
   }
 
-  onJoin(client: Client, options?: OfficeJoinOptions & { name?: string }): void {
+  onJoin(client: Client): void {
     const auth = client.auth as AuthResult | undefined;
-    const isGuest = auth?.isGuest ?? false;
-    const isDemoClient = auth?.isDemo ?? false;
-    const playerName = auth?.name ?? options?.name ?? "Player";
-    if (!this.roomOrgId && auth?.orgId) {
-      this.roomOrgId = auth.orgId;
-      this.fetchAgentsWithRetry().catch((err) =>
-        logger.error({ err }, "Failed to fetch tenant agents after first join")
-      );
+    // A room can also be asked for by its id, which skips the lookup above.
+    if (!auth || officeOf(auth) !== this.office) {
+      throw new ServerError(ErrorCode.AUTH_FAILED, "This office belongs to someone else");
     }
+    const { isGuest, isDemo: isDemoClient, name: playerName } = auth;
 
     logger.info(
-      { sessionId: client.sessionId, isGuest, isDemo: isDemoClient, orgId: auth?.orgId },
+      { sessionId: client.sessionId, isGuest, isDemo: isDemoClient, orgId: auth.orgId },
       "Client joined",
     );
 
@@ -500,7 +514,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
         });
     }
 
-    addSystemMessage(this.state, `${playerName} joined`, "office", this.getChatAuth(client));
+    addSystemMessage(this.state, `${playerName} joined`, "office", this.getChatAuth());
     this.broadcast("player_joined", {
       sessionId: client.sessionId,
       name: playerName,
@@ -527,7 +541,8 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     );
 
     const player = this.state.players.get(client.sessionId);
-    const name = player?.name ?? "Player";
+    if (!player) return; // Turned away in onJoin, so never here
+    const { name } = player;
     this.state.players.delete(client.sessionId);
     this.throttler.remove(client.sessionId);
     removeFromLockedGroups(client.sessionId);
@@ -538,7 +553,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
       this.broadcast(type, payload)
     );
 
-    addSystemMessage(this.state, `${name} left`, "office", this.getChatAuth(client));
+    addSystemMessage(this.state, `${name} left`, "office", this.getChatAuth());
     this.broadcast("player_left", { sessionId: client.sessionId });
   }
 
@@ -552,9 +567,9 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
       this.stopProximityLoop();
       this.stopProximityLoop = null;
     }
-    if (this.redisSubscriber) {
-      this.redisSubscriber.quit().catch(() => {});
-    }
+    this.disposed = true;
+    this.stopAgentUpdates?.();
+    this.stopAgentUpdates = null;
   }
 
   // -- Agent sync from database -----------------------------------------------
@@ -564,7 +579,6 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
    * 3 immediate retries (1s, 2s, 4s), then a deferred retry after 30s.
    */
   private async fetchAgentsWithRetry(): Promise<void> {
-    if (this.demoSimulator) return; // Demo agents are populated by the simulator
     if (!this.getServiceTenantOrg()) {
       logger.warn("No tenant org available for agent sync; skipping fetch");
       return;
@@ -674,40 +688,37 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
   }
 
   private async subscribeToAgentUpdates(): Promise<void> {
-    if (this.demoSimulator) return; // No real agent updates in demo mode
-    try {
-      this.redisSubscriber = await getRedisClient();
-    } catch (err) {
-      logger.error(
-        { err },
-        "Redis subscriber failed to connect (room will work without real-time agent updates)"
-      );
-      return;
-    }
-
-    await this.redisSubscriber.subscribe(
-      "selva:agent-status",
-      (message: string) => {
-        try {
-          const update = JSON.parse(message) as {
-            agent_id: string;
-            status: string;
-            task_id?: string;
-            task_description?: string;
-            current_node_id?: string;
-          };
-          this.updateAgentInState(
-            update.agent_id,
-            update.status,
-            update.task_id,
-            update.task_description,
-            update.current_node_id
-          );
-        } catch (err) {
-          logger.error({ err }, "Bad agent-status message");
-        }
+    if (!this.getServiceTenantOrg()) return; // No real agents here
+    const onStatus = (message: string): void => {
+      try {
+        const update = JSON.parse(message) as {
+          agent_id: string;
+          status: string;
+          task_id?: string;
+          task_description?: string;
+          current_node_id?: string;
+        };
+        this.updateAgentInState(
+          update.agent_id,
+          update.status,
+          update.task_id,
+          update.task_description,
+          update.current_node_id
+        );
+      } catch (err) {
+        logger.error({ err }, "Bad agent-status message");
       }
-    );
+    };
+
+    // Without Redis the room works, without real-time agent updates.
+    const subscriber = await getRedisSubscriber();
+    await subscriber.subscribe(AGENT_STATUS_CHANNEL, onStatus);
+    this.stopAgentUpdates = () => {
+      subscriber.unsubscribe(AGENT_STATUS_CHANNEL, onStatus).catch((err) =>
+        logger.error({ err }, "Failed to unsubscribe from agent updates")
+      );
+    };
+    if (this.disposed) this.stopAgentUpdates();
     logger.info("Subscribed to selva:agent-status channel");
   }
 
@@ -783,10 +794,8 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     });
 
     if (!found) {
-      logger.warn(
-        { agentId },
-        "Agent not found in any department"
-      );
+      // Every office hears every update, so most are about another office's agent.
+      logger.debug({ agentId }, "Agent is not in this office");
     }
   }
 }

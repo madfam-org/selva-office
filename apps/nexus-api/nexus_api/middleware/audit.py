@@ -19,6 +19,7 @@ _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _EXEMPT_PREFIXES = (
     "/api/v1/health",
     "/api/v1/events",
+    "/api/v1/realtime",
     "/metrics",
     "/health",
 )

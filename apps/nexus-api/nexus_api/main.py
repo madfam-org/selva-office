@@ -62,6 +62,7 @@ from .routers import (
     playbooks,
     probe,
     providers,
+    realtime,
     scheduled_actions,
     schedules,
     skills,
@@ -269,6 +270,8 @@ def create_app() -> FastAPI:
     app.include_router(skills_hub.router, prefix="/api/v1")  # Track D1: agentskills.io hub
     # Autonomous operations (Swarm Manifesto)
     app.include_router(playbooks.router, prefix="/api/v1")
+    # Single-use tickets for a browser's WebSocket and office connections.
+    app.include_router(realtime.router, prefix="/api/v1/realtime")
     app.include_router(crm_webhooks.router, prefix="/api/v1")
     # Phase 2: Tulana SKU campaign import + planning
     app.include_router(campaigns.router, prefix="/api/v1")

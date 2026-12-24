@@ -172,11 +172,16 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
     enabled: colyseusConnected,
   });
 
+  // The room knows a signed-in person's name and shows it to everyone else. The
+  // page can read a name on its own only for guests and the demo.
+  const ownName =
+    officeState?.players.find((player) => player.sessionId === sessionId)?.name ??
+    sessionUser?.name ??
+    sessionUser?.email ??
+    null;
+
   // Desktop notifications for chat messages when tab is unfocused
-  useNotifications(
-    sessionUser?.name ?? sessionUser?.email ?? 'Tactician',
-    playerStatus
-  );
+  useNotifications(ownName ?? 'Tactician', playerStatus);
 
   const {
     peers,
@@ -663,7 +668,7 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
             approvalsConnected={approvalsConnected}
             departments={officeState?.departments ?? []}
             playerPosition={playerPosition}
-            userName={sessionUser?.name ?? sessionUser?.email ?? null}
+            userName={ownName}
             onApprovalClick={handleApprovalPanelOpen}
             followingPlayer={followingPlayer}
             explorerMode={explorerMode}
@@ -826,8 +831,8 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
           <MegaphoneControls
             active={megaphoneActive}
             speakerName={megaphoneSpeaker}
-            isLocalSpeaker={megaphoneActive && megaphoneSpeaker === (sessionUser?.name ?? sessionUser?.email ?? null)}
-            onStart={() => { sendMegaphoneStart(); setMegaphoneActive(true); setMegaphoneSpeaker(sessionUser?.name ?? sessionUser?.email ?? 'You'); }}
+            isLocalSpeaker={megaphoneActive && megaphoneSpeaker === ownName}
+            onStart={() => { sendMegaphoneStart(); setMegaphoneActive(true); setMegaphoneSpeaker(ownName ?? 'You'); }}
             onStop={() => { sendMegaphoneStop(); setMegaphoneActive(false); setMegaphoneSpeaker(null); }}
             visible={peers.length > 0 || !!localStream}
           />

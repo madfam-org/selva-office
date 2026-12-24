@@ -98,7 +98,7 @@ services:
       - "4303:4303"
     environment:
       COLYSEUS_PORT: "4303"
-      REDIS_URL: redis://redis:6379/1  # DB 1: colyseus (room state, proximity, signaling)
+      REDIS_URL: redis://redis:6379/0  # DB 0: shares with nexus-api (sign-in tickets, agent updates)
     networks:
       - selva-shared-network
 
