@@ -141,7 +141,7 @@ const EventCard: FC<{ event: WireTaskEvent }> = ({ event }) => {
             <span>{llmPreview.label}</span>
           </button>
           {expanded && (
-            <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/60 p-1.5 text-[7px] text-purple-200">
+            <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-950 p-1.5 text-[7px] text-purple-200">
               {llmPreview.text}
             </pre>
           )}
@@ -195,7 +195,7 @@ export const OpsFeed: FC<OpsFeedProps> = ({ open, onClose }) => {
               onClick={() => setFilters({ eventCategory: null })}
               className={`px-2 py-0.5 font-mono text-[7px] uppercase ${
                 !filters.eventCategory
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-700 text-solid-fg'
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >
@@ -211,7 +211,7 @@ export const OpsFeed: FC<OpsFeedProps> = ({ open, onClose }) => {
                 }
                 className={`px-2 py-0.5 font-mono text-[7px] uppercase ${
                   filters.eventCategory === cat
-                    ? 'bg-emerald-600 text-white'
+                    ? 'bg-emerald-700 text-solid-fg'
                     : 'bg-slate-800 text-slate-400 hover:text-white'
                 }`}
               >

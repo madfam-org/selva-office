@@ -80,7 +80,7 @@ export function MediaControls({
         className={`touch-target rounded px-2 py-1 text-xs font-mono transition-colors ${
           audioEnabled
             ? 'bg-slate-700/80 text-green-400 hover:bg-slate-600'
-            : 'bg-red-900/80 text-red-300 hover:bg-red-800'
+            : 'bg-red-900/80 text-red-300 hover:bg-red-900'
         }`}
         title={audioEnabled ? 'Mute (M)' : 'Unmute (M)'}
         aria-label={audioEnabled ? 'Mute microphone' : 'Unmute microphone'}
@@ -95,7 +95,7 @@ export function MediaControls({
         className={`touch-target rounded px-2 py-1 text-xs font-mono transition-colors ${
           videoEnabled
             ? 'bg-slate-700/80 text-green-400 hover:bg-slate-600'
-            : 'bg-red-900/80 text-red-300 hover:bg-red-800'
+            : 'bg-red-900/80 text-red-300 hover:bg-red-900'
         }`}
         title={videoEnabled ? 'Camera Off (V)' : 'Camera On (V)'}
         aria-label={videoEnabled ? 'Turn camera off' : 'Turn camera on'}
@@ -111,7 +111,7 @@ export function MediaControls({
           className={`touch-target rounded px-2 py-1 text-xs font-mono transition-colors ${
             screenSharing
               ? 'bg-indigo-900/80 text-indigo-300 hover:bg-indigo-800'
-              : 'bg-slate-700/80 text-slate-400 hover:bg-slate-600'
+              : 'bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200'
           }`}
           title={screenSharing ? 'Stop Sharing (S)' : 'Share Screen (S)'}
           aria-label={screenSharing ? 'Stop screen sharing' : 'Start screen sharing'}
@@ -143,8 +143,8 @@ export function MediaControls({
           onClick={onToggleLockBubble}
           className={`touch-target rounded px-2 py-1 text-xs font-mono transition-colors ${
             bubbleLocked
-              ? 'bg-amber-900/80 text-amber-300 hover:bg-amber-800'
-              : 'bg-slate-700/80 text-slate-400 hover:bg-slate-600'
+              ? 'bg-amber-900/80 text-amber-300 hover:bg-amber-900'
+              : 'bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200'
           }`}
           title={bubbleLocked ? 'Unlock Bubble (L)' : 'Lock Bubble (L)'}
           aria-label={bubbleLocked ? 'Unlock proximity bubble' : 'Lock proximity bubble'}
@@ -160,8 +160,8 @@ export function MediaControls({
           onClick={onToggleNoiseSuppression}
           className={`touch-target rounded px-2 py-1 text-xs font-mono transition-colors ${
             noiseSuppression
-              ? 'bg-emerald-900/80 text-emerald-300 hover:bg-emerald-800'
-              : 'bg-slate-700/80 text-slate-400 hover:bg-slate-600'
+              ? 'bg-emerald-900/80 text-emerald-300 hover:bg-emerald-900'
+              : 'bg-slate-700/80 text-slate-400 hover:bg-slate-600 hover:text-slate-200'
           }`}
           title={noiseSuppression ? 'Disable Noise Suppression (N)' : 'Enable Noise Suppression (N)'}
           aria-label={noiseSuppression ? 'Disable noise suppression' : 'Enable noise suppression'}

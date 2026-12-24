@@ -128,7 +128,7 @@ export default function DragonEggsPage() {
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-1">
-            <Link href="/office" className="text-xs text-solarpunk-glass hover:text-solarpunk-glass/80">
+            <Link href="/office" className="text-xs text-solarpunk-glass hover:text-slate-100">
               ← Back to office
             </Link>
             <h1 className="text-2xl font-semibold text-slate-100">Dragon eggs</h1>

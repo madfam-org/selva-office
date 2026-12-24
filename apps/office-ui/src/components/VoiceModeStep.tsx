@@ -128,7 +128,7 @@ export function VoiceModeStep({ onDone, mode: flowMode }: Props) {
         type="button"
         onClick={submit}
         disabled={!canSubmit}
-        className="w-full rounded bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-700"
+        className="w-full rounded bg-emerald-700 px-4 py-2 text-sm font-semibold text-solid-fg disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
       >
         {busy ? 'Saving…' : flowMode === 'onboarding' ? 'Confirm & enter office' : 'Save voice mode'}
       </button>

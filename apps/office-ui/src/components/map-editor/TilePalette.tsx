@@ -65,7 +65,7 @@ export const TilePalette: FC<TilePaletteProps> = ({
           onClick={onErase}
           className={`w-full px-2 py-1.5 text-[9px] font-mono rounded transition-colors ${
             selectedTile === 0
-              ? 'bg-red-600 text-white'
+              ? 'bg-red-600 text-solid-fg'
               : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
           }`}
           data-testid="eraser-button"

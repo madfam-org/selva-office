@@ -140,7 +140,7 @@ function SkillCard({
             onInstall(entry.id);
           }}
           disabled={installing}
-          className="rounded bg-emerald-600 px-2 py-1 font-mono text-[8px] text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
+          className="rounded bg-emerald-700 px-2 py-1 font-mono text-[8px] text-solid-fg transition-colors hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
           aria-label={`Install ${entry.name}`}
         >
           {installing ? 'Installing...' : 'Install'}
@@ -207,14 +207,14 @@ function DetailView({
           <button
             onClick={() => onInstall(detail.id)}
             disabled={installing}
-            className="rounded bg-emerald-600 px-3 py-1.5 font-mono text-[8px] text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
+            className="rounded bg-emerald-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg transition-colors hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
           >
             {installing ? 'Installing...' : 'Install'}
           </button>
           <button
             onClick={() => onDelete(detail.id)}
             disabled={submitting}
-            className="rounded bg-red-700 px-3 py-1.5 font-mono text-[8px] text-white transition-colors hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
+            className="rounded bg-red-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg transition-colors hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
             aria-label={`Delete ${detail.name}`}
           >
             Delete
@@ -507,7 +507,7 @@ export const SkillMarketplace: FC<SkillMarketplaceProps> = ({ open, onClose }) =
           {/* Loading state */}
           {status === 'loading' && !entryDetail && (
             <div className="flex items-center justify-center py-12">
-              <p className="pixel-text animate-pulse text-[10px] text-slate-500">
+              <p className="pixel-text text-[10px] text-slate-500">
                 Loading...
               </p>
             </div>

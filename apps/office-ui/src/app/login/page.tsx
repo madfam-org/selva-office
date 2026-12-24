@@ -31,7 +31,10 @@ function LoginForm() {
   const hasJanua = Boolean(JANUA_ISSUER_URL);
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-gray-950 px-4">
+    <main
+      data-theme="night"
+      className="flex min-h-screen items-center justify-center bg-gray-950 px-4"
+    >
       <div className="w-full max-w-sm rounded-2xl border border-gray-800 bg-gray-900 p-8 shadow-xl">
         <div className="mb-8 text-center">
           <h1 className="text-2xl font-bold tracking-tight text-white">Selva Office</h1>
@@ -69,7 +72,7 @@ function LoginForm() {
           </button>
         )}
 
-        <p className="mt-6 text-center text-xs text-gray-500">
+        <p className="mt-6 text-center text-xs text-gray-400">
           {hasJanua
             ? 'Powered by Janua SSO'
             : 'Set NEXT_PUBLIC_JANUA_ISSUER_URL to enable SSO'}

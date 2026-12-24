@@ -46,7 +46,7 @@ class ArtifactErrorBoundary extends Component<{ children: ReactNode }, { error: 
             <button
               type="button"
               onClick={() => this.setState({ error: null })}
-              className="mt-3 rounded bg-semantic-error px-3 py-1 text-xs text-white hover:opacity-90"
+              className="mt-3 rounded bg-red-700 px-3 py-1 text-xs text-solid-fg hover:bg-red-800"
             >
               Try again
             </button>

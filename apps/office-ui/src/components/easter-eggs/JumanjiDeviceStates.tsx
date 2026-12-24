@@ -30,12 +30,12 @@ function Cell({
           : 'border-slate-300 bg-slate-100 text-slate-700'
       }`}
     >
-      <div className="text-[10px] uppercase tracking-widest opacity-60">
+      <div className="text-[10px] uppercase tracking-widest">
         {state}
         {reducedMotion ? ' · reduced-motion' : ''}
       </div>
       <JumanjiDeviceArt state={state} reducedMotion={reducedMotion} tickFrame={3} />
-      <div className="text-[10px] opacity-60">{bg} bg</div>
+      <div className="text-[10px]">{bg} bg</div>
     </div>
   );
 }

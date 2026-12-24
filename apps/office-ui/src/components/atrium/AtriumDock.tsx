@@ -27,21 +27,18 @@ import {
 import { useAtriumStore } from '@/stores/atrium-windows';
 import { useIsMadfamAdmin } from '@/hooks/useIsMadfamAdmin';
 
-const TIER_COLORS: Record<PlatformTier, { bg: string; ring: string; text: string }> = {
+const TIER_COLORS: Record<PlatformTier, { bg: string; ring: string }> = {
   'self-serve': {
-    bg: 'bg-emerald-600',
+    bg: 'bg-emerald-700',
     ring: 'ring-emerald-400',
-    text: 'text-emerald-50',
   },
   platform: {
     bg: 'bg-violet-600',
     ring: 'ring-violet-400',
-    text: 'text-violet-50',
   },
   'ecosystem-service': {
-    bg: 'bg-sky-600',
+    bg: 'bg-sky-700',
     ring: 'ring-sky-400',
-    text: 'text-sky-50',
   },
 };
 
@@ -118,12 +115,12 @@ export function AtriumDock({ className = '' }: AtriumDockProps) {
               className={`flex h-10 w-10 items-center justify-center rounded font-mono text-sm font-bold transition ${
                 disabled
                   ? 'cursor-not-allowed bg-slate-800 text-slate-600 opacity-50'
-                  : `${colors.bg} ${colors.text} hover:scale-105 hover:brightness-110 active:scale-95`
+                  : `${colors.bg} text-solid-fg hover:scale-105 hover:brightness-110 active:scale-95`
               } ${
                 isFocused
                   ? `ring-2 ring-offset-1 ring-offset-slate-900 ${colors.ring}`
                   : ''
-              } ${isOpen && !isFocused ? 'opacity-80' : ''} focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300`}
+              } ${isOpen && !isFocused ? 'brightness-90' : ''} focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300`}
             >
               {entry.displayName.charAt(0).toUpperCase()}
             </button>

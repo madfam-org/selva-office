@@ -16,7 +16,10 @@ export const metadata = {
 
 export default function JumanjiComingSoon() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#0e1f15] p-8 text-emerald-200">
+    <main
+      data-theme="night"
+      className="flex min-h-screen items-center justify-center bg-[#0e1f15] p-8 text-emerald-200"
+    >
       <div className="max-w-lg space-y-6 rounded-md border border-emerald-700/60 bg-[#0a1810] p-8 shadow-[0_0_60px_rgba(95,196,138,0.25)]">
         <h1 className="pixel-text text-base text-emerald-300">
           The dice rolled. The path is being cleared.

@@ -146,7 +146,7 @@ export function AdminPanel({ isOpen, onClose, isAdmin }: AdminPanelProps) {
                 <button
                   onClick={() => handleKick(u.session_id)}
                   disabled={loading}
-                  className="pxa-btn touch-target text-retro-xs px-2 py-0.5 bg-red-900/50 hover:bg-red-800/50"
+                  className="pxa-btn touch-target text-retro-xs px-2 py-0.5 bg-red-900/50 hover:bg-red-900/80"
                   aria-label={`Kick ${u.name}`}
                 >
                   Kick

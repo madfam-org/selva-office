@@ -151,7 +151,7 @@ export function PreJoinScreen({
               className={`rounded-lg px-3 py-2 text-sm transition-colors ${
                 micOn
                   ? 'bg-accent text-accent-fg'
-                  : 'bg-[rgb(45_45_45)] text-[rgb(230_80_80)]'
+                  : 'bg-[rgb(45_45_45)] text-[rgb(248_113_113)]'
               }`}
             >
               {micOn ? '🎙️' : '🔇'}
@@ -164,7 +164,7 @@ export function PreJoinScreen({
               className={`rounded-lg px-3 py-2 text-sm transition-colors ${
                 camOn
                   ? 'bg-accent text-accent-fg'
-                  : 'bg-[rgb(45_45_45)] text-[rgb(230_80_80)]'
+                  : 'bg-[rgb(45_45_45)] text-[rgb(248_113_113)]'
               }`}
             >
               {camOn ? '📹' : '🚫'}
