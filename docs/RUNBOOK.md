@@ -87,7 +87,7 @@ Selva Office runs six application services backed by PostgreSQL and Redis.
 
 Tasks flow through the system as follows:
 
-1. User dispatches a task via the UI, GitHub webhook, or Enclii deployment webhook triggers one
+1. User dispatches a task via the UI or the API
 2. nexus-api creates a `SwarmTask` row in PostgreSQL (status: `queued`) and publishes to `selva:task-stream` (Redis Streams)
 3. A worker reads from the consumer group, PATCHes the task to `running`, and executes the LangGraph agent graph
 4. For coding tasks: `plan()` creates a git worktree, `implement()` writes files (after permission check), `test()` runs pytest, `review()` self-reviews changes
@@ -987,9 +987,7 @@ Key environment variables referenced in this runbook. Secrets are stored in the
 | `HEARTBEAT_CRON` | gateway | Cron schedule for heartbeat ticks (default: `*/30 * * * *`) |
 | `SECRET_KEY` | nexus-api, workers | Application secret for token signing |
 | `JANUA_ISSUER_URL` | nexus-api, office-ui | Janua authentication issuer URL |
-| `GITHUB_WEBHOOK_SECRET` | nexus-api | HMAC key for verifying GitHub webhook signatures |
 | `GITHUB_TOKEN` | workers | PAT for git push credential helper and PR creation via `gh` CLI |
-| `ENCLII_WEBHOOK_SECRET` | nexus-api | Bearer token for verifying Enclii deployment webhooks |
 | `ENCLII_API_URL` | workers | Base URL of the Enclii deployment API |
 | `ENCLII_DEPLOY_TOKEN` | workers | Bearer token for authenticating with Enclii deploy API |
 | `PORKBUN_API_KEY` | workers | Porkbun registrar API key used by Selva DNS tools for domain inventory and nameserver operations |

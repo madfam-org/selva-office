@@ -4,7 +4,6 @@ import hmac
 import pytest
 from fastapi.testclient import TestClient
 
-from nexus_api.config import get_settings
 from nexus_api.main import app
 
 client = TestClient(app)
@@ -39,14 +38,11 @@ def test_get_acp_payload():
 
 
 def test_qa_oracle_webhook_hmac():
-    settings = get_settings()
-    settings.enclii_webhook_secret = "test_secret_key"
-
     payload = b'{"run_id": "test_run", "status": "success", "logs": "All tests passed"}'
 
     # Valid Signature
     valid_mac = hmac.new(
-        settings.enclii_webhook_secret.encode(),
+        b"test_secret_key",
         payload,
         hashlib.sha256,
     ).hexdigest()
