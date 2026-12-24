@@ -6,6 +6,7 @@ import { PostHogPageViews } from '@/components/PostHogPageViews';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 import { EcosystemBannerClient } from '@/components/EcosystemBannerClient';
 import { ThemeProvider } from '@/components/ThemeProvider';
+import { buildPreviewCard } from '@/lib/seo/preview-card';
 import { THEME_INIT_SCRIPT } from '@/lib/theme-init';
 import './globals.css';
 
@@ -21,6 +22,8 @@ const pressStart2P = Press_Start_2P({
   display: 'swap',
 });
 
+const previewCard = buildPreviewCard();
+
 export const metadata: Metadata = {
   title: {
     default: 'Selva — AI Workforce',
@@ -29,7 +32,9 @@ export const metadata: Metadata = {
   description: 'Your AI workforce, alive in a virtual office. 10 specialized agents building, researching, and deploying under your control.',
   openGraph: {
     siteName: 'Selva by MADFAM',
+    images: previewCard.openGraphImages,
   },
+  twitter: previewCard.twitter,
 };
 
 export default function RootLayout({
