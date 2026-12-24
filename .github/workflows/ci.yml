@@ -421,24 +421,11 @@ jobs:
             packages/inference/tests/test_router_budget_gate.py \
             packages/memory/tests/test_memory.py \
             apps/workers/tests/test_campaign_graph.py \
-            apps/nexus-api/tests/test_routers.py::TestCreateApproval::test_approval_response_includes_agent_name \
             -q
         env:
           ENVIRONMENT: development
           DATABASE_URL: postgresql+asyncpg://selva:selva@localhost:5432/selva
           REDIS_URL: redis://localhost:6379
-
-      # The grant meter's cold-start seed must see every org's ledger rows
-      # under the strict, FORCEd RLS of migration 0028 (and fail closed when it
-      # cannot). Runs against this job's throwaway Postgres: the test creates
-      # and drops its own schema and non-bypass login role.
-      - name: Grant meter ledger seed under FORCEd RLS (real Postgres)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_provider_grants_ledger_seed.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
 
       - name: Financial evidence and fiscal execution containment
         run: |
@@ -508,149 +495,14 @@ jobs:
         env:
           ENVIRONMENT: development
 
-      # Tickets for live connections: single use, one channel, short life, and
-      # the holder's own organization on both WebSockets.
-      - name: Realtime tickets (approvals and events sockets)
-        timeout-minutes: 3
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_realtime_tickets.py -q
-        env:
-          ENVIRONMENT: development
-
-      # Fails when a route is added without a sign-in check, and when a webhook
-      # with no secret set accepts a stranger.
-      - name: Open routes, webhooks and playbook access
-        run: |
-          cd apps/nexus-api
-          uv run pytest \
-            tests/test_open_routes.py \
-            tests/test_playbooks.py \
-            tests/test_crm_webhooks.py \
-            tests/test_attribution.py \
-            tests/test_dlq_stats.py \
-            tests/test_gateway_webhook_fail_closed.py \
-            tests/test_gateway_webhook_remaining_hardened.py \
-            -q
-        env:
-          ENVIRONMENT: development
-
-      # /api/v1/evals: owner-only, org-isolated, blind until ruled,
-      # append-only rulings. Runs on the suite's in-memory SQLite fixtures;
-      # the platform-administrator case also runs against this job's
-      # throwaway Postgres under FORCEd RLS (own schema and login role, dropped).
-      - name: Evals API (owner-only + org isolation)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_evals_api.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # A column renamed in an already-applied migration left older databases
-      # on the old name; 0044 renames it there and is a no-op elsewhere.
-      - name: Tenant config column migration (0044)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_migration_0044_tenant_config_column.py -q
-        env:
-          ENVIRONMENT: development
-
-      # No migration created `schedules`, so the worker's materializer failed on
-      # every tick; 0045 creates it and 0047 adds the organization and the
-      # approval. The HTTP cases cover who may create, approve and cancel. The
-      # Postgres cases run the migrations, the API and the worker's own jobs
-      # against one database (own schemas and login role, dropped).
-      - name: Recurring schedules (migrations 0045 and 0047, API rules, worker)
+      # The cron parser, and the executor against the parameters the real posting
+      # tools declare. The API and migration side runs in test-nexus-api.
+      - name: Recurring schedules (cron parser, worker executor)
         run: |
           uv run pytest packages/workflows/tests/test_cron.py -q
-          cd apps/nexus-api
-          uv run pytest \
-            tests/test_migration_0045_schedules.py \
-            tests/test_schedules_api.py \
-            tests/test_schedules_social_post.py \
-            tests/test_schedules_worker_postgres.py \
-            tests/test_scheduled_actions_router.py \
-            -q
-          # The executor against the parameters the real posting tools declare.
-          cd ../workers
-          uv run pytest tests/test_social_post_executor.py -q
+          (cd apps/workers && uv run pytest tests/test_social_post_executor.py -q)
         env:
           ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # No migration created `command_approval_requests` (0046 does), and the
-      # hitl_* models wrote enum names where Postgres holds the values. SQLite
-      # accepts both, so these write through the app on a real Postgres (own
-      # schema and login role, dropped).
-      - name: Command approvals table migration (0046) + HITL enum writes
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_migration_0046_command_approval_requests.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # Approving or denying a command and posting a decision each write rows of
-      # an organization the caller's token does not name; the strict, FORCEd RLS
-      # of migration 0028 refuses those on the request's own session. SQLite has
-      # no RLS, so these drive the routes on a real Postgres (own schema and
-      # login role, dropped).
-      - name: Approve, deny and decision writes under FORCEd RLS (real Postgres)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_approval_writes_under_rls.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # A change and its activity event must be one commit: the organization RLS
-      # checks is set for one transaction, so an event written after the commit
-      # is refused. SQLite has no RLS, so these drive the routes on a real
-      # Postgres (own schema and login role, dropped).
-      - name: Activity events saved with their change under FORCEd RLS (real Postgres)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_event_writes_under_rls.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # A task whose Redis publish failed must reach the workers later, once.
-      # The worker's connection names no organization, so RLS hides the task
-      # from it. SQLite has no RLS, so these run the API and the worker on a
-      # real Postgres (own schema and login role, dropped).
-      - name: Tasks saved while Redis is down are recovered under FORCEd RLS (real Postgres)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_task_recovery_under_rls.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # Every model table, column and native enum must exist after
-      # `alembic upgrade head` on an empty database (own database, dropped).
-      # `alembic` also has to wait for a database that refuses it at first.
-      - name: Migrations build the schema the models expect
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_schema_matches_models.py tests/test_migration_wait.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
-
-      # Read-only platform reads (/metrics DB gauges, queue-stats in-flight
-      # count) must see every org's rows under the strict, FORCEd RLS of
-      # migration 0028 through the 'platform' marker, not admin_session().
-      # Runs against this job's throwaway Postgres: the test creates and drops
-      # its own schema and non-bypass login role.
-      - name: Platform-marker reads under FORCEd RLS (real Postgres)
-        run: |
-          cd apps/nexus-api
-          uv run pytest tests/test_platform_rls_reads.py -q
-        env:
-          ENVIRONMENT: development
-          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
 
       - name: Upload coverage
         if: always()
@@ -658,6 +510,76 @@ jobs:
         with:
           name: coverage-report
           path: coverage.xml
+
+  # Every file under apps/nexus-api/tests, split over parallel parts. A new test
+  # file needs no change here: the sorted file list is dealt out in turn, so each
+  # file runs in exactly one part. To add a part, add a number to the matrix.
+  test-nexus-api:
+    name: Test nexus-api (part ${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    needs: lint-py
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    services:
+      # SQLite, the suite's default, has no row-level security, no enums and no
+      # migrations. The tests that need them use this throwaway server: each
+      # creates and drops its own database or schema and login role.
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: selva
+          POSTGRES_PASSWORD: selva
+          POSTGRES_DB: selva
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U selva -d selva"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --health-start-period 30s
+      # No `credentials:`, for the reason given in test-py.
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --health-start-period 10s
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run this part of the suite
+        working-directory: apps/nexus-api
+        run: |
+          mapfile -t files < <(
+            find tests -name 'test_*.py' | LC_ALL=C sort |
+              awk -v parts="$PARTS" -v part="$PART" 'NR % parts == part'
+          )
+          echo "${#files[@]} test files in this part"
+          test "${#files[@]}" -gt 0
+          uv run pytest "${files[@]}" -q -rfEs --durations=10
+        env:
+          PART: ${{ strategy.job-index }}
+          PARTS: ${{ strategy.job-total }}
+          ENVIRONMENT: development
+          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
 
   critical-path-coverage:
     name: Critical Path Coverage Gate
@@ -841,7 +763,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
-    needs: [test-ts, test-py, typecheck-py]
+    needs: [test-ts, test-py, test-nexus-api, typecheck-py]
     steps:
       - uses: actions/checkout@v4
 

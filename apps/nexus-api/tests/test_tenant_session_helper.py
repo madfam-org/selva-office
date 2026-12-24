@@ -18,9 +18,14 @@ What we pin here:
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+import nexus_api
+
+_PACKAGE = Path(nexus_api.__file__).parent
 
 
 class TestTenantSessionContract:
@@ -202,18 +207,14 @@ class TestMigratedCallSitesImportTenantSession:
     """
 
     def test_audit_middleware_uses_tenant_session(self) -> None:
-        from pathlib import Path
-
-        src = Path("apps/nexus-api/nexus_api/middleware/audit.py").read_text()
+        src = (_PACKAGE / "middleware/audit.py").read_text()
         assert "tenant_session" in src, (
             "audit middleware reverted to async_session_factory — "
             "see RLS_PHASE_1_5_AUDIT.md §2.E"
         )
 
     def test_a2a_dispatch_uses_tenant_session(self) -> None:
-        from pathlib import Path
-
-        src = Path("apps/nexus-api/nexus_api/main.py").read_text()
+        src = (_PACKAGE / "main.py").read_text()
         # Both _dispatch_a2a_task and _get_a2a_task_status must use it.
         assert src.count("tenant_session(org_id=\"a2a-external\")") >= 2, (
             "A2A bridge helpers reverted to async_session_factory — "
@@ -221,18 +222,14 @@ class TestMigratedCallSitesImportTenantSession:
         )
 
     def test_approvals_ws_initial_batch_uses_tenant_session(self) -> None:
-        from pathlib import Path
-
-        src = Path("apps/nexus-api/nexus_api/routers/approvals.py").read_text()
+        src = (_PACKAGE / "routers/approvals.py").read_text()
         assert "tenant_session" in src, (
             "approvals router reverted to async_session_factory — "
             "see RLS_PHASE_1_5_AUDIT.md §2.E"
         )
 
     def test_events_ws_initial_batch_uses_tenant_session(self) -> None:
-        from pathlib import Path
-
-        src = Path("apps/nexus-api/nexus_api/routers/events.py").read_text()
+        src = (_PACKAGE / "routers/events.py").read_text()
         assert "tenant_session" in src, (
             "events router reverted to async_session_factory — "
             "see RLS_PHASE_1_5_AUDIT.md §2.E"

@@ -6,7 +6,7 @@ so under migration 0028 it sees no ``swarm_tasks`` row unless it sets one; the
 message table has no policy. SQLite has no row security, so these run the API
 and the worker's own function on a real Postgres as a plain role that owns the
 tables. They run when ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway
-database reachable as a role that can create roles (CI's test-py job sets it),
+database reachable as a role that can create roles (CI's test-nexus-api job sets it),
 and create their own schema and login role and drop both.
 """
 

@@ -21,6 +21,15 @@ def _make_settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **defaults)  # type: ignore[call-arg]
 
 
+# Outside development the settings refuse the publicly known default secrets, so
+# a test about anything else has to bring its own.
+_OWN_SECRETS: dict[str, object] = {
+    "colyseus_secret": "own-colyseus-secret-for-tests",
+    "consent_ledger_signing_secret": "own-consent-secret-for-tests",
+    "worker_api_token": "own-worker-token-for-tests",
+}
+
+
 class TestDatabaseURLValidation:
     """DATABASE_URL must start with 'postgresql' or 'sqlite'."""
 
@@ -101,7 +110,7 @@ class TestDevAuthBypass:
     def test_warns_in_production(self) -> None:
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            _make_settings(dev_auth_bypass=True, environment="production")
+            _make_settings(dev_auth_bypass=True, environment="production", **_OWN_SECRETS)
         auth_warnings = [x for x in w if "DEV_AUTH_BYPASS" in str(x.message)]
         assert len(auth_warnings) == 1
         assert "security risk" in str(auth_warnings[0].message).lower()
@@ -109,43 +118,45 @@ class TestDevAuthBypass:
     def test_warns_in_staging(self) -> None:
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            _make_settings(dev_auth_bypass=True, environment="staging")
+            _make_settings(dev_auth_bypass=True, environment="staging", **_OWN_SECRETS)
         auth_warnings = [x for x in w if "DEV_AUTH_BYPASS" in str(x.message)]
         assert len(auth_warnings) == 1
 
 
 class TestColyseusSecret:
-    """COLYSEUS_SECRET default should warn in non-development environments."""
+    """The COLYSEUS_SECRET default is refused outside development."""
 
-    def test_no_warning_in_development(self) -> None:
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            _make_settings(
-                colyseus_secret="change-me-in-production",
-                environment="development",
-            )
-        secret_warnings = [x for x in w if "COLYSEUS_SECRET" in str(x.message)]
-        assert len(secret_warnings) == 0
+    _DEFAULT = "change-me-in-production"
 
-    def test_warns_in_production(self) -> None:
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            _make_settings(
-                colyseus_secret="change-me-in-production",
-                environment="production",
-            )
-        secret_warnings = [x for x in w if "COLYSEUS_SECRET" in str(x.message)]
-        assert len(secret_warnings) == 1
+    def test_default_accepted_in_development(self) -> None:
+        settings = _make_settings(colyseus_secret=self._DEFAULT, environment="development")
+        assert settings.colyseus_secret == self._DEFAULT
 
-    def test_no_warning_with_custom_secret(self) -> None:
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            _make_settings(
-                colyseus_secret="my-secure-random-secret",
-                environment="production",
-            )
-        secret_warnings = [x for x in w if "COLYSEUS_SECRET" in str(x.message)]
-        assert len(secret_warnings) == 0
+    @pytest.mark.parametrize("environment", ["staging", "production"])
+    def test_default_refused_elsewhere(self, environment: str) -> None:
+        secrets = {**_OWN_SECRETS, "colyseus_secret": self._DEFAULT}
+        with pytest.raises(ValueError, match="COLYSEUS_SECRET must be set"):
+            _make_settings(environment=environment, **secrets)
+
+    @pytest.mark.parametrize("environment", ["staging", "production"])
+    def test_own_secret_accepted(self, environment: str) -> None:
+        settings = _make_settings(environment=environment, **_OWN_SECRETS)
+        assert settings.colyseus_secret == _OWN_SECRETS["colyseus_secret"]
+
+
+class TestOtherDefaultSecrets:
+    """Production also refuses the other two publicly known defaults."""
+
+    @pytest.mark.parametrize(
+        ("field", "default"),
+        [
+            ("consent_ledger_signing_secret", "dev-default-CHANGE-ME"),
+            ("worker_api_token", "dev-bypass"),
+        ],
+    )
+    def test_default_refused_in_production(self, field: str, default: str) -> None:
+        with pytest.raises(ValueError, match=field.upper()):
+            _make_settings(environment="production", **{**_OWN_SECRETS, field: default})
 
 
 class TestDefaultSettingsValid:

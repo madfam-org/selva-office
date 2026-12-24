@@ -255,7 +255,6 @@ in PostgreSQL.
    - `database-url` -- PostgreSQL connection string
    - `redis-url` -- Redis connection string
    - `janua-issuer-url` -- Janua authentication issuer
-   - `github-webhook-secret` -- GitHub webhook HMAC key
 
 3. **Restore the database** from the most recent S3 backup:
 
@@ -316,7 +315,6 @@ in PostgreSQL.
    - Log into the office-ui through Janua
    - Confirm agents appear on the map
    - Dispatch a test task and verify it completes
-   - Verify GitHub webhook endpoint responds
 
 **Estimated Recovery Time**: 30-60 minutes.
 

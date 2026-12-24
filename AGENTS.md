@@ -1707,10 +1707,6 @@ skill composes these four tools into a pre-submission gate.
 - **Deployment graph**: `apps/workers/selva_workers/graphs/deployment.py`
   implements `validate → deploy_gate (interrupt) → deploy → monitor → END`.
   Uses `DeployTool` and `DeployStatusTool` from `packages/tools`.
-- **Enclii webhook**: `POST /api/v1/gateway/enclii` receives deployment events
-  from Enclii. Bearer token auth via `enclii_webhook_secret`. Maps
-  `deploy_failed`/`deploy_rollback` → `coding`, `deploy_succeeded` → `research`.
-  Creates SwarmTasks and enqueues to Redis.
 - **Task queue**: Redis Streams (`selva:task-stream`) with consumer groups
   (`selva-workers`).
   Dead letter queue at `selva:task-dlq` after 3 retries. Workers auto-claim
@@ -1741,10 +1737,6 @@ skill composes these four tools into a pre-submission gate.
 - The gateway `HeartbeatService` (cron-based, `apps/gateway/`) scrapes GitHub
   events and dispatches enemy waves via WebSocket to the approvals endpoint,
   which converts them into `SwarmTask` records enqueued on Redis.
-- **GitHub webhook endpoint**: `POST /api/v1/gateway/github` receives push-based
-  webhooks from GitHub (PR opened/synced, issues opened, CI failures). Verifies
-  `x-hub-signature-256` via `GITHUB_WEBHOOK_SECRET` env var. Maps events to
-  SwarmTasks and enqueues on Redis.
 - **Agent movement**: `AgentBehavior` (`apps/office-ui/src/game/AgentBehavior.ts`)
   drives agent patrol within department zones (idle), walk-to-review-station
   (waiting_approval), and freeze (working/error). 30px/s patrol, 60px/s to station.

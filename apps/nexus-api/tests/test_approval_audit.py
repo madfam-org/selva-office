@@ -14,6 +14,7 @@ def _make_approval_request(status="pending"):
     req = MagicMock()
     req.id = uuid.uuid4()
     req.agent_id = uuid.uuid4()
+    req.agent = None
     req.action_category = "git_push"
     req.action_type = "git_push"
     req.payload = {}

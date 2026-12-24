@@ -8,6 +8,12 @@ from fastapi.testclient import TestClient
 from nexus_api.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def _development_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``Settings()`` defaults to production, which refuses the default secrets."""
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+
 def test_public_app_url_prefers_public_app_url_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PUBLIC_APP_URL", "https://app.selva.town")
     monkeypatch.setenv("CORS_ORIGINS", "https://admin.selva.town,https://api.selva.town")

@@ -91,9 +91,9 @@ No competitor has: a 10-agent AI workforce, autonomous task dispatch via CRM-dri
 | API / SDK | ✅ (MCP) | ✅ | ✅ | ✅ **(Python SDK + CLI + OpenAPI)** |
 | SSO (OIDC) | ✅ | ✅ | ⚠️ | ✅ **(Janua SSO, own IdP)** |
 | SCIM provisioning | ✅ | ⚠️ | ✅ | ⚠️ (roadmap) |
-| GitHub integration | ✅ (PR on map) | ❌ | ❌ | ✅ **(webhook dispatch, auto-PR)** |
+| GitHub integration | ✅ (PR on map) | ❌ | ❌ | ✅ **(auto-PR)** |
 | Calendar integration | ✅ | ✅ | ❌ | ✅ (Google + Microsoft) |
-| Webhook ecosystem | ⚠️ | ❌ | ❌ | ✅ **(GitHub, CRM, billing, Enclii, infra)** |
+| Webhook ecosystem | ⚠️ | ❌ | ❌ | ✅ **(CRM, billing, infra)** |
 | Multi-tenant RLS | ❌ | ❌ | ❌ | ✅ **(PostgreSQL RLS by org_id)** |
 
 ### 5. ECOSYSTEM INTEGRATION (Selva-Exclusive)

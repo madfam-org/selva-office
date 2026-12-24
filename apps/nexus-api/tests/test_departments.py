@@ -15,7 +15,7 @@ class TestListDepartments:
     ) -> None:
         resp = await client.get("/api/v1/departments/", headers=auth_headers)
         assert resp.status_code == 200
-        assert resp.json() == []
+        assert resp.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
     async def test_list_after_create(
         self, client: httpx.AsyncClient, auth_headers: dict[str, str]
@@ -28,8 +28,8 @@ class TestListDepartments:
         resp = await client.get("/api/v1/departments/", headers=auth_headers)
         assert resp.status_code == 200
         data = resp.json()
-        assert len(data) == 1
-        assert data[0]["slug"] == "eng"
+        assert data["total"] == 1
+        assert [d["slug"] for d in data["items"]] == ["eng"]
 
 
 @pytest.mark.asyncio

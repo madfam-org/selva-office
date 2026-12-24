@@ -11,11 +11,9 @@ These tests pin the contract so:
 - The variable is empty-string (the documented permissive escape hatch)
   when no org context is set — Alembic migrations / healthchecks /
   unauthenticated paths must continue to work.
-- The migration's tenant-table list stays in sync with models that
-  declare ``org_id``.
 
-Real RLS-policy enforcement requires Postgres in CI and is verified by
-``test_rls_postgres_isolation.py`` (skipped when DATABASE_URL is sqlite).
+That every table with an ``org_id`` column has a policy is checked on a
+migrated Postgres by ``test_schema_matches_models.py``.
 """
 
 from __future__ import annotations
@@ -24,7 +22,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from nexus_api import database
 from nexus_api.database import _set_session_org_id
 from nexus_api.middleware.security import org_id_var
 
@@ -102,59 +99,3 @@ class TestSetSessionOrgIdPostgres:
         # tenant-context value, not the escape-hatch case. Test it
         # passes through.
         assert params == {"org_id": "default"}
-
-
-# ---------------------------------------------------------------------------
-# Migration / model coherence
-# ---------------------------------------------------------------------------
-
-
-class TestMigrationTableList:
-    """The migration's _TENANT_TABLES MUST match every model with org_id.
-
-    Catches the case where a future model adds an org_id column but
-    forgets to add the table to migration 0025's _TENANT_TABLES list,
-    silently leaving the new table without RLS.
-    """
-
-    def test_every_org_scoped_model_is_in_migration(self) -> None:
-        """Every model with an org_id column appears in _TENANT_TABLES."""
-        # Import the migration module dynamically (its filename starts
-        # with a digit so it can't be a normal import).
-        import importlib.util
-        from pathlib import Path
-
-        migration_path = (
-            Path(database.__file__).parent.parent
-            / "alembic"
-            / "versions"
-            / "0025_enable_rls_tenant_tables.py"
-        )
-        spec = importlib.util.spec_from_file_location("migration_0025", migration_path)
-        assert spec is not None and spec.loader is not None
-        migration = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(migration)
-        tenant_tables = set(migration._TENANT_TABLES)
-
-        # Walk the models module for every Mapper with an org_id attribute.
-        from nexus_api import models
-
-        org_scoped_tables: set[str] = set()
-        for attr in dir(models):
-            cls = getattr(models, attr)
-            if (
-                isinstance(cls, type)
-                and hasattr(cls, "__tablename__")
-                and hasattr(cls, "__table__")
-                and "org_id" in cls.__table__.columns  # type: ignore[attr-defined]
-            ):
-                org_scoped_tables.add(cls.__tablename__)
-
-        # Every org-scoped table MUST be in the migration. Extra tables in
-        # the migration that aren't in models are fine — they may be from
-        # legacy schemas — but missing ones are a bug.
-        missing = org_scoped_tables - tenant_tables
-        assert not missing, (
-            f"Models {sorted(missing)} have an org_id column but are not in "
-            f"migration 0025's _TENANT_TABLES list — RLS won't apply to them."
-        )

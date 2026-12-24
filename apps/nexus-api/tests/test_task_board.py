@@ -14,6 +14,9 @@ from nexus_api.models import Agent, SwarmTask, TaskEvent
 DEV_ORG = "dev-org"
 OTHER_ORG = "other-org"
 
+# Work-management states of a card. The runtime status is a separate field.
+BOARD_COLUMNS = ("todo", "in_progress", "review", "done", "blocked")
+
 
 async def _seed_agent(db_session, *, name: str = "Coder-Alpha", org_id: str = DEV_ORG) -> Agent:
     """Insert an agent and return it with a refreshed id."""
@@ -30,6 +33,7 @@ async def _seed_task(
     description: str = "Task",
     graph_type: str = "coding",
     status: str = "queued",
+    kanban_status: str = "todo",
     org_id: str = DEV_ORG,
     assigned_agent_ids: list[str] | None = None,
     created_at: datetime | None = None,
@@ -41,6 +45,7 @@ async def _seed_task(
         description=description,
         graph_type=graph_type,
         status=status,
+        kanban_status=kanban_status,
         org_id=org_id,
         assigned_agent_ids=assigned_agent_ids or [],
     )
@@ -87,24 +92,24 @@ class TestTaskBoard:
         client: httpx.AsyncClient,
         auth_headers: dict[str, str],
     ) -> None:
-        """Empty board returns 200 with all four columns and zero totals."""
+        """Empty board returns 200 with all five columns and zero totals."""
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
 
         assert resp.status_code == 200
         body = resp.json()
-        assert "columns" in body
-        assert "totals" in body
+        assert body["columns"] == dict.fromkeys(BOARD_COLUMNS, [])
+        assert body["totals"] == dict.fromkeys(BOARD_COLUMNS, 0)
 
-    async def test_response_has_four_status_columns(
+    async def test_response_has_the_five_board_columns(
         self,
         client: httpx.AsyncClient,
         auth_headers: dict[str, str],
     ) -> None:
-        """The board always has queued, running, completed, and failed columns."""
+        """The board always has every work-management column, empty or not."""
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
 
         columns = resp.json()["columns"]
-        assert set(columns.keys()) == {"queued", "running", "completed", "failed"}
+        assert set(columns.keys()) == set(BOARD_COLUMNS)
 
     async def test_task_board_item_has_required_fields(
         self,
@@ -113,12 +118,17 @@ class TestTaskBoard:
         db_session,
     ) -> None:
         """Each item in a column contains all TaskBoardItem fields."""
-        await _seed_task(db_session, description="Field check", status="running")
+        await _seed_task(
+            db_session,
+            description="Field check",
+            status="running",
+            kanban_status="in_progress",
+        )
         await db_session.commit()
 
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
 
-        items = resp.json()["columns"]["running"]
+        items = resp.json()["columns"]["in_progress"]
         assert len(items) == 1
         item = items[0]
 
@@ -127,6 +137,7 @@ class TestTaskBoard:
             "description",
             "graph_type",
             "status",
+            "kanban_status",
             "agent_names",
             "created_at",
             "started_at",
@@ -147,13 +158,16 @@ class TestTaskBoard:
         db_session,
     ) -> None:
         """The totals dict mirrors the length of each column list."""
-        await _seed_task(db_session, description="Q1", status="queued")
-        await _seed_task(db_session, description="Q2", status="pending")
-        await _seed_task(db_session, description="R1", status="running")
-        await _seed_task(db_session, description="C1", status="completed")
-        await _seed_task(db_session, description="C2", status="completed")
-        await _seed_task(db_session, description="F1", status="failed")
-        await _seed_task(db_session, description="F2", status="cancelled")
+        for description, kanban_status in (
+            ("T1", "todo"),
+            ("T2", "todo"),
+            ("P1", "in_progress"),
+            ("R1", "review"),
+            ("D1", "done"),
+            ("D2", "done"),
+            ("B1", "blocked"),
+        ):
+            await _seed_task(db_session, description=description, kanban_status=kanban_status)
         await db_session.commit()
 
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
@@ -164,11 +178,45 @@ class TestTaskBoard:
                 f"totals[{col_name}]={body['totals'][col_name]} != len(items)={len(items)}"
             )
 
-        # Verify the mapped counts: pending maps to queued, cancelled maps to failed.
-        assert body["totals"]["queued"] == 2
-        assert body["totals"]["running"] == 1
-        assert body["totals"]["completed"] == 2
-        assert body["totals"]["failed"] == 2
+        assert body["totals"] == {
+            "todo": 2,
+            "in_progress": 1,
+            "review": 1,
+            "done": 2,
+            "blocked": 1,
+        }
+
+    @pytest.mark.parametrize(
+        ("runtime_status", "column"),
+        [
+            ("running", "in_progress"),
+            ("completed", "done"),
+            ("failed", "blocked"),
+            ("cancelled", "blocked"),
+        ],
+    )
+    async def test_runtime_status_decides_the_column(
+        self,
+        client: httpx.AsyncClient,
+        auth_headers: dict[str, str],
+        db_session,
+        runtime_status: str,
+        column: str,
+    ) -> None:
+        """A worker reporting a status moves the card out of the column it was in."""
+        task = await _seed_task(db_session, kanban_status="review")
+        await db_session.commit()
+
+        resp = await client.patch(
+            f"/api/v1/swarms/tasks/{task.id}",
+            json={"status": runtime_status},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+        resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
+        columns = resp.json()["columns"]
+        assert [name for name, items in columns.items() if items] == [column]
 
     async def test_agent_names_resolved_from_ids(
         self,
@@ -181,14 +229,14 @@ class TestTaskBoard:
         await _seed_task(
             db_session,
             description="Named task",
-            status="running",
+            kanban_status="in_progress",
             assigned_agent_ids=[str(agent.id)],
         )
         await db_session.commit()
 
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
 
-        items = resp.json()["columns"]["running"]
+        items = resp.json()["columns"]["in_progress"]
         assert len(items) == 1
         assert "Coder-Alpha" in items[0]["agent_names"]
 
@@ -199,14 +247,14 @@ class TestTaskBoard:
         db_session,
     ) -> None:
         """TaskEvent aggregates (duration_ms, total_tokens, event_count) appear on items."""
-        task = await _seed_task(db_session, description="Evented task", status="completed")
+        task = await _seed_task(db_session, description="Evented task", kanban_status="done")
         await _seed_event(db_session, task_id=task.id, duration_ms=200, token_count=100)
         await _seed_event(db_session, task_id=task.id, duration_ms=300, token_count=150)
         await db_session.commit()
 
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
 
-        items = resp.json()["columns"]["completed"]
+        items = resp.json()["columns"]["done"]
         assert len(items) == 1
         item = items[0]
 
@@ -244,7 +292,7 @@ class TestTaskBoard:
 
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
 
-        items = resp.json()["columns"]["queued"]
+        items = resp.json()["columns"]["todo"]
         descriptions = [item["description"] for item in items]
         assert descriptions == ["New task", "Mid task", "Old task"]
 
@@ -255,8 +303,8 @@ class TestTaskBoard:
         db_session,
     ) -> None:
         """Tasks from a different org_id are invisible to the current tenant."""
-        await _seed_task(db_session, description="My task", status="running", org_id=DEV_ORG)
-        await _seed_task(db_session, description="Their task", status="running", org_id=OTHER_ORG)
+        await _seed_task(db_session, description="My task", org_id=DEV_ORG)
+        await _seed_task(db_session, description="Their task", org_id=OTHER_ORG)
         await db_session.commit()
 
         resp = await client.get("/api/v1/swarms/tasks/board", headers=auth_headers)
@@ -269,4 +317,4 @@ class TestTaskBoard:
 
         assert "My task" in all_descriptions
         assert "Their task" not in all_descriptions
-        assert body["totals"]["running"] == 1
+        assert body["totals"]["todo"] == 1

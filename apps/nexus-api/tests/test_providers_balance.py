@@ -82,7 +82,7 @@ class TestGetProviderBalances:
             },
         }
         mock_pool = MagicMock()
-        mock_pool.get = AsyncMock(return_value=json.dumps(cached))
+        mock_pool.execute_with_retry = AsyncMock(return_value=json.dumps(cached))
 
         with patch("nexus_api.routers.providers.get_redis_pool", return_value=mock_pool):
             resp = await client.get("/api/v1/providers/balance", headers=auth_headers)
@@ -95,7 +95,7 @@ class TestGetProviderBalances:
         assert data["openai"]["alert"] == "low"
         assert data["deepinfra"]["alert"] == "critical"
         # Redis was queried with the canonical key
-        mock_pool.get.assert_awaited_once_with(REDIS_BALANCE_KEY)
+        mock_pool.execute_with_retry.assert_awaited_once_with("get", REDIS_BALANCE_KEY)
 
     async def test_empty_cache_returns_unknown_per_provider(
         self, client: httpx.AsyncClient, auth_headers: dict[str, str]
@@ -103,7 +103,7 @@ class TestGetProviderBalances:
         """No cache entry → every provider reports source='unknown' +
         alert='critical' (never 5xx — surface the missing signal)."""
         mock_pool = MagicMock()
-        mock_pool.get = AsyncMock(return_value=None)
+        mock_pool.execute_with_retry = AsyncMock(return_value=None)
 
         with patch("nexus_api.routers.providers.get_redis_pool", return_value=mock_pool):
             resp = await client.get("/api/v1/providers/balance", headers=auth_headers)
@@ -122,7 +122,7 @@ class TestGetProviderBalances:
         """Redis pool raises → route returns 200 with unknown entries.
         Surfacing the absent signal beats hiding it behind a 5xx."""
         mock_pool = MagicMock()
-        mock_pool.get = AsyncMock(side_effect=ConnectionError("redis down"))
+        mock_pool.execute_with_retry = AsyncMock(side_effect=ConnectionError("redis down"))
 
         with patch("nexus_api.routers.providers.get_redis_pool", return_value=mock_pool):
             resp = await client.get("/api/v1/providers/balance", headers=auth_headers)
@@ -147,7 +147,7 @@ class TestGetProviderBalances:
             }
         }
         mock_pool = MagicMock()
-        mock_pool.get = AsyncMock(return_value=json.dumps(cached))
+        mock_pool.execute_with_retry = AsyncMock(return_value=json.dumps(cached))
 
         with patch("nexus_api.routers.providers.get_redis_pool", return_value=mock_pool):
             resp = await client.get("/api/v1/providers/balance", headers=auth_headers)
@@ -180,7 +180,7 @@ class TestProviderBalanceAuth:
         app.dependency_overrides[get_current_user] = _viewer_only
         try:
             mock_pool = MagicMock()
-            mock_pool.get = AsyncMock(return_value=None)
+            mock_pool.execute_with_retry = AsyncMock(return_value=None)
             with patch("nexus_api.routers.providers.get_redis_pool", return_value=mock_pool):
                 resp = await client.get(
                     "/api/v1/providers/balance",

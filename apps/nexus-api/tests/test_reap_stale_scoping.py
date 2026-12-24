@@ -12,10 +12,11 @@ Pre-fix behaviour (the bug from ``docs/RLS_PHASE_1_5_AUDIT.md`` §2.C):
 Post-fix behaviour pinned by these tests:
     1. Anonymous (no Bearer header) returns 401/403 from the router-level
        ``Depends(get_current_user)``.
-    2. Authenticated caller without ``service``/``worker``/``platform``/
-       ``admin`` role returns 403.
-    3. Authenticated caller WITH one of those roles succeeds and reaps
-       stale tasks across every tenant in one call.
+    2. Authenticated caller that is neither the service credential
+       (``service``/``worker``) nor a platform administrator returns 403.
+       Role names such as ``admin`` or ``platform`` do not count.
+    3. The service credential or a platform administrator succeeds and
+       reaps stale tasks across every tenant in one call.
     4. The endpoint opens an ``admin_session()`` (BYPASSRLS pool) instead
        of a regular tenant-scoped session. This is the Phase 1.5
        (migration 0028) replacement for the Phase 1
@@ -40,12 +41,15 @@ from nexus_api.main import app as _fastapi_app
 from nexus_api.models import SwarmTask
 
 
-def _user_with_roles(roles: list[str], org_id: str = "caller-org") -> dict[str, Any]:
+def _user_with_roles(
+    roles: list[str], org_id: str = "caller-org", *, is_admin: bool = False
+) -> dict[str, Any]:
     return {
         "sub": f"user-{uuid.uuid4().hex[:8]}",
         "roles": roles,
         "org_id": org_id,
         "email": "test@example.com",
+        "is_admin": is_admin,
     }
 
 
@@ -81,7 +85,7 @@ class TestReapStaleRoleGate:
     async def test_non_privileged_role_returns_403(
         self, client: httpx.AsyncClient, auth_headers: dict[str, str]
     ) -> None:
-        """A regular tactician without service/worker/platform/admin -> 403."""
+        """A regular tactician is neither service credential nor administrator."""
         try:
             _fastapi_app.dependency_overrides[get_current_user] = (
                 lambda: _user_with_roles(["tactician"])
@@ -128,14 +132,11 @@ class TestReapStaleRoleGate:
         finally:
             _fastapi_app.dependency_overrides.pop(get_current_user, None)
 
-    @pytest.mark.parametrize("role", ["service", "worker", "platform", "admin"])
-    async def test_privileged_role_allowed(
-        self,
-        client: httpx.AsyncClient,
-        auth_headers: dict[str, str],
-        role: str,
+    @pytest.mark.parametrize("role", ["admin", "platform"])
+    async def test_role_name_like_administrator_returns_403(
+        self, client: httpx.AsyncClient, auth_headers: dict[str, str], role: str
     ) -> None:
-        """Each of the four privileged roles in the allow-list passes the gate."""
+        """An organization's own ``admin`` cannot reap other organizations' tasks."""
         try:
             _fastapi_app.dependency_overrides[get_current_user] = (
                 lambda: _user_with_roles([role])
@@ -144,8 +145,33 @@ class TestReapStaleRoleGate:
             resp = await client.post(
                 "/api/v1/swarms/tasks/reap-stale", headers=auth_headers
             )
+            assert resp.status_code == 403
+        finally:
+            _fastapi_app.dependency_overrides.pop(get_current_user, None)
+
+    @pytest.mark.parametrize(
+        ("roles", "is_admin"),
+        [(["service"], False), (["worker"], False), (["member"], True)],
+        ids=["service", "worker", "platform-administrator"],
+    )
+    async def test_cross_tenant_operator_allowed(
+        self,
+        client: httpx.AsyncClient,
+        auth_headers: dict[str, str],
+        roles: list[str],
+        is_admin: bool,
+    ) -> None:
+        """The service credential and platform administrators pass the gate."""
+        try:
+            _fastapi_app.dependency_overrides[get_current_user] = (
+                lambda: _user_with_roles(roles, is_admin=is_admin)
+            )
+
+            resp = await client.post(
+                "/api/v1/swarms/tasks/reap-stale", headers=auth_headers
+            )
             assert resp.status_code == 200, (
-                f"Role '{role}' should be in the allow-list; got "
+                f"roles={roles} is_admin={is_admin} should be allowed; got "
                 f"{resp.status_code}: {resp.text}"
             )
             assert "reaped" in resp.json()

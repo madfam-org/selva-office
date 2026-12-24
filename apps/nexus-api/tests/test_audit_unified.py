@@ -172,9 +172,15 @@ async def _seed_all(db: AsyncSession, base_ts: datetime) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _override_user(roles: list[str], sub: str = "test-user") -> Any:
+def _override_user(roles: list[str], sub: str = "test-user", *, is_admin: bool = False) -> Any:
     async def _fake_user() -> dict[str, Any]:
-        return {"sub": sub, "roles": roles, "org_id": "default", "email": None}
+        return {
+            "sub": sub,
+            "roles": roles,
+            "org_id": "default",
+            "email": None,
+            "is_admin": is_admin,
+        }
 
     return _fake_user
 
@@ -338,13 +344,16 @@ async def test_unified_actor_filter(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["viewer", "admin"])
 async def test_unified_non_admin_is_forced_to_own_sub(
     client: httpx.AsyncClient,
     db_session: AsyncSession,
+    role: str,
 ) -> None:
-    """A non-admin caller can never see rows authored by a different sub.
+    """Only a platform administrator sees rows authored by a different sub.
 
-    Dev-auth-bypass returns the ``admin`` role, so we override the
+    ``admin`` is a role inside an organization, so it does not count.
+    Dev-auth-bypass is a platform administrator, so we override the
     ``get_current_user`` dependency here to simulate a plain user JWT.
     """
     base = datetime(2026, 4, 1, 12, 0, tzinfo=UTC)
@@ -353,7 +362,7 @@ async def test_unified_non_admin_is_forced_to_own_sub(
     await db_session.commit()
 
     _fastapi_app.dependency_overrides[get_current_user] = _override_user(
-        roles=["viewer"], sub="user-alice"
+        roles=[role], sub="user-alice"
     )
     try:
         # Even if Alice asks for Bob's rows, the server forces actor=alice.
@@ -370,18 +379,18 @@ async def test_unified_non_admin_is_forced_to_own_sub(
 
 
 @pytest.mark.asyncio
-async def test_unified_admin_sees_all_actors(
+async def test_unified_platform_admin_sees_all_actors(
     client: httpx.AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    """Admin callers can query across actors without restriction."""
+    """Platform administrators can query across actors without restriction."""
     base = datetime(2026, 4, 1, 12, 0, tzinfo=UTC)
     db_session.add(_secret_row(created_at=base, actor_user_sub="user-alice"))
     db_session.add(_github_row(created_at=base, actor_user_sub="user-bob"))
     await db_session.commit()
 
     _fastapi_app.dependency_overrides[get_current_user] = _override_user(
-        roles=["admin"], sub="admin-root"
+        roles=["member"], sub="admin-root", is_admin=True
     )
     try:
         resp = await client.get(

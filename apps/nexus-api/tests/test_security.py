@@ -129,14 +129,14 @@ class TestCSRF:
         assert resp.status_code != 403
 
     @pytest.mark.asyncio
-    async def test_webhook_exempt_from_csrf(self, client: httpx.AsyncClient) -> None:
-        """Gateway webhook endpoints are exempt from CSRF checks."""
-        resp = await client.post(
-            "/api/v1/gateway/github",
-            content=b'{"action": "opened"}',
-            headers={"X-GitHub-Event": "ping", "Content-Type": "application/json"},
-        )
-        assert resp.status_code != 403
+    async def test_webhook_exempt_from_csrf(self, override_get_db: None) -> None:
+        """A webhook POST with neither CSRF token nor Bearer reaches its handler."""
+        transport = httpx.ASGITransport(app=_fastapi_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as raw_client:
+            resp = await raw_client.post("/api/v1/gateway/telegram/webhook", json={})
+        # The handler's own answer while no Telegram secret is set.
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == "webhook endpoint not configured"
 
 
 # ---------------------------------------------------------------------------

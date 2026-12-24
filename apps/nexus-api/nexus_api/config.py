@@ -77,12 +77,6 @@ class Settings(BaseSettings):
     tulana_api_url: str = ""
     tulana_selva_webhook_secret: str = ""
 
-    # -- Gateway (GitHub webhooks) ---------------------------------------------
-    github_webhook_secret: str = ""
-
-    # -- Enclii (deployment webhooks) ------------------------------------------
-    enclii_webhook_secret: str = ""
-
     # -- Infra self-healing agent (RFC 0047) -----------------------------------
     # Bearer secret Alertmanager presents on POST
     # /api/v1/infra/autoheal/alertmanager. Empty -> the route answers 503.

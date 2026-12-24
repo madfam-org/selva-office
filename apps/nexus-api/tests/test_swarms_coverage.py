@@ -39,21 +39,6 @@ from nexus_api.routers.swarms import (
 )
 
 # ---------------------------------------------------------------------------
-# Reset module-level dispatch rate limiter between tests so we never spill
-# accumulated dispatches from one test class to the next.
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _reset_dispatch_limiter() -> None:
-    from nexus_api.routers import swarms as _swarms
-
-    _swarms._dispatch_limiter._messages.clear()
-
-
-
-
-# ---------------------------------------------------------------------------
 # DispatchRequest pydantic validation
 # ---------------------------------------------------------------------------
 
@@ -1083,14 +1068,11 @@ class TestEndpointsDirect:
         """
         from unittest.mock import MagicMock
 
-        # Reset rate limiter so we don't 429 from prior tests.
-        from nexus_api.routers import swarms as _swarms
         from nexus_api.routers.swarms import (
             DispatchRequest,
             dispatch_task,
         )
         from nexus_api.tenant import TenantContext
-        _swarms._dispatch_limiter._messages.clear()
 
         # Insert one idle agent so auto-assignment path runs.
         agent = Agent(name="DirBot", role="coder", status="idle", org_id="dev-org")
