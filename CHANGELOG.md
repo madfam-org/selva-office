@@ -115,6 +115,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every waiting post an approval state.
 
 ### Fixed
+- **Labels on solid accent buttons read in both themes** — `bg-indigo-600
+  text-white` in the office UI is the page ink on the green accent, 2.38:1 at
+  night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
+  the new alias `--accent-hover` (`accent-400` at night, `accent-700` by day), so
+  every solid accent button is at least 4.5:1 at rest and on hover. The pill
+  buttons no longer fade on hover, which took them to 4.24:1 by day.
+  `accent-contrast.test.ts` computes the ratios from `globals.css`.
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,
   account and destination as the worker sends them, and offers Approve and Deny

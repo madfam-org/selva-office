@@ -92,7 +92,7 @@ export default function DemoPage() {
 
         <button
           onClick={enterDemo}
-          className="retro-btn w-full rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
+          className="retro-btn w-full rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover"
         >
           Enter Demo
         </button>

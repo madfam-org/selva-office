@@ -253,7 +253,7 @@ export const DashboardPanel: FC<DashboardPanelProps> = ({
               {onNewTask && (
                 <button
                   onClick={onNewTask}
-                  className="touch-target rounded bg-indigo-600 px-2 py-1 font-mono text-[8px] text-white hover:bg-indigo-500 transition-colors"
+                  className="touch-target rounded bg-indigo-600 px-2 py-1 font-mono text-[8px] text-accent-fg hover:bg-accent-hover transition-colors"
                   aria-label="Dispatch new task"
                 >
                   + New Task
@@ -268,7 +268,7 @@ export const DashboardPanel: FC<DashboardPanelProps> = ({
               onClick={() => setSelectedDepartment(null)}
               className={`whitespace-nowrap px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
                 !selectedDepartment
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-accent-fg'
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >
@@ -280,7 +280,7 @@ export const DashboardPanel: FC<DashboardPanelProps> = ({
                 onClick={() => setSelectedDepartment(dept.slug)}
                 className={`whitespace-nowrap px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
                   selectedDepartment === dept.slug
-                    ? 'bg-indigo-600 text-white'
+                    ? 'bg-indigo-600 text-accent-fg'
                     : 'bg-slate-800 text-slate-400 hover:text-white'
                 }`}
               >

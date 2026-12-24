@@ -188,7 +188,7 @@ export const CalendarPanel: FC<CalendarPanelProps> = ({
                           href={event.meeting_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="mt-1 inline-block rounded bg-indigo-600/80 px-2 py-0.5 font-mono text-[8px] text-white hover:bg-indigo-500"
+                          className="mt-1 inline-block rounded bg-indigo-600 px-2 py-0.5 font-mono text-[8px] text-accent-fg hover:bg-accent-hover"
                         >
                           Join Meeting
                         </a>
@@ -227,7 +227,7 @@ export const CalendarPanel: FC<CalendarPanelProps> = ({
                       onClick={() => setSelectedProvider(provider)}
                       className={`flex-1 rounded px-2 py-1.5 font-mono text-[8px] uppercase transition-colors ${
                         selectedProvider === provider
-                          ? 'bg-indigo-600 text-white'
+                          ? 'bg-indigo-600 text-accent-fg'
                           : 'bg-slate-800 text-slate-400 hover:text-white'
                       }`}
                     >
@@ -278,7 +278,7 @@ export const CalendarPanel: FC<CalendarPanelProps> = ({
             <button
               onClick={() => void handleConnect()}
               disabled={!tokenInput.trim() || status === 'connecting'}
-              className="w-full rounded bg-indigo-600 px-4 py-2 font-mono text-[10px] uppercase text-white transition-colors hover:bg-indigo-500 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed"
+              className="w-full rounded bg-indigo-600 px-4 py-2 font-mono text-[10px] uppercase text-accent-fg transition-colors hover:bg-accent-hover disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed"
             >
               {status === 'connecting' ? (
                 <span className="flex items-center justify-center gap-2">

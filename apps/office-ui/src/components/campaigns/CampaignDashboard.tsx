@@ -337,7 +337,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                 type="button"
                 onClick={() => void handleImport()}
                 disabled={campaignStatus === 'loading' || !importJson.trim()}
-                className="rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-white retro-btn hover:bg-indigo-500 disabled:opacity-50"
+                className="rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-accent-fg retro-btn hover:bg-accent-hover disabled:opacity-50"
               >
                 {campaignStatus === 'loading' ? 'Importing…' : 'Import Tulana Pack'}
               </button>

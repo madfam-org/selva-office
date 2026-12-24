@@ -142,7 +142,7 @@ export function WelcomeTour({ open, onClose, rosterOpen = false }: WelcomeTourPr
         <button
           type="button"
           onClick={() => (isLast ? finish() : setStep((s) => s + 1))}
-          className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90"
+          className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover"
         >
           {isLast ? 'Get started' : 'Next'}
         </button>

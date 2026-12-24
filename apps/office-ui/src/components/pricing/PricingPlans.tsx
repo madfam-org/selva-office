@@ -100,7 +100,7 @@ function PlansInner({ plans }: PricingPlansProps) {
                   type="button"
                   onClick={() => choose(plan.slug)}
                   disabled={loading}
-                  className="mt-6 w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="mt-6 w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
                 >
                   {loading && pendingTier === plan.slug
                     ? 'Starting checkout…'

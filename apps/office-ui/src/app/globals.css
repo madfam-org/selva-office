@@ -44,7 +44,9 @@
   --solar: 246 213 92;
   --scanline-opacity: 0.05;
 
-  /* Semantic aliases (new components use these) */
+  /* Semantic aliases (new components use these). Text on a solid accent fill is
+   * --accent-fg, never --base-white: that one follows the page ink and is
+   * unreadable on the green in both themes. */
   --surface: var(--tone-900);
   --surface-raised: var(--tone-800);
   --surface-overlay: var(--tone-700);
@@ -52,6 +54,7 @@
   --ink-muted: var(--tone-400);
   --edge: var(--tone-600);
   --accent: var(--accent-500);
+  --accent-hover: var(--accent-400);
   --accent-fg: 8 18 16;
 }
 
@@ -85,6 +88,7 @@
   --ink-muted: var(--tone-400);
   --edge: var(--tone-600);
   --accent: var(--accent-600);
+  --accent-hover: var(--accent-700);
   --accent-fg: 251 253 250;
 }
 

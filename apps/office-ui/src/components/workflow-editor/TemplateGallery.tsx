@@ -142,7 +142,7 @@ function TemplatePreview({
       <button
         onClick={() => onCreateWorkflow(template, customName.trim() || undefined)}
         disabled={creating}
-        className="self-start rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-white transition-colors hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
+        className="self-start rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
         aria-label="Create workflow from template"
       >
         {creating ? 'Creating...' : 'Create Workflow'}
@@ -251,7 +251,7 @@ export const TemplateGallery: FC<TemplateGalleryProps> = ({ open, onClose, onCre
               onClick={() => setCategory(cat)}
               className={`whitespace-nowrap px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
                 category === cat
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-accent-fg'
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >

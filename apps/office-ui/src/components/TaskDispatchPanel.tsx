@@ -277,7 +277,7 @@ export const TaskDispatchPanel: FC<TaskDispatchPanelProps> = ({
                   onClick={() => setGraphType(type)}
                   className={`rounded px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
                     graphType === type
-                      ? 'bg-indigo-600 text-white'
+                      ? 'bg-indigo-600 text-accent-fg'
                       : 'bg-slate-800 text-slate-400 hover:text-white'
                   }`}
                 >
@@ -404,7 +404,7 @@ export const TaskDispatchPanel: FC<TaskDispatchPanelProps> = ({
           <button
             onClick={handleSubmit}
             disabled={!description.trim() || status === 'submitting'}
-            className="w-full rounded bg-indigo-600 px-4 py-2 font-mono text-[10px] uppercase text-white transition-colors hover:bg-indigo-500 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed"
+            className="w-full rounded bg-indigo-600 px-4 py-2 font-mono text-[10px] uppercase text-accent-fg transition-colors hover:bg-accent-hover disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed"
           >
             {status === 'submitting' ? (
               <span className="flex items-center justify-center gap-2">

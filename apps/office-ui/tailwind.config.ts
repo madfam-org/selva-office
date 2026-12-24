@@ -67,6 +67,7 @@ const config: Config = {
         edge: 'rgb(var(--edge) / <alpha-value>)',
         accent: {
           DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
+          hover: 'rgb(var(--accent-hover) / <alpha-value>)',
           fg: 'rgb(var(--accent-fg) / <alpha-value>)',
         },
         solar: 'rgb(var(--solar) / <alpha-value>)',
