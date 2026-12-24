@@ -21,7 +21,8 @@ interface ScheduledActionsState {
   decide: (actionId: string, decision: HitlDecision) => Promise<void>;
 }
 
-export function useScheduledActions(statusFilter?: string): ScheduledActionsState {
+/** The latest posts, and every post still in the queue however old it is. */
+export function useScheduledActions(): ScheduledActionsState {
   const [actions, setActions] = useState<ScheduledActionRow[]>([]);
   const [loading, setLoading] = useState(() => !isDemo());
   const [error, setError] = useState<string | null>(null);
@@ -30,15 +31,23 @@ export function useScheduledActions(statusFilter?: string): ScheduledActionsStat
   const refresh = useCallback(async () => {
     if (isDemo()) return;
     try {
-      const rows = await listScheduledActions(statusFilter);
-      setActions(rows);
+      const [latest, queued] = await Promise.all([
+        listScheduledActions(),
+        listScheduledActions('pending', 200),
+      ]);
+      const byId = new Map([...latest, ...queued].map((action) => [action.id, action]));
+      setActions(
+        [...byId.values()].sort(
+          (a, b) => Date.parse(b.scheduled_for) - Date.parse(a.scheduled_for),
+        ),
+      );
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load scheduled actions');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, []);
 
   useEffect(() => {
     if (isDemo()) return undefined;

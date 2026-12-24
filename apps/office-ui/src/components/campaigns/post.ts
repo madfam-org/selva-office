@@ -4,6 +4,7 @@
  * `apps/workers/selva_workers/jobs/social_post_executor.py`. A person approves
  * what this returns, so change both together.
  */
+import type { SocialPlatform } from './types';
 
 export interface PostDetail {
   label: string;
@@ -20,6 +21,21 @@ export interface PostSummary {
   addition: string | null;
   /** Fields the platform needs and the payload lacks: the worker refuses the post. */
   missing: string[];
+}
+
+/**
+ * The longest text each platform takes: its own limit less the disclosure line
+ * Selva adds. The API queues a longer one, and the worker then fails to send it.
+ */
+export const TEXT_LIMITS: Record<SocialPlatform, number> = {
+  bluesky: 255,
+  mastodon: 418,
+  reddit: 39_900,
+};
+
+/** Characters as the platforms count them: an emoji is one, not two. */
+export function lengthOf(text: string): number {
+  return [...text].length;
 }
 
 const PLATFORM_LABELS: Record<string, string> = {

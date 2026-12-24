@@ -6,6 +6,7 @@ import type { TaskBoardItem } from '@selva/shared-types';
 
 import { CampaignAuthorizations } from '@/components/campaigns/CampaignAuthorizations';
 import { RecurringSchedules } from '@/components/campaigns/RecurringSchedules';
+import { lengthOf, TEXT_LIMITS } from '@/components/campaigns/post';
 import { isWaiting, ScheduledPosts } from '@/components/campaigns/ScheduledPosts';
 import { TulanaReadinessBadge } from '@/components/campaigns/TulanaReadinessBadge';
 import type {
@@ -194,17 +195,25 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       draftVariants.split('\n---\n').map((v) => v.trim()).filter(Boolean)[0] ??
       selectedPack.value_prop ??
       'Campaign copy pending review';
+    const limit = TEXT_LIMITS[socialPlatform];
+    if (lengthOf(bodyText) > limit) {
+      addToast(
+        `Shorten the first draft to ${limit.toLocaleString('en-GB')} characters. It has ${lengthOf(bodyText).toLocaleString('en-GB')}.`,
+        'warning',
+      );
+      return;
+    }
     const when = new Date(Date.now() + 60 * 60 * 1000);
     const payload: Record<string, unknown> =
       socialPlatform === 'reddit'
         ? {
             subreddit: redditSubreddit,
             title: `${selectedPack.sku_key} for ${selectedPack.audience}`,
-            body: bodyText.slice(0, 4000),
+            body: bodyText,
           }
         : socialPlatform === 'bluesky'
-          ? { text: bodyText.slice(0, 300) }
-          : { instance: 'mastodon.social', status: bodyText.slice(0, 500) };
+          ? { text: bodyText }
+          : { instance: 'mastodon.social', status: bodyText };
 
     const result = await submitSchedule(
       {

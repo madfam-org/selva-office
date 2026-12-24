@@ -110,9 +110,13 @@ export async function pushTulanaFeedback(
   return parseOrThrow<TulanaFeedbackResponse>(r);
 }
 
-export async function listScheduledActions(status?: string): Promise<ScheduledActionRow[]> {
+export async function listScheduledActions(
+  status?: string,
+  limit?: number,
+): Promise<ScheduledActionRow[]> {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
+  if (limit) params.set('limit', String(limit));
   const query = params.toString();
   const r = await apiFetch(`/api/v1/scheduled-actions${query ? `?${query}` : ''}`);
   return parseOrThrow<ScheduledActionRow[]>(r);

@@ -164,6 +164,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   colour, which its text size used to remove. The admin app looks the same.
   `text-contrast.test.ts` measures every class string of the office and
   `packages/ui`.
+- **Campaigns dashboard: long posts and old waiting posts** — Handoff & Feedback
+  cut a post to the platform's limit without room for the disclosure line, so it
+  failed when sent. It now says how much to shorten and queues nothing. Scheduled
+  Posts also shows posts still in the queue that are older than the latest 50.
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,
   account and destination as the worker sends them, and offers Approve and Deny
