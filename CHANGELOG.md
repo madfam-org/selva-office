@@ -80,6 +80,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Fixed
+- **A key that is not expected yet no longer marks Selva as Degraded** — the
+  ExternalSecret `selva-anthropic-tenant-e6cb` fails to sync by design until the
+  tenant's key exists, which held the Argo CD Application at Degraded since
+  2026-12-11 and would have hidden a real failure. It now carries
+  `argocd.argoproj.io/ignore-healthcheck`, to be removed when the account is
+  switched on (`docs/PROVIDER_CREDIT_GRANTS.md`).
 - **The `command_approval_requests` table exists** — no migration ever created
   it, so command approval requests were never stored and the
   `/api/v1/command-approvals` routes answered 500. Migration 0046 creates it,
