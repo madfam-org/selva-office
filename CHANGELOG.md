@@ -169,6 +169,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   account and destination as the worker sends them, and offers Approve and Deny
   only to organization administrators, the people the API accepts. A failed load
   or a refused decision says so instead of showing an empty list or nothing.
+- **Office pages no longer fail hydration now and then** — the root layout
+  imported the theme's inline script from a `'use client'` module, so the server
+  sent a reference to a JavaScript chunk instead of the text. When the chunk was
+  not there yet, React threw error 418 and rendered the whole page again. The
+  script now lives in `lib/theme-init.ts`, and a test stops server files from
+  importing plain values from client modules.
 - **Office pages reach API routes that end in a slash** — Next removes the slash
   from `/api/v1/schedules/` and similar routes, and the browser cannot follow
   the redirect that comes back. The proxy now asks again with the slash, always

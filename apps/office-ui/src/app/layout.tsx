@@ -5,7 +5,8 @@ import { JanuaProvider } from '@janua/nextjs-sdk';
 import { PostHogProvider } from '@/components/PostHogProvider';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 import { EcosystemBannerClient } from '@/components/EcosystemBannerClient';
-import { ThemeProvider, THEME_INIT_SCRIPT } from '@/components/ThemeProvider';
+import { ThemeProvider } from '@/components/ThemeProvider';
+import { THEME_INIT_SCRIPT } from '@/lib/theme-init';
 import './globals.css';
 
 const inter = Inter({
