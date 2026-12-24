@@ -74,8 +74,11 @@ spec:
               value: wss://ws.selva.town
             - name: NEXT_PUBLIC_JANUA_ISSUER_URL
               value: https://auth.madfam.io
+            # Janua's registered client for Selva Office; `selva-office` is only
+            # the token audience (infra/janua/selva-office.oauth-client.yaml).
+            # The build argument in deploy.yml is the value the image really uses.
             - name: NEXT_PUBLIC_JANUA_CLIENT_ID
-              value: selva-office
+              value: autoswarm-office
             - name: NEXT_PUBLIC_DEMO_ENABLED
               value: "true"
             - name: NEXT_PUBLIC_GUEST_ACCESS_ENABLED

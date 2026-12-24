@@ -1,7 +1,8 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { signInErrorMessage } from '@/lib/sign-in-errors';
 
 const DUMMY_JWT_PAYLOAD =
   'eyJzdWIiOiJkZXYtdXNlciIsInJvbGVzIjpbImFkbWluIiwidGFjdGljaWFuIl0sIm9yZ19pZCI6ImRldi1vcmciLCJlbWFpbCI6ImRldkBhdXRvc3dhcm0ubG9jYWwiLCJuYW1lIjoiRGV2IFVzZXIifQ==';
@@ -21,6 +22,12 @@ function redirectTarget(): string {
 
 export default function LoginPage() {
   const router = useRouter();
+  const [failure, setFailure] = useState<string | null>(null);
+
+  // After the first render, for the same reason as redirectTarget().
+  useEffect(() => {
+    setFailure(signInErrorMessage(new URLSearchParams(window.location.search).get('sso_error')));
+  }, []);
 
   const handleDevLogin = useCallback(() => {
     document.cookie = `janua-session=${DUMMY_JWT}; path=/; max-age=86400; SameSite=Lax`;
@@ -47,6 +54,12 @@ export default function LoginPage() {
             {hasJanua ? 'Sign in to continue' : 'Development Login'}
           </p>
         </div>
+
+        {failure && (
+          <p role="alert" className="mb-4 rounded-lg bg-red-900 px-3 py-2 text-sm leading-6 text-red-100">
+            {failure}
+          </p>
+        )}
 
         {hasJanua ? (
           <>

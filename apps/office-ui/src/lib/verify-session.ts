@@ -9,9 +9,10 @@
  * Checks, mirroring nexus-api `verify_jwt`:
  *   - signature against Janua's JWKS, RS256 only
  *   - `iss` = Janua issuer, `exp` required, 30 s clock tolerance
- *   - `aud` contains the office-ui OAuth client id
+ *   - `aud` contains Selva's API audience, which is not the OAuth client id:
+ *     Janua takes `aud` from the client's own `audience` setting
  *
- * Janua guest tokens carry Janua's platform audience rather than a client id,
+ * Janua guest tokens carry Janua's platform audience instead of Selva's,
  * so a token that fails the audience check is still accepted as a *guest*
  * session when its verified claims are exactly a guest grant
  * (`type: "guest_access"`, `roles: ["guest"]`). Guests get no other role.
@@ -20,7 +21,13 @@
  * Edge-runtime compatible: `jose` + Web Crypto only.
  */
 
-import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
+import {
+  createRemoteJWKSet,
+  decodeJwt,
+  jwtVerify,
+  type JWTPayload,
+  type JWTVerifyGetKey,
+} from 'jose';
 
 const DEFAULT_JANUA_URL = 'https://auth.madfam.io';
 const JANUA_ALGORITHMS = ['RS256'];
@@ -44,9 +51,17 @@ export function januaJwksUrl(): string {
   return `${januaIssuer().replace(/\/+$/, '')}/.well-known/jwks.json`;
 }
 
-/** Same precedence as the login and callback routes (lib/janua-oauth.ts). */
+/** The OAuth client the login and callback routes sign people in with. */
 export function januaClientId(): string {
   return process.env.NEXT_PUBLIC_JANUA_CLIENT_ID || process.env.JANUA_CLIENT_ID || 'selva-office';
+}
+
+/**
+ * The audience nexus-api requires (its own `JANUA_CLIENT_ID` setting). A session
+ * is only useful if the API takes its token, so both check the same value.
+ */
+export function apiAudience(): string {
+  return process.env.JANUA_AUDIENCE || 'selva-office';
 }
 
 const jwksByUrl = new Map<string, JWTVerifyGetKey>();
@@ -121,11 +136,25 @@ export async function verifySessionToken(token: string | null | undefined): Prom
   }
 
   const roles = extractRoles(claims);
-  if (audienceIncludes(claims, januaClientId())) {
+  if (audienceIncludes(claims, apiAudience())) {
     return { status: 'ok', kind: 'user', claims, roles };
   }
   if (isGuestGrant(claims, roles)) {
     return { status: 'ok', kind: 'guest', claims, roles: ['guest'] };
   }
   return { status: 'unauthenticated' };
+}
+
+/**
+ * What a refused token says about who issued it and for whom, next to what was
+ * expected, for the server log. Never the token or anything about the person.
+ */
+export function describeRefusedToken(token: string): Record<string, unknown> {
+  const expected = { iss: januaIssuer(), aud: apiAudience() };
+  try {
+    const { iss, aud, exp } = decodeJwt(token);
+    return { iss, aud, exp, expected };
+  } catch {
+    return { unreadable: true, expected };
+  }
 }

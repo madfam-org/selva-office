@@ -1,4 +1,4 @@
-# Canonical Janua OAuth redirect URIs for Selva Office (admin console client).
+# Canonical Janua OAuth redirect URIs for Selva Office (admin console and office).
 # Apply with Janua admin API or janua CLI when redirect URIs drift.
 # Live production client_id: autoswarm-office (legacy string id, shown in Janua
 # as "Selva Office"). The 2026-06-02 identity rename (e4f8126) changed this file
@@ -6,9 +6,10 @@
 # Janua answers `invalid_client: Unknown client_id` for `selva-office`. The admin
 # Deployment pins JANUA_CLIENT_ID to the live id until internal-devops RFC 0010
 # Layer 5 registers a `selva-office` client.
-# office-ui does not use this client: its image is built with the
-# JANUA_CLIENT_ID repo secret (jnc_autoswarm_admin_prod).
-# `audience` is what nexus-api verifies (aud must contain selva-office). On
+# office-ui signs in with the same client, baked into its image by deploy.yml.
+# Until 2026-12-24 it used an older client (jnc_autoswarm_admin_prod) and required
+# that client's id as `aud`, so every real sign-in went back to /login.
+# `audience` is what nexus-api and office-ui verify (aud must contain selva-office). On
 # 2026-11-03 Janua held it empty, so tokens carried the global JWT_AUDIENCE and
 # the admin's Nexus proxy calls were refused.
 apiVersion: janua.dev/v1

@@ -37,7 +37,9 @@ import { GET as oauthCallback } from '../app/api/auth/callback/janua/route';
 import { OAUTH_FLOW_COOKIE, encodeFlowState } from '../lib/janua-oauth';
 
 const ISSUER = 'https://auth.example.test';
-const CLIENT_ID = 'selva-office-test';
+const CLIENT_ID = 'office-client-test';
+// Janua takes `aud` from the client's `audience` setting, so it is not the client id.
+const API_AUDIENCE = 'selva-office';
 const PLATFORM_AUDIENCE = 'janua-platform';
 const KID = 'office-key-1';
 
@@ -90,7 +92,7 @@ function token(opts: TokenOptions = {}): Promise<string> {
     .setProtectedHeader({ alg: 'RS256', kid: KID })
     .setIssuedAt()
     .setIssuer(opts.issuer ?? ISSUER)
-    .setAudience(opts.audience ?? CLIENT_ID)
+    .setAudience(opts.audience ?? API_AUDIENCE)
     .setExpirationTime(opts.expiresIn ?? '1h')
     .sign(opts.key ?? signingKey);
 }
@@ -160,11 +162,12 @@ describe('office-ui middleware session verification', () => {
   it('denies malformed, unsigned, foreign-key, expired, wrong-issuer and wrong-audience tokens', async () => {
     const bad = [
       'not-a-jwt',
-      unsigned({ sub: 'x', roles: ['admin'], iss: ISSUER, aud: CLIENT_ID, exp: 9999999999 }),
+      unsigned({ sub: 'x', roles: ['admin'], iss: ISSUER, aud: API_AUDIENCE, exp: 9999999999 }),
       await token({ key: otherKey }),
       await token({ expiresIn: Math.floor(Date.now() / 1000) - 3600 }),
       await token({ issuer: 'https://other.example.test' }),
       await token({ audience: 'another-client' }),
+      await token({ audience: CLIENT_ID }), // nexus-api refuses this one too
     ];
     for (const cookie of bad) {
       expectLogin(await middleware(req('/office', { cookie })), '/office');
@@ -193,7 +196,7 @@ describe('office-ui middleware session verification', () => {
 });
 
 describe('verifySessionToken', () => {
-  it('classifies client-audience tokens as user sessions', async () => {
+  it('classifies tokens for the Selva API as user sessions', async () => {
     const result = await verifySessionToken(await token({ claims: { roles: ['member'] } }));
     expect(result).toMatchObject({ status: 'ok', kind: 'user', roles: ['member'] });
   });
@@ -212,9 +215,17 @@ describe('verifySessionToken', () => {
     const noExp = await new SignJWT({ sub: 'u' })
       .setProtectedHeader({ alg: 'RS256', kid: KID })
       .setIssuer(ISSUER)
-      .setAudience(CLIENT_ID)
+      .setAudience(API_AUDIENCE)
       .sign(signingKey);
     expect(await verifySessionToken(noExp)).toEqual({ status: 'unauthenticated' });
+  });
+
+  it('requires the audience in JANUA_AUDIENCE when it is set', async () => {
+    vi.stubEnv('JANUA_AUDIENCE', 'selva-elsewhere');
+    expect(await verifySessionToken(await token())).toEqual({ status: 'unauthenticated' });
+    expect(await verifySessionToken(await token({ audience: 'selva-elsewhere' }))).toMatchObject({
+      status: 'ok',
+    });
   });
 
   it('honours the development flag only under NODE_ENV=development', async () => {
@@ -361,6 +372,55 @@ describe('/api/nexus proxy', () => {
     );
     expect(res.status).toBe(307);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('signing in', () => {
+  const flow = { state: 's'.repeat(43), verifier: 'v'.repeat(43), redirect: '/office' };
+
+  function signIn(accessToken: string): Promise<Response> {
+    fetchMock.mockResolvedValueOnce(Response.json({ access_token: accessToken, expires_in: 3600 }));
+    return oauthCallback(
+      new NextRequest(
+        new URL(`/api/auth/callback/janua?code=abc&state=${flow.state}`, 'https://app.selva.town'),
+        { headers: { cookie: `${OAUTH_FLOW_COOKIE}=${encodeFlowState(flow)}` } },
+      ),
+    );
+  }
+
+  it('opens the page that was asked for', async () => {
+    const res = await signIn(await token());
+    expect(new URL(res.headers.get('location')!).pathname).toBe('/office');
+    const cookie = res.headers.get('set-cookie')!.match(/janua-session=([^;]+)/)![1];
+    expect(passed(await middleware(req('/office', { cookie })))).toBe(true);
+  });
+
+  it('says so, and logs both audiences, when the office would refuse the token', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refused = await token({
+      audience: 'janua.example',
+      claims: { sub: 'user-7', email: 'a@example.test' },
+    });
+    const res = await signIn(refused);
+
+    const location = new URL(res.headers.get('location')!);
+    expect(location.pathname).toBe('/login');
+    expect(location.searchParams.get('sso_error')).toBe('session_refused');
+    expect(res.headers.get('set-cookie')).not.toMatch(/janua-session=/);
+
+    const logged = JSON.stringify(log.mock.calls);
+    expect(logged).toContain('"aud":"janua.example"');
+    expect(logged).toContain(`"aud":"${API_AUDIENCE}"`);
+    for (const secret of [refused, 'user-7', 'a@example.test']) expect(logged).not.toContain(secret);
+    log.mockRestore();
+  });
+
+  it('says so when the browser would drop the cookie', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await signIn(await token({ claims: { groups: 'x'.repeat(4000) } }));
+    expect(new URL(res.headers.get('location')!).searchParams.get('sso_error')).toBe('session_too_large');
+    expect(res.headers.get('set-cookie')).not.toMatch(/janua-session=/);
+    log.mockRestore();
   });
 });
 

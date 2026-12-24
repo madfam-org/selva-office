@@ -40,6 +40,18 @@ The Office UI uses Next.js middleware at `apps/office-ui/src/middleware.ts` to
 intercept requests and validate the Janua session cookie. Unauthenticated requests
 to protected routes are redirected to the Janua login page.
 
+Two settings that look alike are not the same:
+
+- **Client** (`NEXT_PUBLIC_JANUA_CLIENT_ID`): who asks Janua to sign someone in. In
+  production it is `autoswarm-office`, for the office and the admin console.
+- **Audience** (`JANUA_AUDIENCE`, default `selva-office`): the `aud` a token must carry.
+  It comes from the client's `audience` setting in Janua and must be the value
+  nexus-api requires (its `JANUA_CLIENT_ID`).
+
+The callback runs the same check before it stores a token. When it refuses one, the
+login page says so and the office-ui log has a `Janua sign-in failed: session_refused`
+line with the `iss` and `aud` received and expected, without the token.
+
 ### FastAPI Middleware (Nexus API)
 
 The Nexus API validates Janua-issued JWTs on every protected endpoint via the
