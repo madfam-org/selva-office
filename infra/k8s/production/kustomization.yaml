@@ -92,7 +92,7 @@ commonLabels:
 # observed in a ready production ReplicaSet after the newer audit-derived
 # digest failed to pull.
 images:
-- digest: sha256:5ab299f700c4bbb854b8f3ba3c5f636d47ad321f5a689b5890cfefa989aa47a7
+- digest: sha256:7ffb117ea42c593eafa8dc2cadc7adec521a4b5f2bce27a5581680f7701b8d7d
   name: ghcr.io/madfam-org/selva-admin
   newName: ghcr.io/madfam-org/selva-admin
 - digest: sha256:f03136adbb5507a6a60dfd60856c9f150d7543611fcf95f8287fd1c9dd640b29
