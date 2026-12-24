@@ -11,7 +11,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import ScheduledActionRow
+from ..models import Schedule, ScheduledActionRow
 from ..schemas.scheduled_actions import (
     CampaignSocialScheduleRequest,
     ScheduledActionCreate,
@@ -130,11 +130,6 @@ async def enqueue_scheduled_action(
         )
     _validate_social_payload(platform, payload)
 
-    playbook_id = body.playbook_id
-    hitl_status = body.hitl_status
-    if playbook_id and hitl_status is None:
-        hitl_status = "pending"
-
     now = datetime.now(UTC)
     row = ScheduledActionRow(
         id=uuid.uuid4(),
@@ -142,8 +137,8 @@ async def enqueue_scheduled_action(
         scheduled_for=_normalize_scheduled_for(body.scheduled_for),
         status="pending",
         payload=payload,
-        playbook_id=playbook_id,
-        hitl_status=hitl_status,
+        playbook_id=body.playbook_id,
+        hitl_status="pending",
         persona_id=body.persona_id,
         org_id=org_id,
         max_retries=body.max_retries,
@@ -168,11 +163,7 @@ async def enqueue_campaign_social_schedule(
     org_id: str,
     body: CampaignSocialScheduleRequest,
 ) -> list[ScheduledActionResponse]:
-    playbook_id = body.playbook_id
-    if body.require_hitl and playbook_id is None:
-        playbook_id = _DEFAULT_PLAYBOOK_BY_PLATFORM.get(body.platform)
-
-    hitl_status: str | None = "pending" if body.require_hitl and playbook_id else None
+    playbook_id = body.playbook_id or _DEFAULT_PLAYBOOK_BY_PLATFORM.get(body.platform)
     created: list[ScheduledActionResponse] = []
 
     for item in body.posts:
@@ -192,7 +183,6 @@ async def enqueue_campaign_social_schedule(
                 scheduled_for=item.scheduled_for,
                 payload=payload,
                 playbook_id=playbook_id,
-                hitl_status=hitl_status,  # type: ignore[arg-type]
                 persona_id=body.persona_id,
             ),
         )
@@ -201,35 +191,68 @@ async def enqueue_campaign_social_schedule(
     return created
 
 
-def prepare_social_post_schedule_payload(
-    payload: dict[str, Any],
-    *,
-    org_id: str,
-) -> dict[str, Any]:
-    """Validate and normalize a ``schedules`` row payload for ``SOCIAL_POST``.
+# Set by the server on the schedule or on the queued post, never by the payload.
+_SERVER_SET_KEYS = frozenset(
+    {"org_id", "playbook_id", "hitl_status", "materialized_from_schedule"}
+)
 
-    The worker materializer requires ``org_id`` and ``platform``; this helper
-    injects ``org_id`` from the JWT when absent and reuses the same platform
-    field validation as ``enqueue_scheduled_action``.
+
+def prepare_social_post_schedule_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate a ``schedules`` row payload for ``SOCIAL_POST``.
+
+    Keeps the post itself, checked by the same rules as
+    ``enqueue_scheduled_action``, and drops the keys the server sets.
     """
-    merged = dict(payload)
-    tenant_org = str(merged.get("org_id") or org_id or "").strip()
-    if not tenant_org:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="org_id is required for social_post schedules",
-        )
-    merged["org_id"] = tenant_org
+    post = {key: value for key, value in payload.items() if key not in _SERVER_SET_KEYS}
 
-    platform = str(merged.get("platform") or "").strip().lower()
+    platform = str(post.get("platform") or "").strip().lower()
     if not platform:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="payload.platform is required for social_post schedules",
         )
-    merged["platform"] = platform
-    _validate_social_payload(platform, merged)
-    return merged
+    post["platform"] = platform
+    _validate_social_payload(platform, post)
+
+    # The worker copies these two into typed ``scheduled_actions`` columns.
+    persona_id = post.get("persona_id")
+    if persona_id is not None and not (isinstance(persona_id, str) and len(persona_id) <= 64):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="payload.persona_id must be text of at most 64 characters",
+        )
+    max_retries = post.get("max_retries")
+    if max_retries is not None and not (type(max_retries) is int and 0 <= max_retries <= 10):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="payload.max_retries must be a whole number from 0 to 10",
+        )
+    return post
+
+
+async def stop_queued_posts(db: AsyncSession, schedule: Schedule, *, reason: str) -> None:
+    """Stop the posts a schedule has queued and the worker has not sent yet.
+
+    A rate-limited or retried post stays queued for later, so denying or
+    cancelling the schedule alone would not stop it. A post the worker is
+    sending right now keeps its status and loses its approval, so it is not
+    tried again if this attempt fails.
+    """
+    result = await db.execute(
+        select(ScheduledActionRow).where(
+            ScheduledActionRow.org_id == schedule.org_id,
+            ScheduledActionRow.status.in_(("pending", "in_flight")),
+            ScheduledActionRow.payload["materialized_from_schedule"].as_string() == schedule.id,
+        )
+    )
+    now = datetime.now(UTC)
+    for row in result.scalars():
+        row.hitl_status = "denied"
+        row.updated_at = now
+        if row.status == "pending":
+            row.status = "failed"
+            row.last_error = reason
+            row.completed_at = now
 
 
 async def list_org_scheduled_actions(

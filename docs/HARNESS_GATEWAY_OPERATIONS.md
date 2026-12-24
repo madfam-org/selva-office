@@ -64,7 +64,7 @@ volumes:
 
 ## 3. Run Database Migration (Schedules Table)
 
-The Q2 Cron Scheduler feature needs a `schedules` table, created by migration 0045. In production the `nexus-api-migrate` PreSync job applies it before the new image rolls out. To apply it by hand elsewhere:
+The Q2 Cron Scheduler feature needs a `schedules` table, created by migration 0045 and extended by 0047 (organization and approval). In production the `nexus-api-migrate` PreSync job applies it before the new image rolls out. To apply it by hand elsewhere:
 
 ```bash
 # From inside the nexus-api pod or a migration job:
@@ -79,7 +79,7 @@ kubectl run alembic-migrate \
   -- alembic upgrade head
 
 # Verify against the database (importing the model proves nothing about it):
-alembic -c apps/nexus-api/alembic.ini current   # expect 0045 or later
+alembic -c apps/nexus-api/alembic.ini current   # expect 0047 or later
 ```
 
 ---
@@ -303,11 +303,12 @@ kubectl exec -n selva deploy/selva-celery -it -- \
 kubectl exec -n selva deploy/selva-celery -it -- \
   celery -A nexus_api.celery_app call tasks.compact_memory --kwargs '{"retention_days": 30}'
 
-# 7. Create a schedule via API
-curl -X POST https://api.selva.yourdomain.com/api/v1/schedules \
+# 7. Create a schedule via API (organization administrator). It stays `pending`:
+#    nothing is posted until PATCH /api/v1/schedules/<id>/hitl approves it.
+curl -X POST https://api.selva.yourdomain.com/api/v1/schedules/ \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{"cron_expr": "0 9 * * 1", "action": "skill_refine", "description": "Weekly skill tune-up"}'
+  -d '{"cron_expr": "0 9 * * MON", "action": "social_post", "payload": {"platform": "bluesky", "text": "Weekly note"}}'
 
 # 8. Slack smoke test (requires installed bot)
 #    Send /initiate_acp https://example.com in any channel with the bot — expect ✅ ephemeral reply

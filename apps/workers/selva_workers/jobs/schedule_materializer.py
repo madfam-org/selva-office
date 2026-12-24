@@ -4,6 +4,13 @@ Bridges the Gap-3 schedules CRUD table (user-defined recurring cron) with
 the Phase 2.5 ``scheduled_actions`` queue drained by
 ``social_post_executor.run()``.
 
+Only approved schedules run. The organization and the approval come from the
+schedule's columns, which the API sets; the payload holds only the post. The
+queued row carries the schedule's approval, so the executor sends it.
+
+Each schedule is handled in its own savepoint: one that cannot be read or
+queued is logged and skipped, and the others still run.
+
 Runs once per minute from the worker main loop — same cadence pattern as
 ``social_post_executor.periodic_loop``.
 """
@@ -17,6 +24,8 @@ import os
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+
+from selva_workflows.cron import parse_cron
 
 logger = logging.getLogger(__name__)
 
@@ -39,52 +48,9 @@ def _to_psycopg_url(url: str) -> str:
     return url.replace("postgresql+asyncpg", "postgresql")
 
 
-def _parse_cron_field(field: str, min_val: int, max_val: int) -> set[int]:
-    values: set[int] = set()
-    for part in field.split(","):
-        token = part.strip()
-        if not token:
-            continue
-        if token == "*":
-            return set(range(min_val, max_val + 1))
-        if token.startswith("*/"):
-            step = int(token[2:])
-            values.update(range(min_val, max_val + 1, step))
-            continue
-        if "-" in token:
-            start_s, end_s = token.split("-", 1)
-            start, end = int(start_s), int(end_s)
-            values.update(range(start, end + 1))
-            continue
-        values.add(int(token))
-    return values
-
-
-def _cron_dow_values(field: str) -> set[int]:
-    """Return Python weekday() values (Mon=0 … Sun=6) matching cron dow field."""
-    raw = _parse_cron_field(field, 0, 7)
-
-    def _to_python(d: int) -> int:
-        if d in {0, 7}:
-            return 6  # Sunday
-        return d - 1
-
-    return {_to_python(d) for d in raw}
-
-
 def cron_matches(dt: datetime, cron_expr: str) -> bool:
-    """Return True when ``dt`` (minute resolution) matches a 5-field cron."""
-    parts = cron_expr.split()
-    if len(parts) != 5:
-        return False
-    minute_f, hour_f, dom_f, month_f, dow_f = parts
-    return (
-        dt.minute in _parse_cron_field(minute_f, 0, 59)
-        and dt.hour in _parse_cron_field(hour_f, 0, 23)
-        and dt.day in _parse_cron_field(dom_f, 1, 31)
-        and dt.month in _parse_cron_field(month_f, 1, 12)
-        and dt.weekday() in _cron_dow_values(dow_f)
-    )
+    """Whether ``cron_expr`` fires in the minute of ``dt``. Raises ``CronError``."""
+    return parse_cron(cron_expr).matches(dt)
 
 
 def is_schedule_due(cron_expr: str, last_run_at: datetime | None, now: datetime) -> bool:
@@ -101,12 +67,16 @@ def is_schedule_due(cron_expr: str, last_run_at: datetime | None, now: datetime)
 
 
 _SELECT_DUE_SCHEDULES_SQL = """
-SELECT id, cron_expr, action, payload, last_run_at
+SELECT id, org_id, cron_expr, action, payload, last_run_at
   FROM schedules
  WHERE enabled = true
    AND action = 'social_post'
+   AND hitl_status = 'approved'
  FOR UPDATE SKIP LOCKED;
 """
+
+# Columns of the queued row, or facts about it, that a payload never decides.
+_SERVER_SET_KEYS = frozenset({"org_id", "playbook_id", "hitl_status", "materialized_from_schedule"})
 
 _INSERT_SCHEDULED_ACTION_SQL = """
 INSERT INTO scheduled_actions (
@@ -123,6 +93,57 @@ INSERT INTO scheduled_actions (
 _UPDATE_LAST_RUN_SQL = """
 UPDATE schedules SET last_run_at = %(last_run_at)s WHERE id = %(id)s;
 """
+
+
+async def _materialize(conn: Any, row: dict[str, Any], now: datetime) -> bool:
+    """Queue one post when the schedule is due. Raises when the row is unusable."""
+    if not is_schedule_due(row["cron_expr"], row.get("last_run_at"), now):
+        return False
+
+    org_id = str(row.get("org_id") or "").strip()
+    if not org_id:
+        raise ValueError("no organization")
+
+    stored = row.get("payload") or {}
+    payload = dict(json.loads(stored) if isinstance(stored, str) else stored)
+    platform = str(payload.get("platform") or "").strip().lower()
+    if not platform:
+        raise ValueError("payload.platform is missing")
+
+    max_retries = payload.get("max_retries")
+    post = {key: value for key, value in payload.items() if key not in _SERVER_SET_KEYS}
+    post["materialized_from_schedule"] = str(row["id"])
+    post["platform"] = platform
+
+    minute_bucket = now.replace(second=0, microsecond=0, tzinfo=UTC)
+    async with conn.cursor() as cur:
+        await cur.execute(
+            _INSERT_SCHEDULED_ACTION_SQL,
+            {
+                "id": uuid.uuid4(),
+                "action_type": "social_post",
+                "scheduled_for": minute_bucket,
+                "status": "pending",
+                "payload": json.dumps(post),
+                "playbook_id": None,
+                "hitl_status": "approved",
+                "persona_id": payload.get("persona_id"),
+                "org_id": org_id,
+                "retry_count": 0,
+                "max_retries": 3 if max_retries is None else int(max_retries),
+            },
+        )
+        await cur.execute(
+            _UPDATE_LAST_RUN_SQL,
+            {"id": row["id"], "last_run_at": minute_bucket},
+        )
+    logger.info(
+        "Materialized schedule %s → scheduled_action org=%s platform=%s",
+        row["id"],
+        org_id,
+        platform,
+    )
+    return True
 
 
 async def run() -> dict[str, Any]:
@@ -153,76 +174,15 @@ async def run() -> dict[str, Any]:
             for record in rows:
                 row = dict(zip(cols, record, strict=False))
                 summary["examined"] += 1
-                schedule_id = row["id"]
-                cron_expr = row["cron_expr"]
-                payload_raw = row.get("payload") or {}
-                if isinstance(payload_raw, str):
-                    try:
-                        payload = json.loads(payload_raw)
-                    except json.JSONDecodeError:
-                        payload = {}
-                else:
-                    payload = dict(payload_raw)
-
-                last_run_at = row.get("last_run_at")
-                if not is_schedule_due(cron_expr, last_run_at, now):
-                    summary["skipped"] += 1
-                    continue
-
-                org_id = str(payload.get("org_id") or "").strip()
-                if not org_id:
-                    msg = f"schedule {schedule_id} missing payload.org_id"
-                    logger.warning(msg)
+                try:
+                    async with conn.transaction():
+                        queued = await _materialize(conn, row, now)
+                except Exception as exc:
+                    msg = f"schedule {row['id']}: {exc.__class__.__name__}: {exc}"
+                    logger.warning("Skipping %s", msg)
                     summary["errors"].append(msg)
-                    summary["skipped"] += 1
-                    continue
-
-                platform = str(payload.get("platform") or "").strip().lower()
-                if not platform:
-                    msg = f"schedule {schedule_id} missing payload.platform"
-                    logger.warning(msg)
-                    summary["errors"].append(msg)
-                    summary["skipped"] += 1
-                    continue
-
-                action_payload = {k: v for k, v in payload.items() if k not in {"org_id"}}
-                action_payload["materialized_from_schedule"] = str(schedule_id)
-                action_payload["platform"] = platform
-
-                playbook_id = payload.get("playbook_id")
-                hitl_status = payload.get("hitl_status")
-                if playbook_id and hitl_status is None:
-                    hitl_status = "pending"
-
-                minute_bucket = now.replace(second=0, microsecond=0, tzinfo=UTC)
-                async with conn.cursor() as cur:
-                    await cur.execute(
-                        _INSERT_SCHEDULED_ACTION_SQL,
-                        {
-                            "id": uuid.uuid4(),
-                            "action_type": "social_post",
-                            "scheduled_for": minute_bucket,
-                            "status": "pending",
-                            "payload": json.dumps(action_payload),
-                            "playbook_id": playbook_id,
-                            "hitl_status": hitl_status,
-                            "persona_id": payload.get("persona_id"),
-                            "org_id": org_id,
-                            "retry_count": 0,
-                            "max_retries": int(payload.get("max_retries") or 3),
-                        },
-                    )
-                    await cur.execute(
-                        _UPDATE_LAST_RUN_SQL,
-                        {"id": schedule_id, "last_run_at": minute_bucket},
-                    )
-                summary["materialized"] += 1
-                logger.info(
-                    "Materialized schedule %s → scheduled_action org=%s platform=%s",
-                    schedule_id,
-                    org_id,
-                    platform,
-                )
+                    queued = False
+                summary["materialized" if queued else "skipped"] += 1
     except Exception as exc:
         logger.exception("Schedule materializer tick failed")
         summary["errors"].append(f"{exc.__class__.__name__}: {exc}")
