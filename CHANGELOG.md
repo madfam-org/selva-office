@@ -121,6 +121,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Labels on solid accent buttons read in both themes** — `bg-indigo-600
+  text-white` in the office UI is the page ink on the green accent, 2.38:1 at
+  night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
+  the new alias `--accent-hover` (`accent-400` at night, `accent-700` by day), so
+  every solid accent button is at least 4.5:1 at rest and on hover. The pill
+  buttons no longer fade on hover, which took them to 4.24:1 by day.
+  `text-contrast.test.ts` computes the ratios from `globals.css`.
+- **A task saved while Redis is down now runs once Redis is back** — tasks from
+  A2A calls, invoice requests and gateway waves were saved as `pending` with no
+  queue message, and the worker loop meant to pick them up could not see them:
+  it named no organization, so row security hid every task. They now keep their
+  message in `swarm_task_outbox` like every other dispatch, and the worker
+  publishes it. That loop is removed, because a task-board card is also
+  `pending` and must never run. A task published late is now marked `queued`.
+  Tasks already `pending` without a message are left as they are. See
+  `docs/RUNBOOK.md` → Tasks Saved While Redis Was Down.
 - **Small text in the office reads at 4.5:1 or more in both themes** — grey
   labels, placeholders, labels on red and green buttons, green text by day and
   the tinted chips, toasts and diffs fell as low as 1.1:1. Text, tints and fills
@@ -131,13 +147,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   colour, which its text size used to remove. The admin app looks the same.
   `text-contrast.test.ts` measures every class string of the office and
   `packages/ui`.
-- **Labels on solid accent buttons read in both themes** — `bg-indigo-600
-  text-white` in the office UI is the page ink on the green accent, 2.38:1 at
-  night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
-  the new alias `--accent-hover` (`accent-400` at night, `accent-700` by day), so
-  every solid accent button is at least 4.5:1 at rest and on hover. The pill
-  buttons no longer fade on hover, which took them to 4.24:1 by day.
-  `text-contrast.test.ts` computes the ratios from `globals.css`.
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,
   account and destination as the worker sends them, and offers Approve and Deny
