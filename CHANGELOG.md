@@ -130,6 +130,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Admin console: a way out of the wrong account** — a signed-in person
+  without the admin role got a bare line of text, and single sign-on reused the
+  same account on every retry. They now see a page (still status 403) that names
+  the account and offers another one through Janua's account chooser
+  (`/api/auth/sso?switch=1` sends `prompt=select_account`). The sign-in page has
+  the same link.
 - **API request limit per person** — nexus-api counts `RATE_LIMIT_PER_MINUTE`
   for each signed-in account instead of for the address it comes from, because
   browsers reach the API through the office-ui server. Requests without a valid

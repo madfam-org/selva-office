@@ -4,6 +4,9 @@ import { checkAdminSession } from '@/lib/verify-session';
 
 const PUBLIC_PATHS = ['/login', '/api/health', '/api/auth'];
 
+/** The page a signed-in person without the admin role sees, with status 403. */
+const NO_ACCESS_PATH = '/no-access';
+
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some(
     (pub) => pathname === pub || pathname.startsWith(`${pub}/`),
@@ -20,7 +23,9 @@ function isApiPath(pathname: string): boolean {
  * lib/verify-session.ts) and carries the `admin` role.
  *
  *   - missing / invalid / expired token: pages redirect to /login, /api/* get 401
- *   - valid token without the admin role: 403
+ *   - valid token without the admin role: 403. Pages answer with /no-access,
+ *     which names the signed-in account and offers another one; without it,
+ *     Janua's single sign-on reuses the same account on every retry.
  */
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -37,9 +42,16 @@ export async function middleware(request: NextRequest) {
   }
 
   if (session.status === 'forbidden') {
-    return isApiPath(pathname)
-      ? NextResponse.json({ error: 'forbidden', detail: 'admin role required' }, { status: 403 })
-      : new NextResponse('Forbidden: admin role required', { status: 403 });
+    if (isApiPath(pathname)) {
+      return NextResponse.json({ error: 'forbidden', detail: 'admin role required' }, { status: 403 });
+    }
+    const noAccessUrl = request.nextUrl.clone();
+    noAccessUrl.pathname = NO_ACCESS_PATH;
+    noAccessUrl.search = '';
+    if (pathname !== NO_ACCESS_PATH) {
+      noAccessUrl.searchParams.set('redirect', `${pathname}${search}`);
+    }
+    return NextResponse.rewrite(noAccessUrl, { status: 403 });
   }
 
   let response: NextResponse;

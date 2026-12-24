@@ -6,6 +6,9 @@ import { januaBaseUrl, januaClientId, safeRedirectPath } from '@/lib/janua-confi
  *
  * Generates PKCE parameters, stores state/verifier in httpOnly cookies,
  * and redirects to the Janua authorization endpoint.
+ *
+ * `?switch=1` asks Janua for its account chooser. Without it Janua signs in
+ * whichever account the browser already holds, with no question.
  */
 
 function getCallbackUrl(request: NextRequest): string {
@@ -42,6 +45,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const redirect = safeRedirectPath(searchParams.get('redirect'));
   const provider = searchParams.get('provider'); // Optional: google, github
+  const switchAccount = searchParams.get('switch') === '1';
 
   const state = generateRandomString(32);
   const codeVerifier = generateRandomString(64);
@@ -60,6 +64,10 @@ export async function GET(request: NextRequest) {
   authUrl.searchParams.set('state', state);
   authUrl.searchParams.set('code_challenge', codeChallenge);
   authUrl.searchParams.set('code_challenge_method', 'S256');
+
+  if (switchAccount) {
+    authUrl.searchParams.set('prompt', 'select_account');
+  }
 
   // If a social provider was requested, hint at it
   if (provider) {
