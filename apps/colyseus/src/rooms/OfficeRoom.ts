@@ -204,26 +204,15 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
   }
 
   /**
-   * Build the auth context for fire-and-forget chat-persistence calls
-   * to nexus-api. The org_id is taken from the joining client's verified
-   * Janua claims (when available); the room-level fallback is "default".
-   *
-   * Returns undefined when no service token is available -- the chat
-   * handler will then skip persistence rather than POST anonymously.
+   * Who chat is saved for. nexus-api files messages by organization, so a
+   * personal or demo office keeps its chat in the room only. Also undefined
+   * without a service token: the chat handler then saves nothing.
    */
-  private getChatAuth(client?: Client): ChatAuthContext | undefined {
-    const token = this.getServiceToken();
-    if (!token) {
-      return undefined;
-    }
-    let orgId = "default";
-    if (client) {
-      const auth = client.auth as AuthResult | undefined;
-      if (auth && auth.orgId !== NO_ORG) {
-        orgId = auth.orgId;
-      }
-    }
-    return { serviceToken: token, orgId };
+  private getChatAuth(): ChatAuthContext | undefined {
+    const orgId = this.getServiceTenantOrg();
+    if (!orgId) return undefined;
+    const serviceToken = this.getServiceToken();
+    return serviceToken ? { serviceToken, orgId } : undefined;
   }
 
   /** The organization whose agents work here; none in a personal or demo office. */
@@ -267,6 +256,9 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
    * Returns auth data stored on `client.auth`.
    */
   static override async onAuth(_token: string, options: OfficeJoinOptions): Promise<AuthResult> {
+    if (typeof options !== "object" || options === null) {
+      throw new ServerError(ErrorCode.AUTH_FAILED, "Join options must be an object");
+    }
     let answer = joinAuth.get(options);
     if (!answer) {
       answer =
@@ -278,6 +270,14 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     const auth = await answer;
     options.orgId = officeOf(auth);
     return auth;
+  }
+
+  /**
+   * Errors thrown by a handler end here, so what one client sends cannot stop the
+   * server for every office.
+   */
+  override onUncaughtException(err: Error, methodName: string): void {
+    logger.warn({ err, methodName }, "A room handler failed");
   }
 
   /** Check if a client is a guest and send a permission error if so. */
@@ -351,7 +351,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     });
 
     this.throttledMessage("chat", (client: Client, message: ChatMessage) => {
-      handleChat(this.state, client, message, "office", this.getChatAuth(client));
+      handleChat(this.state, client, message, "office", this.getChatAuth());
     });
 
     this.throttledMessage("emote", (client: Client, message: EmoteMessage) => {
@@ -514,7 +514,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
         });
     }
 
-    addSystemMessage(this.state, `${playerName} joined`, "office", this.getChatAuth(client));
+    addSystemMessage(this.state, `${playerName} joined`, "office", this.getChatAuth());
     this.broadcast("player_joined", {
       sessionId: client.sessionId,
       name: playerName,
@@ -541,7 +541,8 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     );
 
     const player = this.state.players.get(client.sessionId);
-    const name = player?.name ?? "Player";
+    if (!player) return; // Turned away in onJoin, so never here
+    const { name } = player;
     this.state.players.delete(client.sessionId);
     this.throttler.remove(client.sessionId);
     removeFromLockedGroups(client.sessionId);
@@ -552,7 +553,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
       this.broadcast(type, payload)
     );
 
-    addSystemMessage(this.state, `${name} left`, "office", this.getChatAuth(client));
+    addSystemMessage(this.state, `${name} left`, "office", this.getChatAuth());
     this.broadcast("player_left", { sessionId: client.sessionId });
   }
 

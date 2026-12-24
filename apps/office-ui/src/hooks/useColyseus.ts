@@ -9,7 +9,7 @@ import type {
   ChatMessage,
   Agent,
 } from '@selva/shared-types';
-import { MAX_RECONNECT_DELAY_MS } from '@/lib/constants';
+import { MAX_RECONNECT_DELAY_MS, SIGNED_OUT_RETRY_MS } from '@/lib/constants';
 import { getSessionToken } from '@/lib/api';
 import { requestRealtimeTicket } from '@/lib/realtime-ticket';
 
@@ -194,11 +194,13 @@ export function useColyseus(options?: string | ColyseusOptions): ColyseusState {
   }, []);
 
   const connect = useCallback(async (signal: AbortSignal) => {
-    const retry = () => {
+    const connectIn = (delay: number) => {
       if (signal.aborted) return;
+      reconnectTimer.current = setTimeout(() => connect(signal), delay + Math.random() * 1000);
+    };
+    const retry = () => {
       reconnectAttempts.current++;
-      const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)) + Math.random() * 1000;
-      reconnectTimer.current = setTimeout(() => connect(signal), delay);
+      connectIn(Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)));
     };
 
     try {
@@ -219,6 +221,7 @@ export function useColyseus(options?: string | ColyseusOptions): ColyseusState {
       if (signal.aborted) return;
       if (!token && !ticket) {
         setError('Your session ended. Sign in again to enter the office.');
+        connectIn(SIGNED_OUT_RETRY_MS);
         return;
       }
       const room = await client.joinOrCreate(ROOM_NAME, {

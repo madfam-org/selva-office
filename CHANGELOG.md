@@ -139,7 +139,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the same Redis database as nexus-api; `COLYSEUS_TENANT_ORG_ID` is no longer read.
 - **One office per organization** — who is joining decides the room, its agents
   and the name others see. Closing one office no longer ends agent updates in the
-  others.
+  others. Chat is saved for an organization's office only, and the server ignores
+  messages it cannot read.
 - **People see their own name in the office**, from Janua, instead of
   "Tactician", and the pricing page no longer asks someone signed in to sign in.
 - **The demo stays a demo** — someone signed in who opens `/demo` is told so and

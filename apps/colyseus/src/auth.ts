@@ -85,6 +85,14 @@ export async function redeemTicket(ticket: string): Promise<AuthResult> {
   };
 }
 
+const MAX_NAME_LENGTH = 80;
+
+/** The first readable name. A client writes its own options and demo token. */
+function displayName(...names: unknown[]): string {
+  const name = names.find((n): n is string => typeof n === "string" && n !== "");
+  return (name ?? "Player").slice(0, MAX_NAME_LENGTH);
+}
+
 /**
  * Verify a JWT token from the client's join options.
  *
@@ -113,7 +121,7 @@ export async function verifyToken(
             sub: payload.sub ?? "demo-anon",
             orgId: DEMO_ORG,
             roles: ["demo"],
-            name: options?.name ?? payload.name ?? "Visitor",
+            name: displayName(options?.name, payload.name, "Visitor"),
             isGuest: false,
             isDemo: true,
           };
@@ -133,7 +141,7 @@ export async function verifyToken(
       sub: "dev-user-00000000",
       orgId: "dev-org",
       roles: ["admin", "tactician"],
-      name: options?.name ?? "Player",
+      name: displayName(options?.name),
       isGuest: false,
       isDemo: false,
     };
@@ -158,7 +166,7 @@ export async function verifyToken(
       sub: payload.sub ?? "unknown",
       orgId,
       roles,
-      name: (payload as JWTPayload & { name?: string }).name ?? options?.name ?? "Player",
+      name: displayName(payload.name, options?.name),
       isGuest: roles.includes("guest"),
       isDemo: false,
     };

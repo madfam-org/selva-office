@@ -89,12 +89,16 @@ describe.each([
     ]);
   });
 
-  it('stays closed when nobody is signed in', async () => {
+  it('stays closed while nobody is signed in, and asks again every minute', async () => {
     fetchMock.mockImplementation(async () => new Response(null, { status: 401 }));
     renderHook(() => useHook());
-    await pass(120_000);
+    await pass(59_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(FakeSocket.opened).toHaveLength(0);
+
+    answerWithTickets();
+    await pass(3_000);
+    expect(FakeSocket.opened).toHaveLength(1);
   });
 
   it.each([

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getSessionToken } from '@/lib/api';
-import { MAX_RECONNECT_DELAY_MS } from '@/lib/constants';
+import { MAX_RECONNECT_DELAY_MS, SIGNED_OUT_RETRY_MS } from '@/lib/constants';
 import { requestRealtimeTicket, type RealtimeChannel } from '@/lib/realtime-ticket';
 
 interface LiveSocketOptions {
@@ -18,7 +18,7 @@ interface LiveSocketOptions {
  * Browsers cannot set headers on a WebSocket, so the credential is a query
  * parameter: a fresh single-use ticket for a signed-in person, or the token
  * itself for a guest, who holds it in a readable cookie. With nobody signed in
- * the socket stays closed.
+ * the socket stays closed and asks again every minute.
  *
  * @returns whether the socket is open.
  */
@@ -39,12 +39,14 @@ export function useLiveSocket(
     let socket: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const retry = () => {
+    const connectIn = (delay: number) => {
       if (stopped) return;
+      timer = setTimeout(connect, delay + Math.random() * 1000);
+    };
+
+    const retry = () => {
       attempts++;
-      const delay =
-        Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, attempts)) + Math.random() * 1000;
-      timer = setTimeout(connect, delay);
+      connectIn(Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, attempts)));
     };
 
     const open = (credential: string) => {
@@ -90,6 +92,7 @@ export function useLiveSocket(
       requestRealtimeTicket(channel)
         .then((ticket) => {
           if (ticket) open(`ticket=${encodeURIComponent(ticket)}`);
+          else connectIn(SIGNED_OUT_RETRY_MS);
         })
         .catch(retry);
     };

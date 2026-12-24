@@ -72,13 +72,19 @@ describe('entering the office', () => {
     expect(joinOrCreate).toHaveBeenCalledWith('office', { name: 'Gus', token: 'guest.jwt.sig' });
   });
 
-  it('says so, and stops, when the session has ended', async () => {
+  it('says the session has ended, and enters once the person is back', async () => {
+    const signedIn = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async () => new Response(null, { status: 401 }));
+    joinOrCreate.mockResolvedValue(fakeRoom());
     const { result } = renderHook(() => useColyseus());
-    await pass(120_000);
+    await pass(59_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(joinOrCreate).not.toHaveBeenCalled();
     expect(result.current.error).toMatch(/sign in again/i);
+
+    fetchMock.mockImplementation(signedIn);
+    await pass(3_000);
+    expect(result.current).toMatchObject({ connected: true, error: null });
   });
 
   it('tries again later when there is no ticket or no seat', async () => {

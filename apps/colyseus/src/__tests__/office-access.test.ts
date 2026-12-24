@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { matchMaker, type Server } from "@colyseus/core";
+import { getMessageBytes, matchMaker, Protocol, type Server } from "@colyseus/core";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OfficeStateSchema } from "../schema/OfficeState";
@@ -48,6 +48,8 @@ let rooms: Server;
 let base: string;
 let signGuest: (claims: Record<string, unknown>) => Promise<string>;
 const agentReads: string[] = [];
+/** The organization each saved chat message was filed under. */
+const chatSaves: string[] = [];
 const sockets: WebSocket[] = [];
 
 beforeAll(async () => {
@@ -66,6 +68,11 @@ beforeAll(async () => {
       res.end(JSON.stringify([{ id: "d1", slug: "engineering" }]));
       return;
     }
+    if (req.url === "/api/v1/chat/messages") {
+      chatSaves.push(org);
+      res.end("{}");
+      return;
+    }
     res.end(JSON.stringify({ agents: [{ id: `agent-${org}`, name: org, role: "coder" }] }));
   }).listen(0, "127.0.0.1");
   await once(services, "listening");
@@ -80,6 +87,7 @@ beforeAll(async () => {
 
   vi.stubEnv("DEV_AUTH_BYPASS", "false");
   vi.stubEnv("JANUA_ISSUER_URL", servicesUrl);
+  vi.stubEnv("NEXUS_API_URL", servicesUrl);
   vi.stubEnv("COLYSEUS_SERVICE_TOKEN", "service");
   // The platform's own organization must not leak into anyone else's office.
   vi.stubEnv("PLATFORM_ORG_ID", "platform");
@@ -101,6 +109,7 @@ beforeEach(async () => {
   for (const socket of sockets.splice(0)) socket.close(4000);
   await vi.waitFor(async () => expect(await matchMaker.query({})).toHaveLength(0));
   agentReads.length = 0;
+  chatSaves.length = 0;
   redis.down = false;
 });
 
@@ -179,6 +188,8 @@ describe("which office a person enters", () => {
     const seat = (await response.json()) as Seat;
     expect(await sit(seat)).toBe(false);
     expect(stateOf(ada).players.size).toBe(1);
+    // Nor do they leave a trace: only Ada's own arrival is in the chat.
+    expect(stateOf(ada).chatMessages.map((m) => m.content)).toEqual(["Ada joined"]);
 
     const colleague = await ask(`joinById/${ada.roomId}`, { ticket: ticket("org-a", "u2") });
     expect(await sit((await colleague.json()) as Seat)).toBe(true);
@@ -189,6 +200,10 @@ describe("which office a person enters", () => {
     const two = await join({ ticket: ticket(null, "u2") });
     expect(two.roomId).not.toBe(one.roomId);
     expect(agentReads).toEqual([]);
+
+    // Their chat stays in the room; an organization's is saved under its own name.
+    await join({ ticket: ticket("org-a", "u3") });
+    await vi.waitFor(() => expect(chatSaves).toEqual(["org-a"]));
   });
 
   it("brings a guest to their host, still as a guest", async () => {
@@ -260,5 +275,42 @@ describe("agents of an office", () => {
       listener(JSON.stringify({ agent_id: "agent-org-a", status: "working" }));
     }
     expect(agent(ada)!.status).toBe("working");
+  });
+});
+
+describe("what the server cannot read", () => {
+  it("refuses a join that is not an object", async () => {
+    const response = await ask("joinOrCreate/office", 5 as unknown as object);
+    expect(((await response.json()) as Partial<Seat>).roomId).toBeUndefined();
+  });
+
+  it("costs nobody their office", async () => {
+    const ada = await join({ ticket: ticket("org-a", "u1") });
+    const visitor = await join({ token: demoToken(), name: { toString: null } });
+    expect(player(visitor).name).toBe("Visitor");
+    const keys = [
+      "x", "y", "content", "type", "config", "status", "title", "requestId", "agentId", "action",
+      "feedback", "targetSessionId", "signal", "boardId", "whiteboardId", "color", "width", "toX",
+    ];
+    const payloads = [null, 5, "text", [], {}, Object.fromEntries(keys.map((key) => [key, {}]))];
+    const types = [
+      "move", "interact", "approve", "deny", "chat", "emote", "avatar", "webrtc_signal", "status",
+      "music_status", "meeting_title", "lock_bubble", "unlock_bubble", "megaphone_start",
+      "megaphone_stop", "spotlight_start", "spotlight_stop", "companion", "teleport",
+      "draw_stroke", "clear_whiteboard", "no_such_message",
+    ];
+    // A visitor each, or the limit on messages per second would hide most of them.
+    for (const type of types) {
+      await join({ token: demoToken() });
+      for (const payload of payloads) {
+        sockets.at(-1)!.send(getMessageBytes.raw(Protocol.ROOM_DATA, type, payload));
+      }
+    }
+    // Long enough for the room to send its state on, unreadable values included.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const ben = await join({ ticket: ticket("org-a", "u2", ["member"], "Ben") });
+    expect(ben.roomId).toBe(ada.roomId);
+    await join({ token: demoToken(), name: "Next visitor" });
   });
 });
