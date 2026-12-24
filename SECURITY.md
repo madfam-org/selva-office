@@ -87,7 +87,7 @@ The demo page generates an **unsigned JWT** on the client side with the followin
 | `org_id` | `demo-public` | Identifies all demo sessions as belonging to a synthetic organization |
 | `roles` | `["demo"]` | Grants the minimum role required to join a Colyseus room |
 
-The Colyseus server's `verifyToken()` function recognizes tokens with `org_id: "demo-public"` and skips JWKS signature verification for those tokens only. All other tokens proceed through the standard Janua JWKS validation path.
+The Colyseus server's `verifyToken()` function recognizes tokens with `org_id: "demo-public"` and skips JWKS signature verification for those tokens only. Any other token must be a guest's: signed by Janua (JWKS), with `type: "guest_access"` and `guest` as its only role. Signed-in people join with a single-use ticket.
 
 #### Why it exists
 
