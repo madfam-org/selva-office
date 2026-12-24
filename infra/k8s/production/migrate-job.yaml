@@ -18,8 +18,12 @@
 #   - hook-delete-policy BeforeHookCreation gives every sync a fresh Job (no
 #     name-collision on the immutable Job).
 #   - A FAILING PreSync hook blocks the whole sync (by design — do not deploy
-#     code whose migration didn't apply). backoffLimit gives transient DB
-#     blips a couple of retries before the sync is failed.
+#     code whose migration didn't apply). A new pod can be refused by the
+#     database for its first seconds, until the network policy knows its
+#     address, so alembic waits inside the pod (MIGRATION_DB_WAIT_SECONDS).
+#     backoffLimit only covers what outlasts that: each retry is a new pod and
+#     starts over. Three full waits must fit in activeDeadlineSeconds with room
+#     to migrate.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -93,6 +97,8 @@ spec:
             # nexus-api Deployment's env so the migration image boots cleanly.
             - name: ENVIRONMENT
               value: production
+            - name: MIGRATION_DB_WAIT_SECONDS
+              value: "120"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

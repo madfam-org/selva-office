@@ -101,6 +101,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every waiting post an approval state.
 
 ### Fixed
+- **A deploy no longer depends on the migration job's retries to reach the
+  database** — the database can refuse a new pod for its first seconds, and
+  the `nexus-api-migrate` job connected right away, so its first attempt could
+  fail and use up one of its two retries. `alembic` now retries the connection
+  inside the pod for up to `MIGRATION_DB_WAIT_SECONDS` (120 in the job, 0
+  elsewhere). A wrong password or a missing database still fails at once.
 - **One bad schedule no longer stops the others** — the worker handles each
   schedule in its own savepoint, and logs and skips one it cannot read or queue.
 - **Approving or denying a command, and posting a decision, save under row-level

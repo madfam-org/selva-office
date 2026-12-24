@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import nexus_api.models  # noqa: F401 — register all models
 from nexus_api.config import get_settings
 from nexus_api.database import Base
+from nexus_api.migration_wait import connect_when_ready
 
 config = context.config
 if config.config_file_name is not None:
@@ -38,8 +39,11 @@ def do_run_migrations(connection):
 
 async def run_async_migrations() -> None:
     connectable = create_async_engine(settings.database_url, poolclass=pool.NullPool)
-    async with connectable.connect() as connection:
+    connection = await connect_when_ready(connectable, settings.migration_db_wait_seconds)
+    try:
         await connection.run_sync(do_run_migrations)
+    finally:
+        await connection.close()
     await connectable.dispose()
 
 

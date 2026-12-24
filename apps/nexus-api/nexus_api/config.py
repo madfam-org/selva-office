@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     db_max_overflow: int = 20
     db_pool_recycle: int = 1800  # 30 minutes
     db_pool_timeout: int = 30
+    # How long ``alembic`` keeps retrying a database it cannot reach yet. 0 means
+    # one attempt; the production migration Job sets it (see migration_wait.py).
+    migration_db_wait_seconds: float = 0
     # Optional connection string for the ``app_admin`` BYPASSRLS Postgres
     # role created by migration 0028. When set, ``admin_session()`` opens
     # sessions against this connection so cross-tenant maintenance ops
