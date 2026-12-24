@@ -566,6 +566,18 @@ jobs:
           ENVIRONMENT: development
           SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
 
+      # A change and its activity event must be one commit: the organization RLS
+      # checks is set for one transaction, so an event written after the commit
+      # is refused. SQLite has no RLS, so these drive the routes on a real
+      # Postgres (own schema and login role, dropped).
+      - name: Activity events saved with their change under FORCEd RLS (real Postgres)
+        run: |
+          cd apps/nexus-api
+          uv run pytest tests/test_event_writes_under_rls.py -q
+        env:
+          ENVIRONMENT: development
+          SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva
+
       # Every model table, column and native enum must exist after
       # `alembic upgrade head` on an empty database (own database, dropped).
       - name: Migrations build the schema the models expect

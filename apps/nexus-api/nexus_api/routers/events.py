@@ -394,6 +394,10 @@ async def emit_event_db(
 
     Fire-and-forget: exceptions are logged but never raised.
 
+    Call it BEFORE ``db.commit()``. ``app.current_org_id`` lasts for one
+    transaction, so after a commit row-level security refuses the event and
+    the next commit on ``db`` raises.
+
     Callers SHOULD pass ``org_id`` so the event is broadcast to the right
     tenant's WS clients. When omitted the column default (``"default"``) is
     used and the broadcast is org-scoped to "default".
