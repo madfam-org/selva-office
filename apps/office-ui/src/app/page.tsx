@@ -5,6 +5,7 @@ import { AgentRoster } from '@/components/landing/AgentRoster';
 import { HowItWorks } from '@/components/landing/HowItWorks';
 import { EcosystemLinks } from '@/components/landing/EcosystemLinks';
 import { Footer } from '@/components/landing/Footer';
+import { buildPreviewCard } from '@/lib/seo/preview-card';
 import { getSiteConfig } from '@/lib/site-config';
 
 const { marketingUrl } = getSiteConfig();
@@ -20,6 +21,7 @@ export const metadata: Metadata = {
     url: marketingUrl,
     siteName: 'Selva',
     type: 'website',
+    images: buildPreviewCard().openGraphImages,
   },
 };
 

@@ -38,6 +38,14 @@ describe('LoginPage', () => {
     expect(screen.getByText('Sign in to access the admin console')).toBeInTheDocument();
   });
 
+  it('offers another account beside single sign-on', () => {
+    render(<LoginPage />);
+    expect(screen.getByRole('link', { name: 'Use another account' })).toHaveAttribute(
+      'href',
+      '/api/auth/sso?switch=1&redirect=%2F',
+    );
+  });
+
   it('renders the login button', () => {
     render(<LoginPage />);
     const loginBtn = screen.getByRole('button', {
