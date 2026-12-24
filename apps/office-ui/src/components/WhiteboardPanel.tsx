@@ -147,7 +147,7 @@ export const WhiteboardPanel: FC<WhiteboardPanelProps> = ({
               onClick={() => onToolChange('pen')}
               className={`retro-btn rounded px-2 py-1 text-xs ${
                 tool === 'pen'
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-accent-fg'
                   : 'bg-slate-700 text-slate-300'
               }`}
               aria-label="Pen tool"
@@ -159,7 +159,7 @@ export const WhiteboardPanel: FC<WhiteboardPanelProps> = ({
               onClick={() => onToolChange('eraser')}
               className={`retro-btn rounded px-2 py-1 text-xs ${
                 tool === 'eraser'
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-accent-fg'
                   : 'bg-slate-700 text-slate-300'
               }`}
               aria-label="Eraser tool"
@@ -196,7 +196,7 @@ export const WhiteboardPanel: FC<WhiteboardPanelProps> = ({
                 onClick={() => onWidthChange(w)}
                 className={`retro-btn rounded px-2 py-1 text-xs ${
                   width === w
-                    ? 'bg-indigo-600 text-white'
+                    ? 'bg-indigo-600 text-accent-fg'
                     : 'bg-slate-700 text-slate-300'
                 }`}
                 aria-label={`Width ${w}px`}

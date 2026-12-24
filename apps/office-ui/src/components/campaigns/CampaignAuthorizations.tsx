@@ -209,7 +209,7 @@ export const CampaignAuthorizations: FC = () => {
                 type="button"
                 disabled={busy}
                 onClick={() => void requestFresh(authorization.campaignId)}
-                className="rounded bg-indigo-600 px-3 py-1 font-mono text-[8px] text-white retro-btn disabled:opacity-50"
+                className="rounded bg-indigo-600 px-3 py-1 font-mono text-[8px] text-accent-fg retro-btn disabled:opacity-50"
               >
                 {busy ? 'Working…' : 'Request fresh review'}
               </button>
@@ -428,7 +428,7 @@ export const CampaignAuthorizations: FC = () => {
                 <button
                   type="button"
                   onClick={() => void openPreview(authorization.id)}
-                  className="rounded bg-indigo-600 px-3 py-1 font-mono text-[8px] text-white retro-btn hover:bg-indigo-500"
+                  className="rounded bg-indigo-600 px-3 py-1 font-mono text-[8px] text-accent-fg retro-btn hover:bg-accent-hover"
                 >
                   Review →
                 </button>

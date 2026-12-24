@@ -132,7 +132,7 @@ function OptionButton({
       onClick={onClick}
       className={`rounded px-3 py-1 text-xs transition-all retro-btn active:scale-90 ${
         selected
-          ? 'bg-indigo-600 text-white'
+          ? 'bg-indigo-600 text-accent-fg'
           : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
       }`}
     >
@@ -289,7 +289,7 @@ export function AvatarEditor({ open, initialConfig, onSave, onClose, companionTy
           </button>
           <button
             onClick={handleSave}
-            className="rounded bg-indigo-600 px-4 py-2 text-xs font-semibold text-white retro-btn hover:bg-indigo-500"
+            className="rounded bg-indigo-600 px-4 py-2 text-xs font-semibold text-accent-fg retro-btn hover:bg-accent-hover"
           >
             Save
           </button>

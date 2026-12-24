@@ -280,7 +280,7 @@ function DetailView({
           <button
             onClick={handleSubmitReview}
             disabled={ratingValue === 0 || submitting}
-            className="self-start rounded bg-indigo-600 px-3 py-1 font-mono text-[8px] text-white transition-colors hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
+            className="self-start rounded bg-indigo-600 px-3 py-1 font-mono text-[8px] text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed retro-btn"
           >
             Submit Review
           </button>
@@ -486,7 +486,7 @@ export const SkillMarketplace: FC<SkillMarketplaceProps> = ({ open, onClose }) =
               onClick={() => setCategory(cat)}
               className={`whitespace-nowrap px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
                 category === cat
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-accent-fg'
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >

@@ -101,6 +101,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every waiting post an approval state.
 
 ### Fixed
+- **Labels on solid accent buttons read in both themes** — `bg-indigo-600
+  text-white` in the office UI is the page ink on the green accent, 2.38:1 at
+  night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
+  the new alias `--accent-hover` (`accent-400` at night, `accent-700` by day), so
+  every solid accent button is at least 4.5:1 at rest and on hover. The pill
+  buttons no longer fade on hover, which took them to 4.24:1 by day.
+  `accent-contrast.test.ts` computes the ratios from `globals.css`.
 - **One bad schedule no longer stops the others** — the worker handles each
   schedule in its own savepoint, and logs and skips one it cannot read or queue.
 - **Approving or denying a command, and posting a decision, save under row-level

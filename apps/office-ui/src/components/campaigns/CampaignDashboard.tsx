@@ -288,7 +288,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
               onClick={() => setTab(t.id)}
               className={`whitespace-nowrap px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
                 tab === t.id
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-accent-fg'
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >
@@ -340,7 +340,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                 type="button"
                 onClick={() => void handleImport()}
                 disabled={campaignStatus === 'loading' || !importJson.trim()}
-                className="rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-white retro-btn hover:bg-indigo-500 disabled:opacity-50"
+                className="rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-accent-fg retro-btn hover:bg-accent-hover disabled:opacity-50"
               >
                 {campaignStatus === 'loading' ? 'Importing…' : 'Import Tulana Pack'}
               </button>

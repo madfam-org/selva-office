@@ -157,7 +157,7 @@ export function OfficeSizePicker({ onContinue, onUpgrade }: OfficeSizePickerProp
           <button
             type="button"
             onClick={() => onContinue({ sizeId: selected.id, tier: selected.tier })}
-            className="mt-5 w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90"
+            className="mt-5 w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover"
           >
             Continue
           </button>
