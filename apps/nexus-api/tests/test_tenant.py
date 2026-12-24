@@ -56,9 +56,7 @@ class TestTenantIsolation:
         )
         resp = await client.get("/api/v1/agents/", headers=auth_headers)
         assert resp.status_code == 200
-        agents = resp.json()
-        assert len(agents) >= 1
-        assert all(a["name"] != "GhostAgent" for a in agents)
+        assert [a["name"] for a in resp.json()["items"]] == ["OrgAgent1"]
 
     @pytest.mark.asyncio
     async def test_create_department_sets_org_id(
@@ -82,8 +80,7 @@ class TestTenantIsolation:
         )
         resp = await client.get("/api/v1/departments/", headers=auth_headers)
         assert resp.status_code == 200
-        depts = resp.json()
-        assert len(depts) >= 1
+        assert [d["slug"] for d in resp.json()["items"]] == ["test-dept-tenant"]
 
     @pytest.mark.asyncio
     async def test_dispatch_task_sets_org_id(
@@ -139,13 +136,12 @@ class TestTenantIsolation:
         # Create an agent directly in DB with a different org_id
         other_agent = Agent(name="OtherOrgAgent", role="coder", org_id="other-org")
         db_session.add(other_agent)
-        await db_session.flush()
+        await db_session.commit()
 
         resp = await client.get("/api/v1/agents/", headers=auth_headers)
         assert resp.status_code == 200
-        agents = resp.json()
-        names = [a["name"] for a in agents]
-        assert "OtherOrgAgent" not in names
+        assert resp.json()["items"] == []
+        assert resp.json()["total"] == 0
 
     @pytest.mark.asyncio
     async def test_cross_org_department_not_visible(
@@ -159,10 +155,9 @@ class TestTenantIsolation:
 
         other_dept = Department(name="Other Dept", slug="other-dept-xorg", org_id="other-org")
         db_session.add(other_dept)
-        await db_session.flush()
+        await db_session.commit()
 
         resp = await client.get("/api/v1/departments/", headers=auth_headers)
         assert resp.status_code == 200
-        depts = resp.json()
-        names = [d["name"] for d in depts]
-        assert "Other Dept" not in names
+        assert resp.json()["items"] == []
+        assert resp.json()["total"] == 0

@@ -9,7 +9,7 @@ from zero. The read now runs in ``tenant_session("platform")``.
 The SQLite tests cover the query and the error path. ``TestForcedRlsOnPostgres``
 proves the RLS context on a real Postgres; it runs when
 ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway database reachable as a role
-that can create roles (CI's test-py job sets it). It creates its own schema and
+that can create roles (CI's test-nexus-api job sets it). It creates its own schema and
 login role and drops both.
 """
 

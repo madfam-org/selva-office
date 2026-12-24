@@ -3,7 +3,7 @@
 The API writes through SQLAlchemy and the worker reads with raw SQL, so these
 cases run both against one real database, with the posting tools replaced by a
 recorder. They run when ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway
-database reachable as a role that can create schemas (CI's test-py job sets
+database reachable as a role that can create schemas (CI's test-nexus-api job sets
 it); each test creates its own schema and drops it.
 """
 

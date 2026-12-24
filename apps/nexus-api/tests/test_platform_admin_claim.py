@@ -17,9 +17,11 @@ import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexus_api import auth as _auth_mod
 from nexus_api.config import Settings
+from nexus_api.models import TenantConfig
 
 ORG_ADMIN: dict[str, Any] = {
     "sub": "org-admin",
@@ -278,7 +280,12 @@ class TestPlatformRoutes:
 
 @pytest.mark.asyncio
 class TestOwnOrganizationRoutes:
-    async def test_org_admin_updates_own_org_branding(self, client: httpx.AsyncClient) -> None:
+    async def test_org_admin_updates_own_org_branding(
+        self, client: httpx.AsyncClient, db_session: AsyncSession
+    ) -> None:
+        # The route changes an existing configuration; it does not create one.
+        db_session.add(TenantConfig(org_id=ORG_ADMIN["org_id"]))
+        await db_session.commit()
         app = _as_user(ORG_ADMIN)
         try:
             resp = await client.patch(

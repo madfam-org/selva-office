@@ -5,7 +5,7 @@ failed on each tick; 0047 adds the organization and the approval. The SQLite
 tests cover the shape; ``TestOnPostgres`` runs the migrations, a write through
 the model and the worker's own job on a real Postgres. It runs when
 ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway database reachable as a role
-that can create roles (CI's test-py job sets it), and it creates its own schema
+that can create roles (CI's test-nexus-api job sets it), and it creates its own schema
 and login role and drops both.
 """
 

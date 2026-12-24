@@ -79,13 +79,13 @@ class TestPortsDoc:
 
 
 class TestDocsLegacyPaths:
-    def test_docs_do_not_reference_selva_workers(self) -> None:
+    def test_docs_do_not_reference_autoswarm_workers(self) -> None:
         offenders: list[str] = []
         for md_file in _DOCS_DIR.rglob("*.md"):
-            if "selva_workers" in md_file.read_text(encoding="utf-8"):
+            if "autoswarm_workers" in md_file.read_text(encoding="utf-8"):
                 offenders.append(str(md_file.relative_to(_REPO_ROOT)))
         assert not offenders, (
-            "docs/ must use selva_workers paths, not selva_workers. "
+            "docs/ must use selva_workers paths, not autoswarm_workers. "
             f"Offenders: {offenders}"
         )
 

@@ -6,7 +6,7 @@ name while migration 0023 created the Postgres enums with the values. SQLite
 accepts either, so ``TestOnPostgres`` runs the migrations and writes through
 the application's own functions on a real Postgres. It runs when
 ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway database reachable as a role
-that can create roles (CI's test-py job sets it), and it creates its own schema
+that can create roles (CI's test-nexus-api job sets it), and it creates its own schema
 and login role and drops both.
 """
 

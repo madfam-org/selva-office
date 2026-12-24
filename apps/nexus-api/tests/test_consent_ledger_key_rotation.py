@@ -27,7 +27,8 @@ These tests pin the new behaviour. Coverage:
 4. Two ``is_current=true`` rows are forbidden by the partial unique
    index (Postgres-only sentinel; on SQLite we rely on the
    in-transaction flip ordering, which we also verify).
-5. Promote endpoint requires admin role (403 for non-admin tokens).
+5. Promote endpoint requires a platform administrator (403 for anyone else,
+   role names such as ``admin`` or ``platform`` included).
 6. Promote endpoint emits ``consent_ledger.key_promoted`` to
    ``task_events``.
 """
@@ -260,18 +261,19 @@ async def test_only_one_current_key_after_promotion(
 
 
 # ---------------------------------------------------------------------------
-# 5. Promote endpoint requires admin role
+# 5. Promote endpoint requires a platform administrator
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_promote_endpoint_requires_admin_role(
-    client: httpx.AsyncClient,
+@pytest.mark.parametrize("role", ["tactician", "admin", "platform"])
+async def test_promote_endpoint_refuses_role_names(
+    client: httpx.AsyncClient, role: str
 ) -> None:
-    """A token without admin/platform role MUST get 403."""
-    # The dev-bypass token used by ``auth_headers`` carries the admin
-    # role. Build a fresh test token by overriding the auth dependency
-    # for this single request.
+    """A role name never makes a platform administrator, ``admin`` included."""
+    # The dev-bypass token used by ``auth_headers`` is a platform
+    # administrator. Build a fresh test token by overriding the auth
+    # dependency for this single request.
     from nexus_api.auth import get_current_user
     from nexus_api.main import app as _fastapi_app
 
@@ -279,7 +281,7 @@ async def test_promote_endpoint_requires_admin_role(
         return {
             "sub": "regular-user",
             "user_id": "regular-user",
-            "roles": ["tactician"],  # no admin, no platform
+            "roles": [role],
             "org_id": "test-org",
             "email": "user@example.com",
         }
@@ -292,31 +294,32 @@ async def test_promote_endpoint_requires_admin_role(
             json={"new_key_value": _NEW_KEY_V2},
         )
         assert resp.status_code == 403, (
-            f"expected 403 for non-admin role, got {resp.status_code}: {resp.text}"
+            f"expected 403 for role {role!r}, got {resp.status_code}: {resp.text}"
         )
     finally:
         _fastapi_app.dependency_overrides.pop(get_current_user, None)
 
 
 @pytest.mark.asyncio
-async def test_promote_endpoint_accepts_platform_role(
+async def test_promote_endpoint_accepts_platform_administrator(
     client: httpx.AsyncClient,
 ) -> None:
-    """A token with the ``platform`` role (but not ``admin``) MUST succeed."""
+    """The verified ``is_admin`` claim is enough, whatever the role names."""
     from nexus_api.auth import get_current_user
     from nexus_api.main import app as _fastapi_app
 
-    async def _platform_user() -> dict[str, object]:
+    async def _platform_admin() -> dict[str, object]:
         return {
-            "sub": "platform-user",
-            "user_id": "platform-user",
-            "roles": ["platform"],
-            "org_id": "platform",
-            "email": "ops@madfam.io",
+            "sub": "platform-admin",
+            "user_id": "platform-admin",
+            "roles": ["member"],
+            "org_id": "test-org",
+            "email": "platform-admin@example.com",
+            "is_admin": True,
         }
 
     try:
-        _fastapi_app.dependency_overrides[get_current_user] = _platform_user
+        _fastapi_app.dependency_overrides[get_current_user] = _platform_admin
         resp = await client.post(
             _PROMOTE_URL,
             headers={"Authorization": "Bearer test-token"},

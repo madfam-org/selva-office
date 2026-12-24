@@ -122,17 +122,17 @@ async def test_list_maps(
     auth_headers: dict[str, str],
     db_session: AsyncSession,
 ) -> None:
-    """Listing maps returns all maps for the tenant."""
+    """Listing maps returns the tenant's maps and nobody else's."""
     await _create_map(db_session, name="map-a")
     await _create_map(db_session, name="map-b")
+    await _create_map(db_session, name="map-c", org_id="other-org")
     await db_session.commit()
 
     resp = await client.get("/api/v1/maps", headers=auth_headers)
     assert resp.status_code == 200
     data = resp.json()
-    # Dev auth bypass resolves to "default" org, seeded maps are "dev-org"
-    # so the list may be empty for the default tenant. The endpoint works.
-    assert isinstance(data, list)
+    assert data["total"] == 2
+    assert {m["name"] for m in data["items"]} == {"map-a", "map-b"}
 
 
 # ---------------------------------------------------------------------------

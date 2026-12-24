@@ -11,7 +11,7 @@ read in ``tenant_session("platform")``, the marker the policies admit.
 The SQLite tests cover the queries, the marker and the absent and error paths.
 ``TestForcedRlsOnPostgres`` proves the RLS context on a real Postgres; it runs
 when ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway database reachable as a
-role that can create roles (CI's test-py job sets it). It creates its own
+role that can create roles (CI's test-nexus-api job sets it). It creates its own
 schema and login role and drops both.
 """
 

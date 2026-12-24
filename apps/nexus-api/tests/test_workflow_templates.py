@@ -15,11 +15,11 @@ import pytest
 
 @pytest.mark.asyncio()
 async def test_list_templates(client: httpx.AsyncClient, auth_headers: dict[str, str]) -> None:
-    """GET /templates returns all 5 built-in templates."""
+    """GET /templates returns every built-in template."""
     resp = await client.get("/api/v1/workflows/templates", headers=auth_headers)
     assert resp.status_code == 200
     data = resp.json()
-    assert len(data) == 5
+    assert len(data) == 6
 
     filenames = {t["filename"] for t in data}
     assert filenames == {
@@ -27,6 +27,7 @@ async def test_list_templates(client: httpx.AsyncClient, auth_headers: dict[str,
         "content-marketing.yaml",
         "data-analysis.yaml",
         "devops-pipeline.yaml",
+        "meeting-notes.yaml",
         "video-production.yaml",
     }
 

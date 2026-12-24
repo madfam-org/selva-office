@@ -121,6 +121,19 @@ _rate_limit_patch.start()
 
 
 @pytest.fixture(autouse=True)
+def _reset_dispatch_limiter() -> None:
+    """Forget earlier dispatches: the limiter is shared by the whole process.
+
+    Every test signs in as the same person, so without this the dispatches of
+    several fast files add up to the per-minute limit and an unrelated test
+    gets a 429.
+    """
+    from nexus_api.routers import swarms  # noqa: PLC0415
+
+    swarms._dispatch_limiter._messages.clear()
+
+
+@pytest.fixture(autouse=True)
 async def _setup_database() -> AsyncGenerator[None, None]:
     """Create all tables before each test and drop them after.
 
