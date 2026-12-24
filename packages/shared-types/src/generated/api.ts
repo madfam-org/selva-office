@@ -3309,20 +3309,42 @@ export interface paths {
         };
         /**
          * List Schedules
-         * @description Return all schedules owned by the authenticated user.
+         * @description Return the schedules of the caller's organization, newest first.
          */
         get: operations["list_schedules_api_v1_schedules__get"];
         put?: never;
         /**
          * Create Schedule
-         * @description Create a recurring schedule.  The Celery Beat scheduler dynamically
-         *     picks up new entries via the ``schedules`` Postgres table.
+         * @description Create a recurring schedule. It runs once an administrator approves it.
          */
         post: operations["create_schedule_api_v1_schedules__post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}/hitl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Decide Schedule
+         * @description Approve or deny a schedule of the caller's organization.
+         *
+         *     One approval covers every later run. Denying an approved schedule stops it,
+         *     along with the posts it has queued and not sent.
+         */
+        patch: operations["decide_schedule_api_v1_schedules__schedule_id__hitl_patch"];
         trace?: never;
     };
     "/api/v1/schedules/{schedule_id}": {
@@ -3337,7 +3359,10 @@ export interface paths {
         post?: never;
         /**
          * Cancel Schedule
-         * @description Cancel (delete) a schedule. Users cancel their own; platform admins may cancel any.
+         * @description Cancel (delete) a schedule, along with the posts it has queued and not sent.
+         *
+         *     Administrators cancel any schedule of their organization, whoever created
+         *     it; platform administrators may cancel any.
          */
         delete: operations["cancel_schedule_api_v1_schedules__schedule_id__delete"];
         options?: never;
@@ -3357,7 +3382,7 @@ export interface paths {
         put?: never;
         /**
          * Create Scheduled Action
-         * @description Enqueue a single due-row for the worker social_post executor.
+         * @description Queue one post. The worker sends it once an administrator approves it.
          */
         post: operations["create_scheduled_action_api_v1_scheduled_actions__post"];
         delete?: never;
@@ -3398,7 +3423,7 @@ export interface paths {
         head?: never;
         /**
          * Update Hitl Status
-         * @description Approve or deny a playbook-gated scheduled social post.
+         * @description Approve or deny a queued post of the caller's organization (administrators).
          */
         patch: operations["update_hitl_status_api_v1_scheduled_actions__action_id__hitl_patch"];
         trace?: never;
@@ -5110,9 +5135,11 @@ export interface components {
             campaign_id?: string | null;
             /**
              * Require Hitl
+             * @description Every post waits for approval; this cannot be turned off.
              * @default true
+             * @constant
              */
-            require_hitl: boolean;
+            require_hitl: true;
         };
         /** ChatHistoryResponse */
         ChatHistoryResponse: {
@@ -7099,11 +7126,15 @@ export interface components {
         ScheduleCreate: {
             /**
              * Cron Expr
-             * @description Standard 5-field crontab expression
+             * @description Standard 5-field crontab expression, in UTC. Ranges, steps, lists and English month and weekday names are accepted (`0 9-17/2 * * MON-FRI`).
              * @example 0 9 * * 1
              */
             cron_expr: string;
-            action: components["schemas"]["ScheduledAction"];
+            /**
+             * Action
+             * @constant
+             */
+            action: "social_post";
             /** Payload */
             payload?: {
                 [key: string]: unknown;
@@ -7117,6 +7148,8 @@ export interface components {
             id: string;
             /** User Id */
             user_id: string;
+            /** Org Id */
+            org_id: string;
             /** Cron Expr */
             cron_expr: string;
             action: components["schemas"]["ScheduledAction"];
@@ -7128,6 +7161,12 @@ export interface components {
             enabled: boolean;
             /** Description */
             description: string | null;
+            /** Hitl Status */
+            hitl_status: string;
+            /** Hitl Decided By */
+            hitl_decided_by: string | null;
+            /** Hitl Decided At */
+            hitl_decided_at: string | null;
             /** Created At */
             created_at: string;
             /** Last Run At */
@@ -7169,8 +7208,11 @@ export interface components {
             };
             /** Playbook Id */
             playbook_id?: string | null;
-            /** Hitl Status */
-            hitl_status?: ("approved" | "denied" | "pending") | null;
+            /**
+             * Hitl Status
+             * @description Optional: a new post always starts as pending. An organization administrator decides on it through the hitl route.
+             */
+            hitl_status?: "pending" | null;
             /** Persona Id */
             persona_id?: string | null;
             /**
@@ -13248,6 +13290,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_schedule_api_v1_schedules__schedule_id__hitl_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduledActionHitlUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

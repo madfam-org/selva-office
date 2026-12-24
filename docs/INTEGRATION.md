@@ -211,11 +211,32 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
 |----------|------|---------|
 | `POST /api/v1/campaigns/import-tulana-pack` | Bearer (Janua JWT) | Validate Tulana export JSON, rank SKUs, optional `dispatch_tasks` |
 | `POST /api/v1/campaigns/crm-handoff` | Bearer | HITL-gated Phynd CRM staging for approved drafts |
-| `POST /api/v1/campaigns/schedule-social` | Bearer | Enqueue Tulana social cadence rows (`scheduled_actions`) |
+| `POST /api/v1/campaigns/schedule-social` | Bearer (organization member) | Queue Tulana social cadence posts (`scheduled_actions`); each waits for approval |
 | `POST /api/v1/campaigns/tulana-feedback` | Bearer | Push campaign outcomes to Tulana buyer-signal API |
 | `GET /api/v1/scheduled-actions/` | Bearer | List org scheduled social rows (filter `?status=pending`) |
-| `PATCH /api/v1/scheduled-actions/{id}/hitl` | Bearer | Approve/deny playbook-gated posts |
-| `POST /api/v1/schedules/` | Bearer | Recurring cron; **`social_post`** auto-injects JWT `org_id` and validates platform payload for materializer |
+| `PATCH /api/v1/scheduled-actions/{id}/hitl` | Bearer (organization administrator) | Approve or deny a queued post |
+| `POST /api/v1/schedules/` | Bearer (organization administrator) | Create a recurring post (see below) |
+| `GET /api/v1/schedules/` | Bearer (organization administrator) | List the organization's schedules |
+| `PATCH /api/v1/schedules/{id}/hitl` | Bearer (organization administrator) | Approve or deny a schedule |
+| `DELETE /api/v1/schedules/{id}` | Bearer (organization administrator) | Cancel a schedule |
+
+### Recurring schedules and approval
+
+- The worker sends approved posts only. A one-off or campaign post is approved
+  one by one. A recurring schedule is approved once, and that approval covers
+  every later run.
+- There is no edit route. To change a schedule, cancel it and create another; the
+  new one starts `pending`.
+- Denying or cancelling a schedule also stops the posts it has queued and not
+  sent, such as one waiting to be retried.
+- `cron_expr` has five fields and is read in UTC. It takes ranges, steps, lists
+  and English month and weekday names (`0 9-17/2 * * MON-FRI`). When both day
+  fields are restricted, a day that satisfies either one matches. Anything the
+  worker could not run is refused with a 422 (`selva_workflows.cron`, used by
+  both sides).
+- `action` is `social_post`, the only action the worker runs.
+- Posts go out from accounts configured in the worker's environment and picked
+  with `payload.persona_id`; they are not separate per organization.
 
 ### Office UI
 
@@ -228,7 +249,8 @@ Implementation: `apps/nexus-api/nexus_api/routers/campaigns.py`,
 `apps/office-ui/src/components/campaigns/`, worker `graphs/campaign.py`,
 `jobs/social_post_executor.py`, `jobs/schedule_materializer.py`.
 Tests: `apps/nexus-api/tests/test_tulana_campaign_import.py`,
-`test_scheduled_actions_router.py`, `apps/workers/tests/test_campaign_graph.py`,
+`test_scheduled_actions_router.py`, `test_schedules_api.py`,
+`test_schedules_worker_postgres.py`, `apps/workers/tests/test_campaign_graph.py`,
 `test_schedule_materializer.py`.
 
 Tulana webhook outcomes (pricing apply) use existing `TULANA_API_URL` +

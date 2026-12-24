@@ -2,7 +2,9 @@
 
 Each of these requests writes rows of more than one organization, or of an
 organization the caller's token does not name, while a session may only write
-rows of the organization it was opened for. SQLite has no row security, so
+rows of the organization it was opened for. A schedule change writes only the
+caller's own organization, and must do it before the commit that ends the
+session's setting. SQLite has no row security, so
 these drive the routes on a real Postgres as a plain role that owns the
 tables. They run when ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway
 database reachable as a role that can create roles (CI's test-py job sets it),
@@ -63,7 +65,10 @@ def _build(conn: sa.Connection) -> None:
     strict._TENANT_TABLES = _RLS_TABLES
     with Operations.context(MigrationContext.configure(conn)):
         _migration("0023_add_hitl_confidence_tables.py").upgrade()
+        _migration("0031_add_scheduled_actions.py").upgrade()
+        _migration("0045_add_schedules.py").upgrade()
         _migration("0046_add_command_approval_requests.py").upgrade()
+        _migration("0047_add_schedule_approval.py").upgrade()
         for table in _RLS_TABLES:
             conn.execute(sa.text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
         strict._create_strict_policies()
@@ -212,3 +217,33 @@ async def test_a_posted_decision_is_saved_for_the_organization_it_names(
     )
     for table in _RLS_TABLES:
         assert await _rows(f"SELECT 1 FROM {table}", "org-b") == []
+
+
+async def test_a_schedule_change_is_saved_with_its_event(
+    client: httpx.AsyncClient, pg: AsyncEngine
+) -> None:
+    client.headers["Authorization"] = "x"
+    schedules = "/api/v1/schedules/"
+    _sign_in_administrator("org-a")
+    post = {"platform": "bluesky", "text": "hello"}
+    body = {"cron_expr": "0 9 * * MON", "action": "social_post", "payload": post}
+
+    created = await client.post(schedules, json=body)
+    assert created.status_code == 201, created.text
+    schedule = schedules + created.json()["id"]
+    for decision in ("approved", "denied"):
+        resp = await client.patch(f"{schedule}/hitl", json={"decision": decision})
+        assert resp.status_code == 200, resp.text
+        assert await _rows("SELECT org_id, hitl_status FROM schedules") == [("org-a", decision)]
+
+    _sign_in_administrator("org-b")  # a platform administrator may cancel any schedule
+    resp = await client.delete(schedule)
+    assert resp.status_code == 204, resp.text
+
+    assert await _rows("SELECT id FROM schedules") == []
+    assert await _rows("SELECT org_id, event_type FROM task_events ORDER BY created_at") == [
+        ("org-a", "schedule.created"),
+        ("org-a", "schedule.approved"),
+        ("org-a", "schedule.denied"),
+        ("org-b", "schedule.deleted"),
+    ]

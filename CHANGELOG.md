@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Recurring schedules, open to organization administrators** — the
+  `/api/v1/schedules` routes, closed until now, let an administrator create,
+  list, approve and cancel the schedules of their own organization. A schedule
+  starts `pending` and is approved once with the new
+  `PATCH /api/v1/schedules/{id}/hitl`; the approval covers every later run.
+  Denying or cancelling it also stops the posts it has queued and not sent.
+  Migration 0047 adds `org_id`, `hitl_status` and who decided and when. The API
+  accepts only `social_post`, the one action the worker runs. See
+  `docs/INTEGRATION.md` → Recurring schedules and approval.
+- **One cron parser for the API and the worker** (`selva_workflows.cron`) —
+  ranges with steps (`9-17/2`) and month and weekday names (`MON-FRI`) now work,
+  a day matches when either restricted day field does, as in standard cron, and
+  the API answers 422 to an expression the worker could not run.
 - **A tenant's own Anthropic account in a task exception, off** — the tenant
   policy book gains `extra_provider_accounts`, an explicit allow-list of extra
   accounts (`anthropic-<suffix>`) a task exception may name in
@@ -79,7 +92,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   wedges (A–F), CGA gate tracker, wave-mapped implementation plan, GTM
   sequencing, and leadership scorecard.
 
+### Changed
+- **Every queued social post waits for approval by an organization
+  administrator** — one-off and campaign posts start `pending` and the worker
+  sends approved rows only. The server sets the approval state: on creation,
+  `hitl_status` accepts only `pending` and `require_hitl` only `true`. Queuing a
+  post needs an account that belongs to an organization. Migration 0047 gives
+  every waiting post an approval state.
+
 ### Fixed
+- **One bad schedule no longer stops the others** — the worker handles each
+  schedule in its own savepoint, and logs and skips one it cannot read or queue.
 - **Approving or denying a command, and posting a decision, save under row-level
   security** — each writes rows of an organization the caller's token does not
   name, which the strict policies refuse on the request's own session, so the

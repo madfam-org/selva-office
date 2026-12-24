@@ -234,12 +234,11 @@ class TestDrainQueryShape:
     def test_filters_scheduled_for_due(self) -> None:
         assert "scheduled_for <= NOW()" in executor._CLAIM_DUE_ROWS_SQL
 
-    def test_skips_pending_hitl_rows(self) -> None:
-        # The audit explicitly required "if the row's playbook requires
-        # approval and approval status isn't approved, skip the row".
-        sql = executor._CLAIM_DUE_ROWS_SQL
-        assert "playbook_id IS NULL" in sql
-        assert "hitl_status = 'approved'" in sql
+    def test_claims_approved_rows_only(self) -> None:
+        # Behaviour on a real database: nexus-api's test_schedules_worker_postgres.
+        where = executor._CLAIM_DUE_ROWS_SQL.split("WHERE", 1)[1].split("ORDER BY", 1)[0]
+        assert "AND hitl_status = 'approved'" in where
+        assert "OR" not in where.split()
 
     def test_orders_by_scheduled_for(self) -> None:
         assert "ORDER BY scheduled_for" in executor._CLAIM_DUE_ROWS_SQL

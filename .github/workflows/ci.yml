@@ -530,13 +530,21 @@ jobs:
           ENVIRONMENT: development
 
       # No migration created `schedules`, so the worker's materializer failed on
-      # every tick; 0045 creates it. The Postgres case runs the migration, a
-      # write through the model and the worker's own job (own schema and login
-      # role, dropped).
-      - name: Schedules table migration (0045) + worker materializer
+      # every tick; 0045 creates it and 0047 adds the organization and the
+      # approval. The HTTP cases cover who may create, approve and cancel. The
+      # Postgres cases run the migrations, the API and the worker's own jobs
+      # against one database (own schemas and login role, dropped).
+      - name: Recurring schedules (migrations 0045 and 0047, API rules, worker)
         run: |
+          uv run pytest packages/workflows/tests/test_cron.py -q
           cd apps/nexus-api
-          uv run pytest tests/test_migration_0045_schedules.py -q
+          uv run pytest \
+            tests/test_migration_0045_schedules.py \
+            tests/test_schedules_api.py \
+            tests/test_schedules_social_post.py \
+            tests/test_schedules_worker_postgres.py \
+            tests/test_scheduled_actions_router.py \
+            -q
         env:
           ENVIRONMENT: development
           SELVA_RLS_TEST_DATABASE_URL: postgresql://selva:selva@localhost:5432/selva

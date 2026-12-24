@@ -422,6 +422,23 @@ async def require_non_demo(
     return user
 
 
+async def require_org_caller(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Admit a caller acting for an organization, for routes that queue posts.
+
+    Refuses guest and demo accounts, and tokens that name no organization. A
+    worker call passes: it names its organization in ``X-Selva-Tenant-Org``.
+    """
+    roles = user.get("roles", [])
+    if "guest" in roles or "demo" in roles or not user.get("org_id"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This action needs an account that belongs to an organization",
+        )
+    return user
+
+
 async def require_a2a_caller(
     user: dict[str, Any] = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
