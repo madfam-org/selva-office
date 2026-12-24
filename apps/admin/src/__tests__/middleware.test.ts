@@ -231,6 +231,27 @@ describe('admin middleware: verified sessions', () => {
     expect(passedThrough(res)).toBe(false);
   });
 
+  it('answers that 403 with the no-access page, keeping the page asked for', async () => {
+    const token = await januaToken({ claims: { roles: ['tactician'] } });
+    const res = await middleware(request('/agents?tab=active', { cookie: token }));
+    expect(res.status).toBe(403);
+    const shown = new URL(res.headers.get('x-middleware-rewrite')!);
+    expect(shown.host).toBe('admin.example.test');
+    expect(shown.pathname).toBe('/no-access');
+    expect(shown.searchParams.get('redirect')).toBe('/agents?tab=active');
+  });
+
+  it('does not nest the no-access page as its own destination', async () => {
+    const token = await januaToken({ claims: { roles: ['tactician'] } });
+    const res = await middleware(request('/no-access?redirect=%2Fagents', { cookie: token }));
+    expect(res.status).toBe(403);
+    expect(new URL(res.headers.get('x-middleware-rewrite')!).searchParams.get('redirect')).toBeNull();
+  });
+
+  it('sends a signed-out visitor of the no-access page to /login', async () => {
+    expectLoginRedirect(await middleware(request('/no-access')), '/no-access');
+  });
+
   it('returns 403 JSON on API paths for a valid token without the admin role', async () => {
     const token = await januaToken({ claims: { roles: [] } });
     const res = await middleware(request('/api/agents', { cookie: token }));
