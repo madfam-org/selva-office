@@ -2,6 +2,8 @@
 
 import { useState, useRef, useEffect, useCallback, type FC } from 'react';
 import type { Department, Agent, ApprovalRequest, ChatMessage } from '@selva/shared-types';
+import type { VoiceMode } from '@/hooks/useVoiceMode';
+import { VoiceModeButton } from '@/components/VoiceModeButton';
 import { formatHM } from '@/lib/format-time';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -46,6 +48,8 @@ interface SimplifiedViewProps {
   onDispatchTask: () => void;
   onOpenMarketplace?: () => void;
   onToggleViewMode: () => void;
+  voiceMode?: VoiceMode | null;
+  onChangeVoiceMode?: () => void;
   colyseusConnected: boolean;
   approvalsConnected: boolean;
 }
@@ -60,6 +64,8 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
   onDispatchTask,
   onOpenMarketplace,
   onToggleViewMode,
+  voiceMode = null,
+  onChangeVoiceMode,
   colyseusConnected,
   approvalsConnected,
 }) => {
@@ -89,7 +95,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
   return (
     <div className="flex h-full flex-col bg-slate-900 text-slate-200" role="main" aria-label="Selva Office - Simplified View">
       {/* Header */}
-      <header className="flex items-center justify-between border-b border-slate-700 bg-slate-900/95 px-4 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-900/95 px-4 py-3">
         <div className="flex items-center gap-3">
           <h1 className="pixel-text text-[12px] uppercase tracking-wider text-indigo-400">
             Selva Office
@@ -111,7 +117,14 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
             <span className="text-slate-500">API</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {voiceMode && onChangeVoiceMode && (
+            <VoiceModeButton
+              mode={voiceMode}
+              onClick={onChangeVoiceMode}
+              className="rounded bg-slate-700 px-2 py-1 font-mono text-[8px] text-slate-300 transition-colors hover:bg-slate-600 hover:text-white"
+            />
+          )}
           {onOpenMarketplace && (
             <button
               onClick={onOpenMarketplace}

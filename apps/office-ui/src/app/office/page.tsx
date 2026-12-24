@@ -6,12 +6,15 @@ import { useEffect, useState } from 'react';
 import { OfficeExperience } from '@/components/OfficeExperience';
 import { PreJoinScreen, shouldSkipPreJoin } from '@/components/PreJoinScreen';
 import { VoiceModeChangeModal } from '@/components/VoiceModeChangeModal';
-import { useVoiceMode } from '@/hooks/useVoiceMode';
+import { useVoiceMode, type VoiceMode } from '@/hooks/useVoiceMode';
 
 export default function OfficePage() {
   const router = useRouter();
   const { status, loading } = useVoiceMode();
   const [modalOpen, setModalOpen] = useState(false);
+  // The dialog saves through its own copy of the hook. Reloading the status here
+  // would show the loading screen and drop the person out of the room.
+  const [changedMode, setChangedMode] = useState<VoiceMode | null>(null);
   const [preJoinDone, setPreJoinDone] = useState(false);
 
   useEffect(() => {
@@ -44,15 +47,16 @@ export default function OfficePage() {
 
   return (
     <>
-      <OfficeExperience mode="live" />
-      <button
-        type="button"
-        onClick={() => setModalOpen(true)}
-        className="fixed right-4 top-4 z-hud rounded bg-slate-800/80 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-      >
-        Voice mode: {status.voice_mode}
-      </button>
-      <VoiceModeChangeModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      <OfficeExperience
+        mode="live"
+        voiceMode={changedMode ?? status.voice_mode}
+        onChangeVoiceMode={() => setModalOpen(true)}
+      />
+      <VoiceModeChangeModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        onChanged={(next) => setChangedMode(next.voice_mode)}
+      />
     </>
   );
 }

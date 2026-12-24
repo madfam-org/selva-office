@@ -4,11 +4,12 @@ import { useEffect, useRef } from 'react';
 
 import { VoiceModeStep } from '@/components/VoiceModeStep';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import type { OnboardingStatus } from '@/hooks/useVoiceMode';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onChanged?: () => void;
+  onChanged?: (status: OnboardingStatus) => void;
 }
 
 export function VoiceModeChangeModal({ open, onClose, onChanged }: Props) {
@@ -53,8 +54,8 @@ export function VoiceModeChangeModal({ open, onClose, onChanged }: Props) {
         </div>
         <VoiceModeStep
           mode="change"
-          onDone={() => {
-            onChanged?.();
+          onDone={(status) => {
+            onChanged?.(status);
             onClose();
           }}
         />

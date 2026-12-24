@@ -2,7 +2,9 @@
 
 import { memo, useRef, useEffect, type FC } from 'react';
 import type { Department } from '@selva/shared-types';
+import type { VoiceMode } from '@/hooks/useVoiceMode';
 import { ThemeToggle } from './ThemeToggle';
+import { VoiceModeButton } from './VoiceModeButton';
 
 /**
  * Player position changes faster than 4px (one minimap pixel at default scale)
@@ -29,6 +31,8 @@ interface HUDProps {
   rosterInset?: boolean;
   viewMode?: 'game' | 'simple';
   onToggleViewMode?: () => void;
+  voiceMode?: VoiceMode | null;
+  onChangeVoiceMode?: () => void;
 }
 
 const WORLD_WIDTH = 1600;
@@ -190,6 +194,8 @@ export const HUD: FC<HUDProps> = ({
   rosterInset = false,
   viewMode = 'game',
   onToggleViewMode,
+  voiceMode = null,
+  onChangeVoiceMode,
 }) => {
   const tokenPercent = computeTokens
     ? Math.min((computeTokens.used / computeTokens.limit) * 100, 100)
@@ -239,15 +245,24 @@ export const HUD: FC<HUDProps> = ({
             <span className="text-indigo-400">{userName}</span>
           </div>
         )}
-        {onToggleViewMode && (
-          <button
-            onClick={onToggleViewMode}
-            className="hidden sm:block retro-panel retro-btn px-3 py-1.5 font-mono text-[8px] text-slate-300 transition-colors hover:text-white"
-            aria-label={viewMode === 'game' ? 'Switch to simple view' : 'Switch to game view'}
-          >
-            {viewMode === 'game' ? 'Simple View' : 'Game View'}
-          </button>
-        )}
+        <div className="hidden sm:flex items-stretch gap-2">
+          {onToggleViewMode && (
+            <button
+              onClick={onToggleViewMode}
+              className="retro-panel retro-btn px-3 py-1.5 font-mono text-[8px] text-slate-300 transition-colors hover:text-white"
+              aria-label={viewMode === 'game' ? 'Switch to simple view' : 'Switch to game view'}
+            >
+              {viewMode === 'game' ? 'Simple View' : 'Game View'}
+            </button>
+          )}
+          {voiceMode && onChangeVoiceMode && (
+            <VoiceModeButton
+              mode={voiceMode}
+              onClick={onChangeVoiceMode}
+              className="retro-panel retro-btn px-3 py-1.5 font-mono text-[8px] text-slate-300 transition-colors hover:text-white"
+            />
+          )}
+        </div>
         {onToggleViewMode && (
           <div className="hidden sm:block">
             <ThemeToggle />
