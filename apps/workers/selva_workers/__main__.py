@@ -973,116 +973,13 @@ def _coerce_json_field(value: object, fallback: object) -> object:
     return value
 
 
-async def _claim_pending_db_tasks(settings, limit: int) -> list[dict[str, object]]:
-    """Claim DB-pending tasks that missed Redis publication.
-
-    Nexus marks tasks as ``pending`` when the database write succeeded but
-    Redis Stream publication failed. This worker-side reclaim loop treats
-    ``swarm_tasks`` as a minimal durable outbox until a dedicated outbox table
-    exists.
-    """
-    if not settings.database_url:
-        return []
-
-    from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import create_async_engine
-
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-    worker_id = f"db-reclaim:{id(asyncio.current_task())}"
-    try:
-        async with engine.begin() as conn:
-            result = await conn.execute(
-                text(
-                    """
-                    WITH claimed AS (
-                        SELECT id
-                        FROM swarm_tasks
-                        WHERE status = 'pending'
-                          AND NOT EXISTS (
-                              SELECT 1
-                              FROM swarm_task_outbox o
-                              WHERE o.task_id = swarm_tasks.id
-                                AND o.status IN ('pending', 'retryable')
-                          )
-                        ORDER BY created_at
-                        LIMIT :limit
-                        FOR UPDATE SKIP LOCKED
-                    )
-                    UPDATE swarm_tasks AS t
-                    SET status = 'queued',
-                        retry_count = retry_count + 1,
-                        worker_id = :worker_id
-                    FROM claimed
-                    WHERE t.id = claimed.id
-                    RETURNING
-                        t.id::text AS id,
-                        t.description AS description,
-                        t.graph_type AS graph_type,
-                        t.assigned_agent_ids AS assigned_agent_ids,
-                        t.payload AS payload,
-                        t.org_id AS org_id,
-                        t.workflow_id::text AS workflow_id,
-                        (
-                            SELECT yaml_content
-                            FROM workflows
-                            WHERE workflows.id = t.workflow_id
-                        ) AS workflow_yaml
-                    """
-                ),
-                {"limit": limit, "worker_id": worker_id},
-            )
-            rows = result.mappings().all()
-    except Exception:
-        logger.warning("Failed to reclaim DB-pending swarm tasks", exc_info=True)
-        return []
-    finally:
-        await engine.dispose()
-
-    reclaimed: list[dict[str, object]] = []
-    for row in rows:
-        payload = _coerce_json_field(row.get("payload"), {})
-        assigned_agent_ids = _coerce_json_field(row.get("assigned_agent_ids"), [])
-        if not isinstance(payload, dict):
-            payload = {}
-        if not isinstance(assigned_agent_ids, list):
-            assigned_agent_ids = []
-        envelope = payload.get("_selva_envelope") if isinstance(payload, dict) else None
-        if not isinstance(envelope, dict):
-            envelope = {}
-
-        org_id = str(row.get("org_id") or envelope.get("org_id") or "")
-        graph_type = str(row.get("graph_type") or envelope.get("graph_type") or "sequential")
-        task_data: dict[str, object] = {
-            "schema": "selva.task-envelope/v1",
-            "task_id": str(row["id"]),
-            "org_id": org_id,
-            "audience": envelope.get("audience") or resolve_audience(org_id).value,
-            "graph_type": graph_type,
-            "idempotency_key": envelope.get("idempotency_key") or str(row["id"]),
-            "source": envelope.get("source") or "db-reclaim",
-            "desired_state_hash": envelope.get("desired_state_hash"),
-            "description": str(row.get("description") or ""),
-            "assigned_agent_ids": assigned_agent_ids,
-            "required_skills": (
-                payload.get("required_skills", [])
-                if isinstance(payload, dict)
-                else []
-            ),
-            "payload": payload,
-            "request_id": envelope.get("request_id"),
-        }
-        workflow_yaml = row.get("workflow_yaml")
-        if workflow_yaml:
-            task_data["workflow_yaml"] = str(workflow_yaml)
-        reclaimed.append(task_data)
-
-    if reclaimed:
-        logger.warning("Reclaimed %d DB-pending swarm task(s)", len(reclaimed))
-    return reclaimed
-
-
 async def _publish_retryable_outbox(settings, limit: int) -> int:
-    """Publish pending/retryable swarm task outbox rows to Redis Streams."""
+    """Publish pending/retryable swarm task outbox rows to Redis Streams.
+
+    The only way back for a task whose publish failed. A ``pending`` task with
+    no outbox row (a task-board card, or one saved before 2026-12-23) owes no
+    message and is left alone.
+    """
     if not settings.database_url:
         return 0
 
@@ -1100,6 +997,7 @@ async def _publish_retryable_outbox(settings, limit: int) -> int:
                     SELECT
                         id::text AS id,
                         task_id::text AS task_id,
+                        org_id,
                         stream_name,
                         payload,
                         retry_count
@@ -1146,6 +1044,12 @@ async def _publish_retryable_outbox(settings, limit: int) -> int:
                             "outbox_id": outbox_id,
                             "stream_message_id": stream_message_id,
                         },
+                    )
+                    # Row security hides the task from a connection that names
+                    # no organization. Local to this transaction.
+                    await conn.execute(
+                        text("SELECT set_config('app.current_org_id', :org_id, true)"),
+                        {"org_id": str(row["org_id"])},
                     )
                     await conn.execute(
                         text(
@@ -1203,31 +1107,6 @@ async def _publish_retryable_outbox(settings, limit: int) -> int:
     if published:
         logger.info("Published %d swarm task outbox row(s)", published)
     return published
-
-
-async def _process_db_task_with_semaphore(task_data: dict[str, object]) -> None:
-    assert _task_semaphore is not None
-    task_id = task_data.get("task_id", "unknown")
-    async with _task_semaphore:
-        try:
-            await process_task(task_data)
-        except Exception:
-            logger.exception("DB-reclaimed task %s failed before status update", task_id)
-
-
-async def _periodic_pending_db_reclaim(settings) -> None:
-    interval = max(settings.redis_block_timeout_ms / 1000, 5.0)
-    while not _shutdown.is_set():
-        await asyncio.sleep(interval)
-        if _shutdown.is_set() or _task_semaphore is None:
-            continue
-        tasks = await _claim_pending_db_tasks(settings, settings.max_concurrent_tasks)
-        for task_data in tasks:
-            if _shutdown.is_set():
-                break
-            task = asyncio.create_task(_process_db_task_with_semaphore(task_data))
-            _active_tasks.add(task)
-            task.add_done_callback(_active_tasks.discard)
 
 
 async def _periodic_outbox_publish(settings) -> None:
@@ -1360,10 +1239,6 @@ async def main() -> None:
 
     # Initialize concurrency semaphore
     _task_semaphore = asyncio.Semaphore(settings.max_concurrent_tasks)
-
-    pending_db_reclaim_task = asyncio.create_task(_periodic_pending_db_reclaim(settings))
-    _active_tasks.add(pending_db_reclaim_task)
-    pending_db_reclaim_task.add_done_callback(_active_tasks.discard)
 
     outbox_publish_task = asyncio.create_task(_periodic_outbox_publish(settings))
     _active_tasks.add(outbox_publish_task)

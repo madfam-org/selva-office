@@ -121,12 +121,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
-- **Office pages no longer fail hydration now and then** — the root layout
-  imported the theme's inline script from a `'use client'` module, so the server
-  sent a reference to a JavaScript chunk instead of the text. When the chunk was
-  not there yet, React threw error 418 and rendered the whole page again. The
-  script now lives in `lib/theme-init.ts`, and a test stops server files from
-  importing plain values from client modules.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
@@ -134,11 +128,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every solid accent button is at least 4.5:1 at rest and on hover. The pill
   buttons no longer fade on hover, which took them to 4.24:1 by day.
   `accent-contrast.test.ts` computes the ratios from `globals.css`.
+- **A task saved while Redis is down now runs once Redis is back** — tasks from
+  A2A calls, invoice requests and gateway waves were saved as `pending` with no
+  queue message, and the worker loop meant to pick them up could not see them:
+  it named no organization, so row security hid every task. They now keep their
+  message in `swarm_task_outbox` like every other dispatch, and the worker
+  publishes it. That loop is removed, because a task-board card is also
+  `pending` and must never run. A task published late is now marked `queued`.
+  Tasks already `pending` without a message are left as they are. See
+  `docs/RUNBOOK.md` → Tasks Saved While Redis Was Down.
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,
   account and destination as the worker sends them, and offers Approve and Deny
   only to organization administrators, the people the API accepts. A failed load
   or a refused decision says so instead of showing an empty list or nothing.
+- **Office pages no longer fail hydration now and then** — the root layout
+  imported the theme's inline script from a `'use client'` module, so the server
+  sent a reference to a JavaScript chunk instead of the text. When the chunk was
+  not there yet, React threw error 418 and rendered the whole page again. The
+  script now lives in `lib/theme-init.ts`, and a test stops server files from
+  importing plain values from client modules.
 - **Office pages reach API routes that end in a slash** — Next removes the slash
   from `/api/v1/schedules/` and similar routes, and the browser cannot follow
   the redirect that comes back. The proxy now asks again with the slash, always
