@@ -1,5 +1,15 @@
 /** Wire types for Tulana campaign orchestration (Phase 2.7). */
 
+import type { api } from '@selva/shared-types';
+
+type Schemas = api.components['schemas'];
+
+export type Schedule = Schemas['ScheduleResponse'];
+export type ScheduleCreate = Schemas['ScheduleCreate'];
+export type HitlDecision = Schemas['ScheduledActionHitlUpdate']['decision'];
+export type ScheduledActionRow = Schemas['ScheduledActionResponse'];
+export type ScheduledActionBatchResponse = Schemas['ScheduledActionBatchResponse'];
+
 export type GaReadiness = 'near_ready' | 'waived' | 'blocked' | 'ready' | 'discovery';
 
 export type PolicyState =
@@ -81,28 +91,6 @@ export interface CampaignSocialScheduleRequest {
   persona_id?: string | null;
   campaign_id?: string | null;
   require_hitl?: boolean;
-}
-
-export interface ScheduledActionRow {
-  id: string;
-  action_type: string;
-  scheduled_for: string;
-  status: string;
-  payload: Record<string, unknown>;
-  playbook_id: string | null;
-  hitl_status: string | null;
-  persona_id: string | null;
-  org_id: string;
-  retry_count: number;
-  max_retries: number;
-  last_error: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ScheduledActionBatchResponse {
-  created: ScheduledActionRow[];
-  count: number;
 }
 
 export interface TulanaBuyerSignal {
