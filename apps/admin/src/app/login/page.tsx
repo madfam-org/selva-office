@@ -3,6 +3,7 @@
 import { Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useCallback } from 'react';
+import { switchAccountUrl } from '@/lib/switch-account';
 
 const isDev = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
@@ -118,6 +119,12 @@ function LoginForm() {
 
         {/* Enterprise SSO button */}
         <SSOButton redirect={redirect} />
+        <a
+          href={switchAccountUrl(redirect)}
+          className="mt-3 block rounded-lg py-2 text-center text-sm text-gray-400 underline underline-offset-4 hover:text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          Use another account
+        </a>
 
         {/* Divider */}
         <div className="relative my-6">

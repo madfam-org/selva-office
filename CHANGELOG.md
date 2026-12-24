@@ -104,6 +104,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Changed
+- **Janua machine tokens are matched to a scope per route** — a
+  `client_credentials` token is taken by the routes that name its scope:
+  `selva:infer` on the inference gateway's `/v1`, `selva:read` on the
+  convergence feed, `selva-cogs:read` on `/mcp`. A service that needs another
+  route asks for a scope on it. People's sessions and the worker credential are
+  unchanged. See `docs/INTEGRATION.md` → Machine tokens.
 - **The post queue refuses email** — `payload.platform: email` never worked in
   `scheduled_actions`: every row failed, because the worker and the email tool
   disagree on the arguments. Rather than start sending from a queue that does not
@@ -119,6 +125,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `hitl_status` accepts only `pending` and `require_hitl` only `true`. Queuing a
   post needs an account that belongs to an organization. Migration 0047 gives
   every waiting post an approval state.
+- **The office takes a ticket or a guest's token** — the live office's token path
+  is for guests and the demo, as the app already uses it. Everyone else joins
+  with a single-use ticket from `POST /api/v1/realtime/tickets`.
 
 ### Removed
 - **Four agent tools that could not work** — `hitl_get_my_bucket_state`,
@@ -136,6 +145,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Admin console: a way out of the wrong account** — a signed-in person
+  without the admin role got a bare line of text, and single sign-on reused the
+  same account on every retry. They now see a page (still status 403) that names
+  the account and offers another one through Janua's account chooser
+  (`/api/auth/sso?switch=1` sends `prompt=select_account`). The sign-in page has
+  the same link.
+- **API request limit per person** — nexus-api counts `RATE_LIMIT_PER_MINUTE`
+  for each signed-in account instead of for the address it comes from, because
+  browsers reach the API through the office-ui server. Requests without a valid
+  sign-in, guest and demo accounts and the worker token still count for the
+  address. Counting uses the signing keys already in memory and never waits for
+  Janua.
+- **Inference calls show in the activity feed** — the gateway's event for each
+  call went to an address the events API redirects, and was not saved. It is now
+  filed under the organization that made the call, sent without holding up other
+  requests, and an event that is not saved leaves a warning. The dashboard's
+  error rate leaves these events out. Billing never used them.
 - **Office panels no longer cover each other** — the Atrium bar is now a
   full-height bar on the left edge, and the roster, the chat, the top controls
   and the simple view start after it. Avatar, Calendar, the status buttons, Ops
@@ -143,6 +169,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Every floating panel measures from the same edges (`.office-shell` in
   `globals.css`). On an upright phone the Atrium waits behind a tab; on a phone
   held sideways the chat starts closed.
+- **An organization's office shows its own agents** — the office room now signs
+  in to nexus-api with `WORKER_API_TOKEN`, as the gateway does, reads the
+  department list as the page the API sends, and adds the departments an
+  organization made itself to the five every office has. They appear in the
+  lists; the map draws an agent only where it has a zone for the department. The
+  staging room calls the staging API. `COLYSEUS_SERVICE_TOKEN`, which no
+  manifest set, is gone.
+- **Saving office chat is a choice of its own** — `CHAT_HISTORY_ENABLED=true` on
+  the office room; it is off by default and in production.
+- **`rotate-secret.sh` restarts every service that reads the key** — the list
+  used names the Deployments do not have and left some out. A test compares it
+  with the manifests.
 - **Skill Marketplace showed an empty box** — it read the API's page
   (`{ entries, total }`) as if it were the list, so it showed neither skills nor
   the message that there are none.

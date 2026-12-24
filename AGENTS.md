@@ -304,11 +304,12 @@ boundary. Followups tracked in ROADMAP.md.
 
 - **New env vars** (v2.2.x):
   - `WORKER_API_TOKEN` — Settings refuses the literal `dev-bypass` when
-    `ENVIRONMENT=production`.
+    `ENVIRONMENT=production`. The office room signs in to nexus-api with it
+    too; without it an organization's office shows no agents.
   - `CONSENT_LEDGER_SIGNING_SECRET` — Settings refuses
     `dev-default-CHANGE-ME` in production.
-  - `COLYSEUS_SERVICE_TOKEN` — when unset, chat persistence (Colyseus
-    → nexus-api) skips silently rather than 401-looping.
+  - `CHAT_HISTORY_ENABLED` — the office room saves chat only when this is
+    `true`. See **Chat Persistence**.
   - `events_ws_rate_limit` / `events_ws_rate_window_seconds`
     (default 30 / 60.0).
   - `approvals_ws_rate_limit` / `approvals_ws_rate_window_seconds`
@@ -1589,6 +1590,10 @@ skill composes these four tools into a pre-submission gate.
 - **Colyseus integration**: `handleChat()` and `addSystemMessage()` in
   `handlers/chat.ts` fire-and-forget POST to nexus-api after pushing to
   state schema.
+- **Off unless `CHAT_HISTORY_ENABLED=true`** on the office room. What is saved
+  is every message in an organization's office with the sender's name, guests
+  included, and the "joined", "left" and "waiting for approval" lines. Nothing
+  deletes it, and office-ui does not read it back.
 - **Browser notifications**: `useNotifications` hook requests permission,
   shows desktop notifications for chat messages when tab is unfocused.
   Respects DND status. Detects @mentions.
@@ -1799,7 +1804,8 @@ skill composes these four tools into a pre-submission gate.
   No-op when unset. W3C Trace Context propagation. Redis pool OTel spans.
 - **Colyseus auth**: the static `OfficeRoom.onAuth` runs before a room is chosen.
   It redeems the ticket of a signed-in person, or verifies the token of a guest
-  (`jose` + Janua JWKS) or the demo, and sets the `orgId` that
+  (`jose` + Janua JWKS, `type: guest_access` and no role but `guest`) or the
+  demo; anyone else needs a ticket. It sets the `orgId` that
   `filterBy(["orgId"])` uses, so there is one room per organization; people whose
   session names no organization get a room each. `onJoin` checks it again.
   Nothing a client sends chooses the organization, or a signed-in person's name.
@@ -1830,7 +1836,10 @@ skill composes these four tools into a pre-submission gate.
 - **Slug-based department matching**: `OfficeRoom.fetchAgentsFromApi()` matches
   API departments (which use UUID IDs) to Colyseus departments (which use
   hardcoded string IDs like `dept-engineering`) by slug. It first fetches the
-  department list, then fetches detail by API UUID for each slug match.
+  department list (a page: `{ items, total, limit, offset }`), then the detail
+  of each by API UUID. A department with another slug is added to the state as
+  `dept-<slug>`. The lists show every department in the state; `OfficeScene`
+  draws an agent only where the map has a zone with its department's slug.
 
 ### Multi-Player & Chat
 

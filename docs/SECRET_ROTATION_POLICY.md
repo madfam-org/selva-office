@@ -17,14 +17,13 @@
 
 ## 1. What's in scope
 
-This policy covers the **3 Selva-owned secrets** with production
+This policy covers the **2 Selva-owned secrets** with production
 validators in `apps/nexus-api/nexus_api/config.py`:
 
 | Secret | Env var | Used by | Rotation script target |
 |---|---|---|---|
-| Worker API token | `WORKER_API_TOKEN` | nexus-api ↔ worker auth, gateway → nexus-api | `worker-api-token` |
+| Worker API token | `WORKER_API_TOKEN` | Workers, gateway and the office room → nexus-api | `worker-api-token` |
 | Consent ledger HMAC key | `CONSENT_LEDGER_SIGNING_SECRET` | Signing every `consent_ledger` row (migration 0018) | `consent-ledger-signing` |
-| Colyseus service token | `COLYSEUS_SERVICE_TOKEN` | nexus-api ↔ Colyseus chat persistence | `colyseus-service` |
 
 Each has a `Settings._validate_*` validator that refuses the dev
 default in `ENVIRONMENT=production`, but those validators only catch
@@ -51,7 +50,7 @@ rotate them in `selva-secrets` so the K8s pods see the new values.
 
 | Event | Action | Window |
 |---|---|---|
-| **Quarterly (Q1, Q2, Q3, Q4)** | Rotate all 3 secrets | First Tuesday of the quarter, 14:00 MX |
+| **Quarterly (Q1, Q2, Q3, Q4)** | Rotate both secrets | First Tuesday of the quarter, 14:00 MX |
 | **Suspected compromise** | Immediate rotation of affected secret | Within 1 hour of detection |
 | **Operator departure** | Rotate everything they had read access to | Within 24 hours of offboarding |
 | **Major version change to consent ledger schema** | Rotate `CONSENT_LEDGER_SIGNING_SECRET` as part of the migration | In the same maintenance window |
@@ -89,7 +88,7 @@ The `scripts/rotate-secret.sh` tool does the rotation atomically:
 # Single-secret rotation (recommended for routine quarterly cycle)
 ./scripts/rotate-secret.sh worker-api-token --namespace=selva
 
-# All three at once (use only on operator departure / suspected compromise)
+# Both at once (use only on operator departure / suspected compromise)
 ./scripts/rotate-secret.sh --all --namespace=selva
 
 # Dry-run first to see what it'll do without touching anything
@@ -109,12 +108,12 @@ The script will:
 If verification fails, the script exits non-zero with a clear error — operator
 follows the rollback procedure in §5.
 
-### Rotation order when rotating all three
+### Rotation order when rotating both
 
-1. `colyseus-service` first (smallest blast radius — only chat persistence)
-2. `worker-api-token` second (worker→API auth — most active path, but
-   K8s rolling restart keeps ≥1 pod serving)
-3. `consent-ledger-signing` last (signing key for new ledger rows). The
+1. `worker-api-token` first (service→API auth — most active path, but
+   K8s rolling restart keeps ≥1 pod serving; the office room has one pod, so
+   people in it reconnect)
+2. `consent-ledger-signing` last (signing key for new ledger rows). The
    rotation script first calls
    `POST /api/v1/admin/consent-ledger/promote-key` to register the new
    key value in the per-period registry (migration 0030), THEN patches
@@ -168,7 +167,7 @@ depth growing, workers can't authenticate):
 2. **Check pod restart status**:
 
    ```bash
-   kubectl -n selva get pods -l app.kubernetes.io/name=selva-workers \
+   kubectl -n selva get pods -l app.kubernetes.io/name=workers \
      -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.startTime}{"\n"}{end}'
    ```
 
@@ -181,7 +180,7 @@ depth growing, workers can't authenticate):
 
    ```bash
    kubectl apply -f /tmp/selva-secrets-pre-rotation-<timestamp>.yaml
-   for dep in selva-nexus-api selva-workers selva-gateway selva-colyseus; do
+   for dep in nexus-api inference-gateway workers gateway colyseus; do
      kubectl -n selva rollout restart "deployment/$dep"
    done
    ```

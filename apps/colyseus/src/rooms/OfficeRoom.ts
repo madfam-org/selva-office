@@ -50,6 +50,7 @@ import { MessageThrottler } from "../throttle";
 import { DEMO_ORG, officeOf, redeemTicket, verifyToken, type AuthResult } from "../auth";
 import { DemoSimulator } from "../demo/DemoSimulator";
 import { createLogger } from "@selva/config/logging";
+import type { api } from "@selva/shared-types";
 import { getRedisSubscriber } from "../redis-client";
 
 const logger = createLogger({ service: "colyseus" }).child({ component: "OfficeRoom" });
@@ -100,6 +101,8 @@ interface OfficeJoinOptions {
 }
 
 const AGENT_STATUS_CHANNEL = "selva:agent-status";
+
+type Schemas = api.components["schemas"];
 
 /**
  * Colyseus runs `onAuth` again, with the same options object, when a seat was
@@ -189,26 +192,29 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
   private office = "";
 
   /**
-   * Return the service-to-service auth token for nexus-api calls.
-   * Falls back to "dev-token" only when DEV_AUTH_BYPASS is enabled.
+   * Return the service-to-service auth token for nexus-api calls: the worker
+   * token, as in the gateway. Falls back to "dev-token" only when
+   * DEV_AUTH_BYPASS is enabled.
    */
   private getServiceToken(): string {
-    if (process.env.COLYSEUS_SERVICE_TOKEN) {
-      return process.env.COLYSEUS_SERVICE_TOKEN;
+    if (process.env.WORKER_API_TOKEN) {
+      return process.env.WORKER_API_TOKEN;
     }
     if (process.env.DEV_AUTH_BYPASS === "true") {
       return "dev-token";
     }
-    logger.warn("COLYSEUS_SERVICE_TOKEN not set and DEV_AUTH_BYPASS is not enabled — using empty token");
+    logger.warn("WORKER_API_TOKEN not set and DEV_AUTH_BYPASS is not enabled — using empty token");
     return "";
   }
 
   /**
    * Who chat is saved for. nexus-api files messages by organization, so a
-   * personal or demo office keeps its chat in the room only. Also undefined
-   * without a service token: the chat handler then saves nothing.
+   * personal or demo office keeps its chat in the room only. So does every
+   * office unless `CHAT_HISTORY_ENABLED` is "true": keeping what people write
+   * is a choice of its own, not a side effect of being able to reach the API.
    */
   private getChatAuth(): ChatAuthContext | undefined {
+    if (process.env.CHAT_HISTORY_ENABLED !== "true") return undefined;
     const orgId = this.getServiceTenantOrg();
     if (!orgId) return undefined;
     const serviceToken = this.getServiceToken();
@@ -621,7 +627,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
     });
 
     // Fetch the department list from the API (which uses real UUID IDs).
-    let apiDepts: Array<Record<string, unknown>>;
+    let apiDepts: Schemas["DepartmentResponse"][];
     try {
       const listResp = await fetch(
         `${this.nexusApiUrl}/api/v1/departments/`,
@@ -634,7 +640,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
         );
         return;
       }
-      apiDepts = (await listResp.json()) as Array<Record<string, unknown>>;
+      apiDepts = ((await listResp.json()) as Schemas["DepartmentListResponse"]).items;
     } catch (err) {
       logger.error({ err }, "Failed to fetch department list");
       throw err;
@@ -642,9 +648,7 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
 
     // For each API department, fetch its detail (with agents) and populate state.
     for (const apiDept of apiDepts) {
-      const match = slugToDept.get(apiDept.slug as string);
-      if (!match) continue;
-      const { stateKey, dept } = match;
+      const { stateKey, dept } = slugToDept.get(apiDept.slug) ?? this.addDepartment(apiDept);
 
       try {
         const resp = await fetch(
@@ -685,6 +689,21 @@ export class OfficeRoom extends Room<{ state: OfficeStateSchema }> {
       }
     }
     this.rebuildAgentIndex();
+  }
+
+  /** Add a department the organization made itself to those every office has. */
+  private addDepartment(
+    apiDept: Schemas["DepartmentResponse"],
+  ): { stateKey: string; dept: DepartmentSchema } {
+    const dept = new DepartmentSchema();
+    dept.id = `dept-${apiDept.slug}`;
+    dept.name = apiDept.name;
+    dept.slug = apiDept.slug;
+    dept.maxAgents = apiDept.max_agents;
+    dept.x = apiDept.position_x;
+    dept.y = apiDept.position_y;
+    this.state.departments.set(dept.id, dept);
+    return { stateKey: dept.id, dept };
   }
 
   private async subscribeToAgentUpdates(): Promise<void> {

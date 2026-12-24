@@ -59,6 +59,12 @@ How it verifies:
 - **Failures:** a verification error answers 401 with `WWW-Authenticate:
   Bearer`. A JWKS fetch error, including a failed forced refetch, answers 503.
   The WebSockets close with 4401.
+- **Machine tokens:** a token Janua issued to a service (`client_credentials`)
+  is taken only by a route that names a scope the token holds, declared as
+  `Security(get_current_user, scopes=[...])`. Every other route, and both
+  WebSockets, answer it like a caller without permission (403, or close 4401).
+  People's tokens are not held to a scope. The list of routes is in
+  `docs/INTEGRATION.md` → Machine tokens; `/mcp` checks its own scope.
 - The worker/gateway shared-secret token and the development bypass are
   handled in `get_current_user()` before JWT verification. They are documented
   in `AGENTS.md` ("Security Posture").
@@ -87,7 +93,7 @@ The demo page generates an **unsigned JWT** on the client side with the followin
 | `org_id` | `demo-public` | Identifies all demo sessions as belonging to a synthetic organization |
 | `roles` | `["demo"]` | Grants the minimum role required to join a Colyseus room |
 
-The Colyseus server's `verifyToken()` function recognizes tokens with `org_id: "demo-public"` and skips JWKS signature verification for those tokens only. All other tokens proceed through the standard Janua JWKS validation path.
+The Colyseus server's `verifyToken()` function recognizes tokens with `org_id: "demo-public"` and skips JWKS signature verification for those tokens only. Any other token must be a guest's: signed by Janua (JWKS), with `type: "guest_access"` and `guest` as its only role. Signed-in people join with a single-use ticket.
 
 #### Why it exists
 

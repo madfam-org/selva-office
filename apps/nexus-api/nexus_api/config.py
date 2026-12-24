@@ -222,6 +222,8 @@ class Settings(BaseSettings):
     selva_mcp_fleet_census_org: str = ""
     # Tool calls per machine client per minute on /mcp (per process).
     selva_mcp_rate_per_minute: int = 60
+    # Requests a minute for each signed-in account, and for each client address
+    # when the request has no valid sign-in (middleware/rate_limit.py).
     rate_limit_per_minute: int = 60
     dispatch_rate_limit: int = 10
     dispatch_rate_window: int = 60

@@ -417,8 +417,8 @@ Tracked in [PHASE_0_REMEDIATION_PLAN.md](PHASE_0_REMEDIATION_PLAN.md) § Gap ana
   `./scripts/rotate-secret.sh --all --namespace=selva` from a workstation
   with `kubectl` access + bash 4+. Now safely includes
   `consent-ledger-signing` (PR #145 closed the §6 limitation).
-- **Why blocking**: Three production secrets (`WORKER_API_TOKEN`,
-  `CONSENT_LEDGER_SIGNING_SECRET`, `COLYSEUS_SERVICE_TOKEN`) have
+- **Why blocking**: Two production secrets (`WORKER_API_TOKEN`,
+  `CONSENT_LEDGER_SIGNING_SECRET`) have
   never been rotated. SOC 2 CC6.1 cadence is 90d. The validators
   catch "I forgot to set this" but not "I set this 12 months ago."
 - **Owner**: Operator (kubectl access + brew bash on macOS).

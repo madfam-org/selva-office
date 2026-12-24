@@ -410,7 +410,10 @@ def _make_mock_pool(execute_return: list[object] | None = None) -> MagicMock:
 
 
 class TestRateLimiting:
-    """RateLimitMiddleware enforces per-IP request quotas via Redis."""
+    """RateLimitMiddleware enforces request quotas via Redis.
+
+    Whose quota a request uses: test_rate_limit_per_account.py.
+    """
 
     @pytest.mark.asyncio
     async def test_health_endpoint_exempt(self, client: httpx.AsyncClient) -> None:

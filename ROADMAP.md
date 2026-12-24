@@ -249,7 +249,7 @@ foundationally one-line dangerous if left undone.
   verifier now has strict `--require-all` mode for canonical tier coverage
   plus `PRODUCT_WEBHOOK_URLS` evidence.
 - **Production secrets provisioned** — `WORKER_API_TOKEN`,
-  `CONSENT_LEDGER_SIGNING_SECRET`, `COLYSEUS_SERVICE_TOKEN` all need
+  `CONSENT_LEDGER_SIGNING_SECRET` both need
   strong values in staging + prod. Settings validators now refuse
   weak / dev defaults in production environment.
 - **OTel exporter actually wired** — `OTEL_EXPORTER_OTLP_ENDPOINT` is

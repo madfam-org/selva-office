@@ -38,18 +38,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Security
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import SELVA_INFER_SCOPE, get_current_user
 from ..database import get_db, tenant_session
 from ..services.inference_usage_ledger import record_inference_usage
 
@@ -501,18 +502,22 @@ def _emit_proxy_event(
     duration_ms: int,
 ) -> None:
     """Fire-and-forget consumption event (the activity-stream / observability
-    record). The DURABLE, USD-priced billing record is written separately by
-    `_record_usage` (RFC 0034 P1) — this stays best-effort by design."""
+    record), sent from a thread so that no request waits for it. The DURABLE,
+    USD-priced billing record is written separately by `_record_usage`
+    (RFC 0034 P1) — this stays best-effort by design."""
     try:
         from ..service_tracking import emit_proxy_usage
 
-        emit_proxy_usage(
+        send = functools.partial(
+            emit_proxy_usage,
+            org_id=user.get("org_id") or "platform",
             caller=user.get("sub", "unknown"),
             provider=provider,
             model=model,
             usage=usage,
             duration_ms=duration_ms,
         )
+        asyncio.get_running_loop().run_in_executor(None, send)
     except Exception:
         logger.debug("Proxy event emission failed", exc_info=True)
 
@@ -562,7 +567,7 @@ async def _record_usage(
 async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Security(get_current_user, scopes=[SELVA_INFER_SCOPE]),
     db: AsyncSession = Depends(get_db),
     x_task_type: str | None = Header(None, alias="X-Task-Type"),
     x_sensitivity: str | None = Header(None, alias="X-Sensitivity"),
@@ -850,7 +855,7 @@ async def chat_completions(
 @router.post("/embeddings")
 async def embeddings(
     body: EmbeddingRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Security(get_current_user, scopes=[SELVA_INFER_SCOPE]),
     x_task_type: str | None = Header(None, alias="X-Task-Type"),
     x_sensitivity: str | None = Header(None, alias="X-Sensitivity"),
     x_pseudonymized: str | None = Header(None, alias="X-Pseudonymized"),
