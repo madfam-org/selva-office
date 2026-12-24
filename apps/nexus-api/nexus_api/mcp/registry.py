@@ -47,6 +47,8 @@ class ToolSpec:
     #: The Janua machine scope that opens this tool, and no other tool's.
     scope: str
     handler: ToolHandler = field(compare=False)
+    #: What ``initialize`` adds to the server's instructions while this tool is switched on.
+    note: str = ""
 
     def listing(self) -> dict[str, Any]:
         return {

@@ -208,6 +208,22 @@ class TestSwitch:
         # Its scope alone opens nothing.
         assert (await _post(client, _CENSUS, _token(scope=_SCOPE))).status_code == 403
 
+    async def test_initialize_speaks_of_it_only_while_it_is_on(
+        self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def spoken() -> str:
+            return str((await _post(client, _rpc("initialize", {}), _token())).json()["result"])
+
+        assert "fleet_census" in await spoken()
+        monkeypatch.setattr(get_settings(), "selva_mcp_fleet_census_org", "")
+        assert "fleet" not in await spoken()
+
+    async def test_switch_forgives_case_and_spaces(
+        self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(get_settings(), "selva_mcp_fleet_census_org", f" {_ORG.upper()} ")
+        assert (await _census(client))["isError"] is False
+
     async def test_whole_mcp_off_is_404(
         self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:

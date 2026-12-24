@@ -94,6 +94,12 @@ FLEET_CENSUS_DESCRIPTION = (
     "process that answers; they ship with a release, so they carry no date of their own."
 )
 
+FLEET_CENSUS_NOTE = (
+    "fleet_census (only with its own scope) is the one exception to that scoping: it also counts "
+    "what the platform operator registered under its internal identifier. It returns counts and "
+    "one date of the operator's own agents and skills, never a name."
+)
+
 
 async def fleet_census(context: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
     try:
@@ -111,6 +117,7 @@ FLEET_CENSUS = ToolSpec(
     output_schema=FleetCensus.model_json_schema(mode="serialization"),
     scope=SELVA_FLEET_READ_SCOPE,
     handler=fleet_census,
+    note=FLEET_CENSUS_NOTE,
 )
 
 TOOLS: dict[str, ToolSpec] = {spec.name: spec for spec in (INFERENCE_USAGE, FLEET_CENSUS)}
@@ -118,6 +125,6 @@ TOOLS: dict[str, ToolSpec] = {spec.name: spec for spec in (INFERENCE_USAGE, FLEE
 
 def available_tools(org_id: str) -> dict[str, ToolSpec]:
     """The tools switched on for a reader bound to ``org_id``."""
-    if get_settings().selva_mcp_fleet_census_org == org_id:
+    if get_settings().selva_mcp_fleet_census_org.strip().lower() == org_id:
         return TOOLS
     return {name: spec for name, spec in TOOLS.items() if spec is not FLEET_CENSUS}

@@ -32,19 +32,13 @@ logger = logging.getLogger(__name__)
 #: Newest first; ``initialize`` answers the client's version when listed here.
 SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_VERSION = SUPPORTED_VERSIONS[0]
-SERVER_INFO = {
-    "name": "selva",
-    "title": "Selva — inference usage and fleet counts (read-only)",
-    "version": "0.2.0",
-}
+SERVER_INFO = {"name": "selva", "title": "Selva — inference usage (read-only)", "version": "0.1.0"}
 INSTRUCTIONS = (
     "Read-only inference-usage tools for MADFAM's cost ledger (RFC 0051). Dollar figures "
     "are LIST-PRICE ESTIMATES in USD from a public price table: not cash, not COGS, never "
     "converted. Funding is unattributed. Periods are civil months in America/Mexico_City "
     "(YYYY-MM). Unknown values are null, never 0. Every answer is scoped to the "
-    "organization your machine client is bound to; there are no write tools. "
-    "fleet_census (while switched on, and only with its own scope) returns counts and "
-    "one date of the platform operator's agents and skills, never a name."
+    "organization your machine client is bound to; there are no write tools."
 )
 #: Requests are tiny; anything larger is refused before parsing.
 MAX_BODY_BYTES = 64 * 1024
@@ -96,7 +90,7 @@ def _tool_failure(code: str, message: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": f"{code}: {message}"}], "isError": True}
 
 
-def _initialize(request_id: Any, params: Any) -> Exchange:
+def _initialize(request_id: Any, params: Any, tools: dict[str, ToolSpec]) -> Exchange:
     asked = params.get("protocolVersion") if isinstance(params, dict) else None
     version = asked if asked in SUPPORTED_VERSIONS else LATEST_VERSION
     return _result(
@@ -105,7 +99,8 @@ def _initialize(request_id: Any, params: Any) -> Exchange:
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": SERVER_INFO,
-            "instructions": INSTRUCTIONS,
+            # A tool that is switched off is not spoken of either.
+            "instructions": " ".join([INSTRUCTIONS, *(t.note for t in tools.values() if t.note)]),
         },
         method="initialize",
     )
@@ -171,7 +166,7 @@ async def handle(raw: bytes, context: ToolContext, tools: dict[str, ToolSpec]) -
         return _error(request_id, INVALID_REQUEST, "method is required", status=400)
     params = message.get("params") or {}
     if method == "initialize":
-        return _initialize(request_id, params)
+        return _initialize(request_id, params, tools)
     if method == "ping":
         return _result(request_id, {}, method=method)
     if method == "tools/list":
