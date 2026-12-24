@@ -181,20 +181,15 @@ def _scheduler_user(org_id: str = "dev-org") -> dict:
 
 @pytest.mark.asyncio
 class TestScheduleAuditEmissions:
-    """Schedule create/delete are wired via ``require_roles([])`` which the
-    HTTP test client cannot satisfy (the empty-iter ``any()`` check rejects
-    every caller). Test the handler functions directly so the audit
-    emission logic is exercised end-to-end without going through the
-    broken-by-design dep gate.
-    """
+    """Handler-level emission checks; the HTTP routes are in test_schedules_api."""
 
     async def test_create_emits_event(self, db_session: AsyncSession) -> None:
         from nexus_api.routers.schedules import ScheduleCreate, create_schedule
 
         body = ScheduleCreate(
             cron_expr="0 9 * * 1",
-            action="skill_refine",
-            payload={"prompt": "weekly digest"},
+            action="social_post",
+            payload={"platform": "bluesky", "text": "weekly digest"},
             description="weekly Monday digest",
         )
         resp = await create_schedule(
@@ -219,7 +214,11 @@ class TestScheduleAuditEmissions:
         )
 
         created = await create_schedule(
-            body=ScheduleCreate(cron_expr="0 0 * * *", action="skill_refine"),
+            body=ScheduleCreate(
+                cron_expr="0 0 * * *",
+                action="social_post",
+                payload={"platform": "bluesky", "text": "nightly"},
+            ),
             user=_scheduler_user(),
             db=db_session,
         )

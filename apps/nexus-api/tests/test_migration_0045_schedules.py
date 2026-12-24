@@ -1,11 +1,12 @@
-"""Migration 0045 creates the ``schedules`` table the model and worker expect.
+"""Migrations 0045 and 0047 give the ``schedules`` table the model expects.
 
 The table was missing from every migration, so the worker's materializer
-failed on each tick. The SQLite tests cover the shape; ``TestOnPostgres`` runs
-the migration, a write through the model and the worker's own job on a real
-Postgres. It runs when ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway
-database reachable as a role that can create roles (CI's test-py job sets it),
-and it creates its own schema and login role and drops both.
+failed on each tick; 0047 adds the organization and the approval. The SQLite
+tests cover the shape; ``TestOnPostgres`` runs the migrations, a write through
+the model and the worker's own job on a real Postgres. It runs when
+``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway database reachable as a role
+that can create roles (CI's test-py job sets it), and it creates its own schema
+and login role and drops both.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from nexus_api.models import Schedule, ScheduledAction
 
 _VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 _FILE = "0045_add_schedules.py"
+_APPROVAL_FILE = "0047_add_schedule_approval.py"
 
 
 def _load(filename: str) -> Any:
@@ -47,6 +49,8 @@ def test_chain_links_0045_after_0044() -> None:
     m = _load(_FILE)
     assert m.revision == "0045"
     assert m.down_revision == "0044"
+    approval = _load(_APPROVAL_FILE)
+    assert (approval.revision, approval.down_revision) == ("0047", "0046")
 
 
 def test_creates_the_model_columns_and_reruns_safely() -> None:
@@ -54,6 +58,7 @@ def test_creates_the_model_columns_and_reruns_safely() -> None:
     for _ in range(2):
         with engine.begin() as conn:
             _run(conn, _FILE)
+            _run(conn, _APPROVAL_FILE)
 
     inspector = sa.inspect(engine)
     created = {c["name"]: c["nullable"] for c in inspector.get_columns("schedules")}
@@ -63,6 +68,9 @@ def test_creates_the_model_columns_and_reruns_safely() -> None:
     }
 
     with engine.begin() as conn:
+        _run(conn, _APPROVAL_FILE, "downgrade")
+        columns = {c["name"] for c in sa.inspect(conn).get_columns("schedules")}
+        assert not columns & {"org_id", "hitl_status", "hitl_decided_by", "hitl_decided_at"}
         _run(conn, _FILE, "downgrade")
     assert "schedules" not in sa.inspect(engine).get_table_names()
 
@@ -71,7 +79,7 @@ def test_creates_the_model_columns_and_reruns_safely() -> None:
 async def test_action_is_stored_as_its_value(
     db_session: AsyncSession, action: ScheduledAction
 ) -> None:
-    row = Schedule(user_id="u", cron_expr="0 9 * * 1", action=action)
+    row = Schedule(user_id="u", org_id="o", cron_expr="0 9 * * 1", action=action)
     db_session.add(row)
     await db_session.commit()
 
@@ -116,18 +124,25 @@ class TestOnPostgres:
             )
             async with app.begin() as conn:
                 await conn.run_sync(_run, "0031_add_scheduled_actions.py")
-                await conn.run_sync(_run, _FILE)
-                await conn.run_sync(_run, _FILE)  # a re-run is a no-op
+                for _ in range(2):  # a re-run is a no-op
+                    await conn.run_sync(_run, _FILE)
+                    await conn.run_sync(_run, _APPROVAL_FILE)
 
             async with AsyncSession(app, expire_on_commit=False) as db:
                 post = Schedule(
                     user_id="u",
+                    org_id="org-a",
                     cron_expr="* * * * *",
                     action=ScheduledAction.SOCIAL_POST,
-                    payload={"org_id": "org-a", "platform": "bluesky", "text": "hi"},
+                    payload={"platform": "bluesky", "text": "hi"},
+                    hitl_status="approved",
                 )
                 other = Schedule(
-                    user_id="u", cron_expr="* * * * *", action=ScheduledAction.SKILL_REFINE
+                    user_id="u",
+                    org_id="org-a",
+                    cron_expr="* * * * *",
+                    action=ScheduledAction.SKILL_REFINE,
+                    hitl_status="approved",
                 )
                 db.add_all([post, other])
                 await db.commit()

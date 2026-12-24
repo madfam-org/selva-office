@@ -2,9 +2,10 @@
 # API-level Phase 2 campaign loop verification (operator backlog 5b).
 #
 # Exercises: import → schedule-social → HITL approve → CRM handoff → Tulana feedback.
-# Requires a Janua Bearer token with tenant org scope (not guest), or on
-# --staging falls back to WORKER_API_TOKEN from selva-staging-secrets
-# (with X-Selva-Tenant-Org) when no JWT is set.
+# Requires a Janua Bearer token of an organization administrator (posts are
+# approved by administrators), or on --staging falls back to WORKER_API_TOKEN
+# from selva-staging-secrets (with X-Selva-Tenant-Org) when no JWT is set. The
+# worker token cannot approve, so that run checks that approval is refused.
 #
 # Usage:
 #   AUTH_TOKEN=<jwt> ./scripts/verify-campaign-loop.sh
@@ -148,7 +149,13 @@ if [[ -n "$ACTION_ID" ]]; then
   echo "--- HITL approve scheduled post ---"
   HITL_RAW="$(api_patch "/api/v1/scheduled-actions/${ACTION_ID}/hitl" '{"decision":"approved"}')"
   parse_response "$HITL_RAW"
-  if [[ "$CODE" == "200" ]] && printf '%s' "$BODY" | grep -q '"hitl_status":"approved"'; then
+  if ((${#TENANT_ORG_HEADER[@]} > 0)); then
+    if [[ "$CODE" == "403" ]]; then
+      pass "HITL approve refused for the worker token (403)"
+    else
+      fail "HITL approve with the worker token expected 403, got ${CODE}: ${BODY}"
+    fi
+  elif [[ "$CODE" == "200" ]] && printf '%s' "$BODY" | grep -q '"hitl_status":"approved"'; then
     pass "scheduled-actions HITL approve (200)"
   else
     fail "HITL approve expected 200 approved, got ${CODE}: ${BODY}"

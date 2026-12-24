@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user, require_non_guest
+from ..auth import get_current_user, require_non_guest, require_org_admin, require_org_caller
 from ..database import get_db
 from ..idempotency import IdempotencyContext, get_idempotency_context
 from ..schemas.scheduled_actions import (
@@ -37,14 +37,14 @@ router = APIRouter(prefix="/scheduled-actions", tags=["Scheduled Actions"])
     "/",
     response_model=ScheduledActionResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_non_guest)],
+    dependencies=[Depends(require_org_caller)],
 )
 async def create_scheduled_action(
     body: ScheduledActionCreate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
 ) -> ScheduledActionResponse:
-    """Enqueue a single due-row for the worker social_post executor."""
+    """Queue one post. The worker sends it once an administrator approves it."""
     row = await enqueue_scheduled_action(db, org_id=tenant.org_id, body=body)
     await db.commit()
     return row
@@ -54,7 +54,7 @@ async def create_scheduled_action(
     "/batch",
     response_model=ScheduledActionBatchResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_non_guest)],
+    dependencies=[Depends(require_org_caller)],
 )
 async def create_scheduled_action_batch(
     body: ScheduledActionBatchCreate,
@@ -87,7 +87,7 @@ async def list_scheduled_actions(
 @router.patch(
     "/{action_id}/hitl",
     response_model=ScheduledActionResponse,
-    dependencies=[Depends(require_non_guest)],
+    dependencies=[Depends(require_org_caller), Depends(require_org_admin)],
 )
 async def update_hitl_status(
     action_id: uuid.UUID,
@@ -96,7 +96,7 @@ async def update_hitl_status(
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
     user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ) -> ScheduledActionResponse:
-    """Approve or deny a playbook-gated scheduled social post."""
+    """Approve or deny a queued post of the caller's organization (administrators)."""
     row = await update_scheduled_action_hitl(
         db,
         org_id=tenant.org_id,
@@ -118,7 +118,7 @@ async def update_hitl_status(
     "/campaign-social",
     response_model=ScheduledActionBatchResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_non_guest)],
+    dependencies=[Depends(require_org_caller)],
 )
 async def schedule_campaign_social_posts(
     body: CampaignSocialScheduleRequest,

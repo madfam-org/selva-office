@@ -64,10 +64,11 @@ Failure handling
 HITL respect
 ------------
 
-Rows with ``playbook_id IS NOT NULL AND hitl_status != 'approved'``
-are SKIPPED at the SELECT layer (filtered in WHERE clause). They
-stay ``pending`` until an approver flips ``hitl_status`` to
-``approved``. The executor never bypasses HITL. The underlying
+Only rows with ``hitl_status = 'approved'`` are claimed (filtered in
+the WHERE clause). The others stay
+``pending`` until an organization administrator approves them. A row
+queued by a recurring schedule carries that schedule's approval. The
+executor never bypasses HITL. The underlying
 social tools also enforce their own HITL ASK-level gates per the
 permission matrix; this is defense-in-depth at the queue layer.
 
@@ -210,7 +211,7 @@ async def run() -> dict[str, Any]:
             "failed": int,     # rows that exhausted retries
             "rescheduled": int,  # rows hit by rate-limit, pushed to NOW()+30min
             "retried": int,    # rows that incremented retry_count
-            "skipped_hitl": int,  # rows skipped because playbook hitl_status != approved
+            "skipped_hitl": int,  # rows skipped because hitl_status != approved
             "errors": list[str],  # per-row error summaries (truncated)
         }
     """
@@ -303,10 +304,7 @@ WITH due AS (
      WHERE action_type = %(action_type)s
        AND status = 'pending'
        AND scheduled_for <= NOW()
-       AND (
-           playbook_id IS NULL
-           OR hitl_status = 'approved'
-       )
+       AND hitl_status = 'approved'
      ORDER BY scheduled_for ASC
      LIMIT %(limit)s
      FOR UPDATE SKIP LOCKED

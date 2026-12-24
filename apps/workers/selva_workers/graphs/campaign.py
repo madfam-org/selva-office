@@ -275,7 +275,7 @@ def _build_social_schedule_body(
     return {
         "sku_key": sku_key,
         "platform": platform,
-        "require_hitl": payload_root.get("auto_schedule_require_hitl", True),
+        "require_hitl": True,
         "campaign_id": payload_root.get("campaign_id"),
         "persona_id": payload_root.get("persona_id"),
         "posts": posts,

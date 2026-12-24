@@ -588,12 +588,18 @@ class ScheduledAction(enum.StrEnum):
 
 
 class Schedule(Base):
-    """A user-defined recurring schedule executed by Celery Beat."""
+    """A recurring schedule that the worker turns into ``scheduled_actions`` rows.
+
+    The worker runs it only while ``hitl_status`` is ``approved``. There is no
+    edit route: a changed schedule is a new row, which starts ``pending``.
+    """
 
     __tablename__ = "schedules"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    # From the creator's token, never from the request body.
+    org_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     cron_expr: Mapped[str] = mapped_column(String(100), nullable=False)
     # Stored as the enum's value in a VARCHAR: the worker's materializer filters
     # on ``action = 'social_post'`` in raw SQL. SQLAlchemy's default would store
@@ -610,6 +616,10 @@ class Schedule(Base):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # pending | approved | denied, as in ``scheduled_actions.hitl_status``.
+    hitl_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    hitl_decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    hitl_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

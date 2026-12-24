@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 # credentials. Scheduling a row for them is allowed; the executor fails the
 # row closed (clear error, no fake success) until the channel is enabled.
 SocialPlatform = Literal["mastodon", "bluesky", "reddit", "x", "linkedin", "email"]
-HitlDecision = Literal["approved", "denied", "pending"]
 
 
 class ScheduledActionCreate(BaseModel):
@@ -21,7 +20,11 @@ class ScheduledActionCreate(BaseModel):
     scheduled_for: datetime
     payload: dict[str, Any] = Field(default_factory=dict)
     playbook_id: str | None = Field(default=None, max_length=255)
-    hitl_status: HitlDecision | None = None
+    hitl_status: Literal["pending"] | None = Field(
+        default=None,
+        description="Optional: a new post always starts as pending. "
+        "An organization administrator decides on it through the hitl route.",
+    )
     persona_id: str | None = Field(default=None, max_length=64)
     max_retries: int = Field(default=3, ge=0, le=10)
 
@@ -70,4 +73,6 @@ class CampaignSocialScheduleRequest(BaseModel):
     playbook_id: str | None = Field(default=None, max_length=255)
     persona_id: str | None = Field(default=None, max_length=64)
     campaign_id: str | None = Field(default=None, max_length=200)
-    require_hitl: bool = True
+    require_hitl: Literal[True] = Field(
+        default=True, description="Every post waits for approval; this cannot be turned off."
+    )

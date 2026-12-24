@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from selva_redis_pool import get_redis_pool
 
-from ..auth import get_current_user, require_non_guest
+from ..auth import get_current_user, require_non_guest, require_org_caller
 from ..config import get_settings
 from ..database import get_db
 from ..idempotency import IdempotencyContext, get_idempotency_context
@@ -393,7 +393,7 @@ async def campaign_generate_copy(
     "/schedule-social",
     response_model=ScheduledActionBatchResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_non_guest)],
+    dependencies=[Depends(require_org_caller)],
 )
 async def campaign_schedule_social(
     body: CampaignSocialScheduleRequest,
