@@ -2461,9 +2461,23 @@ async def reap_stale_tasks(
         stale_tasks = result.scalars().all()
 
         for task in stale_tasks:
+            old_kanban_status = task.kanban_status
             task.status = "failed"
+            task.kanban_status = _execution_status_to_kanban(task.status)
             task.error_message = "Reaped: stale task older than 1 hour"
             task.completed_at = datetime.now(UTC)
+            if old_kanban_status != task.kanban_status:
+                _add_task_history(
+                    db,
+                    task=task,
+                    event_type="task.kanban_status_changed",
+                    actor_id=None,
+                    payload={
+                        "old_kanban_status": old_kanban_status,
+                        "new_kanban_status": task.kanban_status,
+                        "runtime_status": task.status,
+                    },
+                )
 
         await db.flush()
         reaped_count = len(stale_tasks)

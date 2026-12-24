@@ -47,6 +47,7 @@ async def test_reaps_old_queued_tasks() -> None:
     db = AsyncMock()
     db.execute = AsyncMock(return_value=mock_result)
     db.flush = AsyncMock()
+    db.add = MagicMock()
 
     with patch.object(db_module, "admin_session", lambda: _spy_admin_session(db)):
         result = await reap_stale_tasks(user=_make_caller())
