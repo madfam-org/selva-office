@@ -93,6 +93,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Changed
+- **The post queue refuses email** — `payload.platform: email` never worked in
+  `scheduled_actions`: every row failed, because the worker and the email tool
+  disagree on the arguments. Rather than start sending from a queue that does not
+  know who agreed to receive email or opted out, the scheduled-action, campaign
+  and recurring-schedule routes now answer 422, and the worker marks an email row
+  queued earlier as failed without trying it. The campaign graph skips the
+  schedule for `auto_schedule_platform: email`. Campaign email goes through
+  PhyndCRM. A new test compares what each remaining platform sends with the
+  parameters the real posting tool declares, and CI now runs the executor's tests.
 - **Every queued social post waits for approval by an organization
   administrator** — one-off and campaign posts start `pending` and the worker
   sends approved rows only. The server sets the approval state: on creation,
@@ -108,6 +117,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every solid accent button is at least 4.5:1 at rest and on hover. The pill
   buttons no longer fade on hover, which took them to 4.24:1 by day.
   `accent-contrast.test.ts` computes the ratios from `globals.css`.
+- **Deleting an artifact, creating a tenant identity and invoice webhooks keep
+  their activity event** — the event was written after the change had been
+  committed, when row-level security no longer knows the organization, so it was
+  refused and the request answered 500 although the change was saved. A webhook
+  sender then retried a delivery that could not succeed. The change and its event
+  are now one commit, in the artifact and tenant-identity routes and in the
+  Dhanam and direct Stripe webhooks.
+- **The direct Stripe webhook accepts the events it handles** — the installed
+  `stripe` library no longer returns dicts, so every handled event answered 500.
+  This path is off while `BILLING_VIA_DHANAM` is true.
 - **One bad schedule no longer stops the others** — the worker handles each
   schedule in its own savepoint, and logs and skips one it cannot read or queue.
 - **Approving or denying a command, and posting a decision, save under row-level

@@ -241,6 +241,10 @@ async def emit_billing_task_event(
     event_type: str,
     payload: dict[str, Any],
 ) -> None:
+    """Emit a billing event and commit it with the caller's pending changes.
+
+    Callers must not commit first, see ``emit_event_db``.
+    """
     from ..routers.events import emit_event_db
 
     await emit_event_db(
@@ -519,7 +523,6 @@ async def handle_dhanam_billing_event(payload: dict[str, Any]) -> None:
                 return
             if tenant.subscription_status == "past_due":
                 tenant.subscription_status = "active"
-                await db.commit()
             await emit_billing_task_event(
                 db,
                 org_id=org_id,
@@ -548,7 +551,6 @@ async def handle_dhanam_billing_event(payload: dict[str, Any]) -> None:
                 _count_envelope_anomaly(event_type, "unknown_org")
                 return
             tenant.subscription_status = "past_due"
-            await db.commit()
             await emit_billing_task_event(
                 db,
                 org_id=org_id,

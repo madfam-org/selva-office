@@ -100,7 +100,7 @@ describe('text on solid accent fills', () => {
         text: find(classes, TEXT, 'hover:') ?? rest.text,
       };
       return Object.entries({ rest, hover }).flatMap(([state, { fill, text }]) => {
-        if (!fill || !text || fill[2]) return []; // tints are covered below
+        if (!fill || !text || fill[2]) return []; // a near-solid tint fails the next test
         const ratio = contrast(themes[theme], variable(text[1]), variable(fill[1]));
         return ratio >= MIN_RATIO ? [] : [`${where} ${state}: ${text[0]} on ${fill[0]} is ${ratio.toFixed(2)}:1`];
       });

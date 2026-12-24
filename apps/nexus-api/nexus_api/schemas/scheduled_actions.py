@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 # SELVA_X_POST_ENABLED / SELVA_LINKEDIN_POST_ENABLED and provisions
 # credentials. Scheduling a row for them is allowed; the executor fails the
 # row closed (clear error, no fake success) until the channel is enabled.
-SocialPlatform = Literal["mastodon", "bluesky", "reddit", "x", "linkedin", "email"]
+# Email is not a channel of this queue: see ``services/scheduled_actions.py``.
+SocialPlatform = Literal["mastodon", "bluesky", "reddit", "x", "linkedin"]
 
 
 class ScheduledActionCreate(BaseModel):

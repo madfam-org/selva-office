@@ -266,17 +266,37 @@ class TestOneOffPosts:
         assert resp.json()["hitl_status"] == "pending"
         assert resp.json()["org_id"] == "org-a"
 
-    @pytest.mark.parametrize("platform", ["bluesky", "email"])
     async def test_a_campaign_post_waits_for_approval(
-        self, api: httpx.AsyncClient, as_user: As, platform: str
+        self, api: httpx.AsyncClient, as_user: As
     ) -> None:
         as_user(MEMBER)
-        body = _campaign(platform=platform)
-        post = {"text": "t", "to": "a@example.com", "subject": "s", "body": "b"}
-        body["posts"][0]["payload"] = post
-        resp = await api.post(CAMPAIGN, json=body)
+        resp = await api.post(CAMPAIGN, json=_campaign())
         assert resp.status_code == 201, resp.text
         assert [row["hitl_status"] for row in resp.json()["created"]] == ["pending"]
+
+    @pytest.mark.parametrize("platform", ["email", " Email "])
+    async def test_email_is_refused_on_every_route(
+        self, api: httpx.AsyncClient, as_user: As, db_session: AsyncSession, platform: str
+    ) -> None:
+        email = {"to": "a@example.com", "subject": "s", "body": "b"}
+        action = _one_off(payload={**email, "platform": platform})
+        campaign = _campaign(platform=platform)
+        campaign["posts"][0]["payload"] = email
+        as_user(ADMIN)
+        direct = [
+            await api.post(ACTIONS, json=action),
+            await api.post(f"{ACTIONS}batch", json={"actions": [_one_off(), action]}),
+            await api.post(SCHEDULES, json={**BODY, "payload": action["payload"]}),
+        ]
+        campaigns = [
+            await api.post(f"{ACTIONS}campaign-social", json=campaign),
+            await api.post(CAMPAIGN, json=campaign),
+        ]
+        assert [r.status_code for r in direct + campaigns] == [422] * 5
+        assert all("does not send email" in r.json()["detail"] for r in direct)
+        await db_session.rollback()  # the batch's first post was never committed
+        for model in (ScheduledActionRow, Schedule):
+            assert (await db_session.execute(select(model))).first() is None
 
     async def test_approval_is_not_part_of_the_request(
         self, api: httpx.AsyncClient, as_user: As, db_session: AsyncSession
