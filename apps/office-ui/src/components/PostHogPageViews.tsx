@@ -2,9 +2,15 @@
 import { useEffect } from "react";
 import posthog from "posthog-js";
 import { usePathname, useSearchParams } from "next/navigation";
-import { initPostHog } from "@/lib/analytics/posthog";
+import { initPostHog, trackEvent } from "@/lib/analytics/posthog";
 
-export function PostHogProvider({ children }: { children: React.ReactNode }) {
+/**
+ * Starts PostHog and sends one page view per navigation. Renders nothing.
+ *
+ * Mount it in a <Suspense> of its own and never put page content inside: on a
+ * prerendered page, useSearchParams() leaves the whole boundary to the browser.
+ */
+export function PostHogPageViews() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -12,7 +18,6 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
     initPostHog();
 
     // Capture UTM parameters on first visit
-    if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const utmSource = params.get("utm_source");
     if (utmSource && posthog.__loaded) {
@@ -24,11 +29,10 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // After the effect above, so the first page view finds PostHog started.
   useEffect(() => {
-    if (typeof window !== "undefined" && window.posthog) {
-      window.posthog.capture("$pageview");
-    }
+    trackEvent("$pageview");
   }, [pathname, searchParams]);
 
-  return <>{children}</>;
+  return null;
 }
