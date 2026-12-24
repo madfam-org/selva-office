@@ -22,7 +22,7 @@ export const SpotlightControls: FC<SpotlightControlsProps> = ({
   if (!visible) return null;
 
   return (
-    <div className="absolute top-44 left-4 z-video flex items-center gap-2">
+    <div className="pointer-events-auto flex shrink-0 items-center gap-2">
       {!active && (
         <button
           onClick={onStart}

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useRef, useEffect, type FC } from 'react';
+import { memo, useRef, useEffect, type FC, type ReactNode } from 'react';
 import type { Department } from '@selva/shared-types';
 import type { VoiceMode } from '@/hooks/useVoiceMode';
 import { ThemeToggle } from './ThemeToggle';
@@ -26,14 +26,24 @@ interface HUDProps {
   onApprovalClick?: () => void;
   followingPlayer?: string | null;
   explorerMode?: boolean;
-  /** When true, inset the top-left cluster on md+ so it clears the open
-   *  space-roster rail (w-64). No effect below md, where the rail is hidden. */
-  rosterInset?: boolean;
+  /** More buttons for the control row, after the view switch and the voice. */
+  controls?: ReactNode;
+  /** Microphone, camera and the other call buttons: the row under the controls. */
+  callControls?: ReactNode;
+  /** Video bubbles, under the call buttons. */
+  videos?: ReactNode;
+  /** The person's own settings (avatar, calendar, status), beside the approvals. */
+  personal?: ReactNode;
   viewMode?: 'game' | 'simple';
   onToggleViewMode?: () => void;
   voiceMode?: VoiceMode | null;
   onChangeVoiceMode?: () => void;
 }
+
+/** Shape of every button in the control row; the colour comes with each one. */
+export const HUD_BUTTON =
+  'retro-btn min-h-[44px] rounded px-3 py-2 font-mono text-xs md:min-h-0 md:px-2 md:py-1 md:text-[8px]';
+export const HUD_BUTTON_NEUTRAL = 'bg-slate-800/90 text-slate-300 hover:bg-slate-700';
 
 const WORLD_WIDTH = 1600;
 const WORLD_HEIGHT = 896;
@@ -191,7 +201,10 @@ export const HUD: FC<HUDProps> = ({
   onApprovalClick,
   followingPlayer = null,
   explorerMode = false,
-  rosterInset = false,
+  controls,
+  callControls,
+  videos,
+  personal,
   viewMode = 'game',
   onToggleViewMode,
   voiceMode = null,
@@ -209,22 +222,24 @@ export const HUD: FC<HUDProps> = ({
         : 'bg-emerald-500';
 
   return (
+    /* One grid, so no panel has to guess where another one ends. First row: usage,
+       badges, agents, approvals. Second row: the controls, the call, the videos. The
+       approvals column runs down the right side of both, except on phones. The wider
+       right margin is for the dashboard tab, halfway down that edge. */
     <div
-      className={`pointer-events-none absolute left-0 right-0 top-0 z-hud flex items-start justify-between gap-1 p-2 sm:gap-2 sm:p-4 ${
-        rosterInset ? 'md:pl-[17rem]' : ''
-      }`}
-      role="status"
+      className="pointer-events-none absolute left-[var(--office-left,0px)] right-0 top-[var(--office-top,0px)] z-hud grid grid-cols-[auto_1fr_auto_auto] items-start gap-3 p-2 sm:p-4 sm:pr-8 low:p-2 low:pl-6 low:pr-8"
+      role="group"
       aria-label="Game HUD"
     >
       {/* Left: Compute Token Bar + User Identity */}
-      <div className="pointer-events-auto flex flex-col gap-1 sm:gap-2 min-w-0">
-        <div className="retro-panel px-2 py-2 sm:px-4 sm:py-3 font-mono">
-          <div className="mb-1 hidden sm:flex items-center gap-2">
+      <div className="pointer-events-auto flex min-w-0 flex-col gap-1 sm:gap-3">
+        <div className="retro-panel px-2 py-2 sm:px-4 sm:py-3 font-mono low:p-2">
+          <div className="mb-1 hidden sm:flex items-center gap-2 low:hidden">
             <span className="pixel-text text-[8px] uppercase text-slate-400">
               Compute Tokens
             </span>
           </div>
-          <div className="mb-1 h-2 sm:h-3 w-24 sm:w-48 bg-slate-900 pixel-border">
+          <div className="mb-1 h-2 sm:h-3 w-24 sm:w-48 max-w-full bg-slate-900 pixel-border">
             <div
               className={`h-full transition-all duration-300 ${tokenBarColor}`}
               style={{ width: `${tokenPercent}%` }}
@@ -235,37 +250,14 @@ export const HUD: FC<HUDProps> = ({
               aria-label="Compute token usage"
             />
           </div>
-          <div className="hidden sm:flex justify-between text-[9px] text-slate-500">
+          <div className="hidden sm:flex justify-between text-[9px] text-slate-500 low:hidden">
             <span>{computeTokens?.used.toLocaleString() ?? 0}</span>
             <span>{computeTokens?.limit.toLocaleString() ?? 10000}</span>
           </div>
         </div>
         {userName && (
-          <div className="hidden sm:block retro-panel px-3 py-1.5 font-mono text-[8px] text-slate-400">
+          <div className="hidden sm:block retro-panel px-3 py-1.5 font-mono text-[8px] text-slate-400 low:hidden">
             <span className="text-indigo-400">{userName}</span>
-          </div>
-        )}
-        <div className="hidden sm:flex items-stretch gap-2">
-          {onToggleViewMode && (
-            <button
-              onClick={onToggleViewMode}
-              className="retro-panel retro-btn px-3 py-1.5 font-mono text-[8px] text-slate-300 transition-colors hover:text-white"
-              aria-label={viewMode === 'game' ? 'Switch to simple view' : 'Switch to game view'}
-            >
-              {viewMode === 'game' ? 'Simple View' : 'Game View'}
-            </button>
-          )}
-          {voiceMode && onChangeVoiceMode && (
-            <VoiceModeButton
-              mode={voiceMode}
-              onClick={onChangeVoiceMode}
-              className="retro-panel retro-btn px-3 py-1.5 font-mono text-[8px] text-slate-300 transition-colors hover:text-white"
-            />
-          )}
-        </div>
-        {onToggleViewMode && (
-          <div className="hidden sm:block">
-            <ThemeToggle />
           </div>
         )}
       </div>
@@ -287,7 +279,7 @@ export const HUD: FC<HUDProps> = ({
       </div>
 
       {/* Agent Count */}
-      <div className="pointer-events-auto retro-panel px-2 py-2 sm:px-4 sm:py-3 text-center font-mono">
+      <div className="pointer-events-auto retro-panel px-2 py-2 sm:px-4 sm:py-3 text-center font-mono low:py-1">
         <span className="pixel-text text-[7px] sm:text-[8px] uppercase text-slate-400">
           <span className="hidden sm:inline">Active Agents</span>
           <span className="sm:hidden" aria-hidden="true">Agents</span>
@@ -299,78 +291,122 @@ export const HUD: FC<HUDProps> = ({
         </p>
       </div>
 
-      {/* Right: Pending Approvals + Connection Status */}
-      <div className="pointer-events-auto flex flex-col gap-1 sm:gap-2">
-        <button
-          className="retro-panel relative px-2 py-2 sm:px-4 sm:py-3 font-mono cursor-pointer hover:bg-slate-700/50 transition-colors"
-          onClick={onApprovalClick}
-          aria-label={`Open approval queue (${pendingApprovalCount} pending)`}
-        >
-          <span className="pixel-text text-[7px] sm:text-[8px] uppercase text-slate-400">
-            <span className="hidden xs:inline">Approvals</span>
-            <span className="xs:hidden" aria-hidden="true">Aprv</span>
-          </span>
-          <p className="pixel-text mt-0.5 sm:mt-1 text-sm sm:text-lg text-amber-400">
-            <span key={pendingApprovalCount} className="inline-block animate-pop-in">
-              {pendingApprovalCount}
+      {/* Right: approvals, connection and minimap, with the person's settings
+          under them, or beside them where there is room. */}
+      <div className="pointer-events-none flex flex-col gap-3 sm:row-span-2 low:row-span-1 lg:flex-row-reverse lg:items-start">
+        <div className="pointer-events-auto flex flex-col gap-2 sm:gap-3">
+          <button
+            className="retro-panel relative px-2 py-2 sm:px-4 sm:py-3 low:py-1 font-mono cursor-pointer hover:bg-slate-700/50 transition-colors"
+            onClick={onApprovalClick}
+            aria-label={`Open approval queue (${pendingApprovalCount} pending)`}
+          >
+            <span className="pixel-text text-[7px] sm:text-[8px] uppercase text-slate-400">
+              <span className="hidden xs:inline">Approvals</span>
+              <span className="xs:hidden" aria-hidden="true">Aprv</span>
             </span>
-          </p>
-          {pendingApprovalCount > 0 && (
-            <span
-              className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center bg-red-600 pixel-text text-[7px] text-solid-fg shadow-[0_0_0_2px_#000] animate-pulse-border"
-              aria-label={`${pendingApprovalCount} pending approvals`}
-              aria-live="polite"
-              role="status"
+            <p className="pixel-text mt-0.5 sm:mt-1 text-sm sm:text-lg text-amber-400">
+              <span key={pendingApprovalCount} className="inline-block animate-pop-in">
+                {pendingApprovalCount}
+              </span>
+            </p>
+            {pendingApprovalCount > 0 && (
+              <span
+                className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center bg-red-600 pixel-text text-[7px] text-solid-fg shadow-[0_0_0_2px_#000] animate-pulse-border"
+                aria-label={`${pendingApprovalCount} pending approvals`}
+                aria-live="polite"
+                role="status"
+              >
+                {pendingApprovalCount > 9 ? '9+' : pendingApprovalCount}
+              </span>
+            )}
+          </button>
+
+          {/* Connection indicators */}
+          <div
+            className="hidden sm:block retro-panel px-3 py-2 font-mono text-[8px] low:hidden"
+            role="group"
+            aria-label="Connection status"
+          >
+            <div
+              className="flex items-center gap-2"
+              title={`Room: ${colyseusConnected ? 'connected' : 'disconnected'}`}
             >
-              {pendingApprovalCount > 9 ? '9+' : pendingApprovalCount}
-            </span>
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  colyseusConnected ? 'bg-emerald-400' : 'bg-red-500 animate-pulse'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-slate-400">Room</span>
+              <span className="sr-only">
+                {colyseusConnected ? 'connected' : 'disconnected'}
+              </span>
+            </div>
+            <div
+              className="mt-1 flex items-center gap-2"
+              title={`API: ${approvalsConnected ? 'connected' : 'disconnected'}`}
+            >
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  approvalsConnected ? 'bg-emerald-400' : 'bg-red-500 animate-pulse'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-slate-400">API</span>
+              <span className="sr-only">
+                {approvalsConnected ? 'connected' : 'disconnected'}
+              </span>
+            </div>
+          </div>
+
+          {/* Minimap — only render when there are departments to show */}
+          {departments.length > 0 && (
+            <div className="hidden lg:block retro-panel overflow-hidden low:hidden" style={{ width: MINIMAP_W + 8, height: MINIMAP_H + 8, padding: 4 }}>
+              <Minimap departments={departments} playerPosition={playerPosition} />
+            </div>
           )}
-        </button>
-
-        {/* Connection indicators */}
-        <div
-          className="hidden sm:block retro-panel px-3 py-2 font-mono text-[8px]"
-          role="group"
-          aria-label="Connection status"
-        >
-          <div
-            className="flex items-center gap-2"
-            title={`Room: ${colyseusConnected ? 'connected' : 'disconnected'}`}
-          >
-            <span
-              className={`inline-block h-2 w-2 rounded-full ${
-                colyseusConnected ? 'bg-emerald-400' : 'bg-red-500 animate-pulse'
-              }`}
-              aria-hidden="true"
-            />
-            <span className="text-slate-400">Room</span>
-            <span className="sr-only">
-              {colyseusConnected ? 'connected' : 'disconnected'}
-            </span>
-          </div>
-          <div
-            className="mt-1 flex items-center gap-2"
-            title={`API: ${approvalsConnected ? 'connected' : 'disconnected'}`}
-          >
-            <span
-              className={`inline-block h-2 w-2 rounded-full ${
-                approvalsConnected ? 'bg-emerald-400' : 'bg-red-500 animate-pulse'
-              }`}
-              aria-hidden="true"
-            />
-            <span className="text-slate-400">API</span>
-            <span className="sr-only">
-              {approvalsConnected ? 'connected' : 'disconnected'}
-            </span>
-          </div>
         </div>
-
-        {/* Minimap — only render when there are departments to show */}
-        {departments.length > 0 && (
-          <div className="hidden lg:block retro-panel overflow-hidden" style={{ width: MINIMAP_W + 8, height: MINIMAP_H + 8, padding: 4 }}>
-            <Minimap departments={departments} playerPosition={playerPosition} />
-          </div>
+        {personal && (
+          <div className="pointer-events-auto hidden flex-col gap-3 sm:flex lg:w-28 low:hidden">{personal}</div>
         )}
+      </div>
+
+      <div className="col-span-full flex min-w-0 flex-col items-start gap-2 sm:col-span-3 sm:gap-3 low:col-span-full low:gap-2">
+        <div className="flex flex-wrap items-center gap-1 *:pointer-events-auto sm:gap-2">
+          {onToggleViewMode && (
+            <button
+              onClick={onToggleViewMode}
+              className={`${HUD_BUTTON} ${HUD_BUTTON_NEUTRAL} hidden sm:block`}
+              aria-label={viewMode === 'game' ? 'Switch to simple view' : 'Switch to game view'}
+            >
+              {viewMode === 'game' ? 'Simple View' : 'Game View'}
+            </button>
+          )}
+          {voiceMode && onChangeVoiceMode && (
+            <VoiceModeButton
+              mode={voiceMode}
+              onClick={onChangeVoiceMode}
+              className={`${HUD_BUTTON} ${HUD_BUTTON_NEUTRAL}`}
+            />
+          )}
+          {controls}
+          {onToggleViewMode && (
+            <div className="hidden sm:block">
+              <ThemeToggle />
+            </div>
+          )}
+        </div>
+        {/* On phones the call is one scrolling line, so it never pushes into the
+            chat, and the videos start clear of the Atrium tab. Sideways they
+            share that line. */}
+        <div className="flex max-w-full flex-col gap-2 sm:gap-3 low:w-full low:flex-row low:items-start">
+          {callControls && (
+            <div className="pointer-events-auto flex min-w-0 gap-2 overflow-x-auto sm:pointer-events-none sm:flex-wrap sm:overflow-visible low:pointer-events-auto low:flex-nowrap low:overflow-x-auto">
+              {callControls}
+            </div>
+          )}
+          <div className="shrink-0 pl-6 md:pl-0 low:pl-0">{videos}</div>
+        </div>
       </div>
     </div>
   );

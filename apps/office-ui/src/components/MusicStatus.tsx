@@ -80,7 +80,7 @@ export const MusicStatus: FC<MusicStatusProps> = ({ currentStatus, onStatusChang
       </button>
 
       {editing && (
-        <div className="absolute left-0 top-full mt-1 z-modal retro-panel p-2 min-w-[180px] animate-fade-in">
+        <div className="absolute right-0 top-full mt-2 z-modal retro-panel p-2 min-w-[180px] animate-fade-in">
           <div className="flex gap-1 mb-2">
             <input
               ref={inputRef}

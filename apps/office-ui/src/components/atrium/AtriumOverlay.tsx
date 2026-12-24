@@ -4,7 +4,7 @@
  * AtriumOverlay — top-level mount point for the Atrium subsystem.
  *
  * Sits inside the office shell (NOT a Next.js route) and renders:
- *  - the dock on the left edge (always visible)
+ *  - the dock: a full-height bar on the left edge, behind a tab on phones
  *  - all open EcosystemWindows in z-order (low z first → high z on top)
  *  - the bottom taskbar with chips for every open window
  *  - the first-time intro hint
@@ -37,9 +37,9 @@ export function AtriumOverlay() {
       aria-label="MADFAM Ecosystem Atrium"
       className="pointer-events-none fixed inset-0 z-30"
     >
-      {/* Dock — anchored top-left under the HUD. The HUD owns the
-          true top bar; we sit just below it on the left edge. */}
-      <div className="pointer-events-none absolute left-0 top-32 z-40">
+      {/* Dock: the left edge of the office. Everything else starts after it
+          (`--office-rail` in globals.css). */}
+      <div className="pointer-events-none absolute bottom-[var(--office-nav,0px)] left-0 top-0 z-40">
         <AtriumDock />
       </div>
 

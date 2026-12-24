@@ -61,11 +61,9 @@ interface WelcomeTourProps {
   /** Render nothing when false (caller gates on first-visit). */
   open: boolean;
   onClose: () => void;
-  /** Offset right so the card clears the open space-roster rail (md+). */
-  rosterOpen?: boolean;
 }
 
-export function WelcomeTour({ open, onClose, rosterOpen = false }: WelcomeTourProps) {
+export function WelcomeTour({ open, onClose }: WelcomeTourProps) {
   const [step, setStep] = useState(0);
 
   const finish = useCallback(() => {
@@ -97,9 +95,7 @@ export function WelcomeTour({ open, onClose, rosterOpen = false }: WelcomeTourPr
 
   return (
     <div
-      className={`pointer-events-auto fixed top-20 z-modal w-[20rem] max-w-[calc(100vw-2rem)] rounded-2xl border border-edge bg-surface-raised p-5 shadow-lg animate-fade-in ${
-        rosterOpen ? 'left-4 md:left-[17rem]' : 'left-4'
-      }`}
+      className="pointer-events-auto fixed left-[calc(var(--office-left,0px)+1rem)] top-20 z-modal w-[20rem] max-w-[calc(100vw-2rem)] rounded-2xl border border-edge bg-surface-raised p-5 shadow-lg animate-fade-in"
       role="dialog"
       aria-modal="false"
       aria-labelledby="welcome-tour-title"

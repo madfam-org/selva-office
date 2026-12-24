@@ -24,7 +24,7 @@ export const RecordingControls: FC<RecordingControlsProps> = ({
   if (!visible) return null;
 
   return (
-    <div className="absolute top-28 left-52 z-video flex items-center gap-2">
+    <div className="pointer-events-auto flex shrink-0 items-center gap-2">
       {recordingState === 'idle' && (
         <button
           onClick={onStart}

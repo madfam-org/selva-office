@@ -76,7 +76,7 @@ export function ChatPanel({ messages, onSend, localSessionId, forceCollapsed, on
     return (
       <button
         onClick={() => { setCollapsed(false); onExpand?.(); }}
-        className="absolute bottom-14 sm:bottom-4 left-2 sm:left-4 z-hud rounded bg-slate-800/90 px-3 py-1 text-xs text-slate-300 retro-btn hover:bg-slate-700"
+        className="pointer-events-auto self-start rounded bg-slate-800/90 px-3 py-1 text-xs text-slate-300 retro-btn hover:bg-slate-700"
       >
         Chat [T]
       </button>
@@ -84,7 +84,7 @@ export function ChatPanel({ messages, onSend, localSessionId, forceCollapsed, on
   }
 
   return (
-    <div className="absolute bottom-14 sm:bottom-4 left-2 sm:left-4 z-hud flex w-full max-w-72 sm:max-w-80 flex-col rounded border border-slate-700 bg-slate-900/95 shadow-lg sm:w-80 max-h-[35vh] sm:max-h-[50vh]">
+    <div className="pointer-events-auto flex w-full flex-col rounded border border-slate-700 bg-slate-900/95 shadow-lg max-h-[35vh] sm:max-h-[50vh] low:max-h-[35vh]">
       <div className="flex items-center justify-between border-b border-slate-700 px-3 py-1">
         <span className="text-xs font-semibold text-slate-400">CHAT</span>
         <button

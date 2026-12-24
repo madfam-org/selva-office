@@ -49,7 +49,7 @@ export function AtriumIntroHint() {
       role="status"
       aria-live="polite"
       data-testid="atrium-intro-hint"
-      className="pointer-events-auto absolute left-16 top-3 z-40 max-w-[260px] rounded-lg border border-emerald-600/60 bg-slate-900/95 p-3 shadow-xl"
+      className="pointer-events-auto absolute left-16 top-3 z-40 hidden max-w-[260px] md:block rounded-lg border border-emerald-600/60 bg-slate-900/95 p-3 shadow-xl"
     >
       <div className="mb-1 text-xs font-semibold text-emerald-300">
         Welcome to the Atrium

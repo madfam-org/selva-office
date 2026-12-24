@@ -72,6 +72,9 @@ const config: Config = {
       xl: '1280px',
       '2xl': '1536px',
       landscape: { raw: '(orientation: landscape) and (max-height: 500px)' },
+      // A phone on its side. Not `landscape:`, which Tailwind also gives to every
+      // screen that is wider than tall.
+      low: { raw: '(orientation: landscape) and (max-height: 500px)' },
     },
     extend: {
       fontFamily: {

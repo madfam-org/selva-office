@@ -69,20 +69,20 @@ export function EmotePicker({ onEmote }: EmotePickerProps) {
     return (
       <button
         onClick={() => setOpen(true)}
-        className="absolute bottom-4 right-4 z-hud touch-target rounded bg-slate-800/90 px-3 py-1 text-xs text-slate-300 retro-btn hover:bg-slate-700"
+        className="touch-target rounded bg-slate-800/90 px-3 py-1 text-xs text-slate-300 retro-btn hover:bg-slate-700"
         title="Emotes [R]"
         aria-label="Open emotes menu"
         aria-haspopup="menu"
         aria-expanded={false}
       >
-        Emotes [R]
+        Emotes<span className="hidden sm:inline"> [R]</span>
       </button>
     );
   }
 
   return (
     <div
-      className="absolute bottom-4 right-4 z-hud rounded border border-slate-700 bg-slate-900/95 p-3 shadow-lg animate-pop-in"
+      className="rounded border border-slate-700 bg-slate-900/95 p-3 shadow-lg animate-pop-in"
       role="menu"
       aria-label="Emotes"
     >
