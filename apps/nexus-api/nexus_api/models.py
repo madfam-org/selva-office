@@ -34,6 +34,16 @@ def _new_uuid() -> uuid.UUID:
     return uuid.uuid4()
 
 
+def _enum_values(members: type[enum.StrEnum]) -> list[str]:
+    """``values_callable`` for ``Enum`` columns: store the value, not the name.
+
+    SQLAlchemy stores the member NAME (``APPROVED_CLEAN``) by default. The
+    migrations create these columns with the values (``approved_clean``), and
+    Postgres refuses anything else.
+    """
+    return [member.value for member in members]
+
+
 class Department(Base):
     """A virtual office department that houses agents."""
 
@@ -553,8 +563,11 @@ class CommandApprovalRequest(Base):
     run_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     command: Mapped[str] = mapped_column(Text, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    # The enum's value in a VARCHAR (migration 0046), like ``Schedule.action``.
     status: Mapped[ApprovalStatus] = mapped_column(
-        Enum(ApprovalStatus), nullable=False, default=ApprovalStatus.PENDING
+        Enum(ApprovalStatus, values_callable=_enum_values, native_enum=False, length=64),
+        nullable=False,
+        default=ApprovalStatus.PENDING,
     )
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -588,7 +601,7 @@ class Schedule(Base):
     action: Mapped[ScheduledAction] = mapped_column(
         Enum(
             ScheduledAction,
-            values_callable=lambda actions: [a.value for a in actions],
+            values_callable=_enum_values,
             native_enum=False,
             length=64,
         ),
@@ -1231,7 +1244,9 @@ class HitlDecision(Base):
     context_signature_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     approver_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    outcome: Mapped[HitlOutcome] = mapped_column(Enum(HitlOutcome), nullable=False)
+    outcome: Mapped[HitlOutcome] = mapped_column(
+        Enum(HitlOutcome, values_callable=_enum_values), nullable=False
+    )
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Hashes — never the raw payload, so the audit trail is PII-free even
@@ -1283,7 +1298,7 @@ class HitlConfidence(Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
 
     tier: Mapped[HitlConfidenceTier] = mapped_column(
-        Enum(HitlConfidenceTier),
+        Enum(HitlConfidenceTier, values_callable=_enum_values),
         nullable=False,
         default=HitlConfidenceTier.ASK,
     )

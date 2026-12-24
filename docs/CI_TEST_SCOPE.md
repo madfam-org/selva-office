@@ -21,8 +21,9 @@ contract.
 | `test-py` financial evidence | Accounting/billing execution containment, Dhanam pagination, unavailable screening, accounting tools and MCP error propagation (synthetic transports; no live fiscal calls or supplier messages) | Backend/platform |
 | `test-py` impeccable UI/UX gate | Vendored impeccable pin + generated skill in sync (`scripts/vendor-impeccable.py check`), skill loading for UI/UX tasks, `impeccable_detect` allowlist + telemetry-off env + pinned-version refusal, worker `ui_audit` findings loop and warn/block enforcement (fake engine; no network) | Backend/platform |
 | `test-py` platform-marker reads | `/metrics` DB gauges and the queue-stats in-flight count read every org's rows through `tenant_session("platform")` under the strict, FORCEd RLS of migration 0028, on the job's PostgreSQL service (throwaway schema and NOBYPASSRLS role); marker, empty and error paths on SQLite | Backend/platform |
+| `test-py` schema and models | `alembic upgrade head` on an empty PostgreSQL creates every table, column and native enum the models declare; migrations 0045 and 0046 and the HITL enum columns take writes through the application's own functions | Backend/platform |
 | `critical-path-coverage` | Auth, RLS, onboarding, dispatch, outbound governance, artifact storage, worker auth/lifecycle | Backend/platform |
-| `critical-path-coverage` inference sensitivity | `X-Sensitivity` fail-closed, sensitivity-before-task_type routing, per-tenant floors/caps/rate limits, the pseudonymized-task exception (its conditions, provider allowlist, identifier guard, fail-closed config), no prompt or completion persisted | Backend/platform |
+| `critical-path-coverage` inference sensitivity | `X-Sensitivity` fail-closed on chat and embeddings, sensitivity-before-task_type routing, per-tenant floors/caps/rate limits, the pseudonymized-task exception (its conditions, provider allowlist, identifier guard, fail-closed config), no prompt or completion persisted | Backend/platform |
 | `build` | Turbo production build after TS/Python tests | Release engineering |
 | `security` | Trivy filesystem scan for HIGH/CRITICAL issues | Security |
 

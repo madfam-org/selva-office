@@ -305,6 +305,14 @@ returns **503 `local_backend_unavailable`** naming `OLLAMA_BASE_URL`. It
 is never served from the cloud instead. See
 [DATA_CONTRACT_RESTRICTED.md](DATA_CONTRACT_RESTRICTED.md).
 
+**`/v1/embeddings` applies the same rule**: the header is required (same
+400s), a tenant's `sensitivity_floor` raises the declared level, and an
+`X-Pseudonymized` header is served as `restricted` (no task exception covers
+embeddings). `public` and `internal` use the org-config
+`embedding_provider`. `confidential` and `restricted` use only the local
+backend at `OLLAMA_BASE_URL`, with the org-config `local_embedding_model`;
+while that is unset, or the backend does not answer, they get the same 503.
+
 ### Per-tenant policy
 
 `TENANT_POLICY_PATH` (default `/etc/selva/tenant-policies.yaml`, shipped

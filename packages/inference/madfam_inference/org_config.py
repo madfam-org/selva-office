@@ -130,6 +130,10 @@ class OrgConfig(BaseModel):
     services: dict[str, ServiceConfig] = {}
     embedding_provider: str = "openai"
     embedding_model: str = "text-embedding-3-small"
+    #: Embedding model served by the local backend (``OLLAMA_BASE_URL``) for
+    #: ``confidential`` / ``restricted`` texts. ``None`` = no local embedding
+    #: backend: the gateway refuses those texts with 503.
+    local_embedding_model: str | None = None
     org_overrides: dict[str, OrgOverride] = {}
 
     def override_for(self, org_id: str | None) -> OrgOverride | None:
