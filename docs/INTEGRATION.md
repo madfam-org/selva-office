@@ -187,7 +187,10 @@ for zero-downtime deployments:
 | colyseus | `GET /health` | `GET /health` | -- |
 | gateway | `GET /health` on :4304 | `GET /health` on :4304 | Heartbeat metrics in JSON body |
 
-Health endpoints are exempt from rate limiting.
+Health endpoints are exempt from rate limiting. On every other route nexus-api allows
+`RATE_LIMIT_PER_MINUTE` requests (60 by default) to each signed-in account, whatever
+address or token it uses. Requests without a valid sign-in, guest and demo accounts, and
+the worker token count for the client address.
 
 ### Autoscaling
 
