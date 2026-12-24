@@ -313,6 +313,11 @@ embeddings). `public` and `internal` use the org-config
 backend at `OLLAMA_BASE_URL`, with the org-config `local_embedding_model`;
 while that is unset, or the backend does not answer, they get the same 503.
 
+**The embedding model**: send `"model": "auto"`, or no `model`, and the
+org-config `embedding_model` is used. Any other name goes to the
+`embedding_provider` unchanged, so it must be a name that provider knows.
+`confidential` and `restricted` always use `local_embedding_model`.
+
 ### Per-tenant policy
 
 `TENANT_POLICY_PATH` (default `/etc/selva/tenant-policies.yaml`, shipped
