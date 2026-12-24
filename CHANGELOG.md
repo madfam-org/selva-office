@@ -139,12 +139,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Admin console: a way out of the wrong account** — a signed-in person
+  without the admin role got a bare line of text, and single sign-on reused the
+  same account on every retry. They now see a page (still status 403) that names
+  the account and offers another one through Janua's account chooser
+  (`/api/auth/sso?switch=1` sends `prompt=select_account`). The sign-in page has
+  the same link.
 - **API request limit per person** — nexus-api counts `RATE_LIMIT_PER_MINUTE`
   for each signed-in account instead of for the address it comes from, because
   browsers reach the API through the office-ui server. Requests without a valid
   sign-in, guest and demo accounts and the worker token still count for the
   address. Counting uses the signing keys already in memory and never waits for
   Janua.
+- **Inference calls show in the activity feed** — the gateway's event for each
+  call went to an address the events API redirects, and was not saved. It is now
+  filed under the organization that made the call, sent without holding up other
+  requests, and an event that is not saved leaves a warning. The dashboard's
+  error rate leaves these events out. Billing never used them.
 - **Office panels no longer cover each other** — the Atrium bar is now a
   full-height bar on the left edge, and the roster, the chat, the top controls
   and the simple view start after it. Avatar, Calendar, the status buttons, Ops

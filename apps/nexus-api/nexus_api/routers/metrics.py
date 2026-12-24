@@ -165,8 +165,12 @@ async def get_metrics_dashboard(
     ]
 
     # -- Error rate -----------------------------------------------------------
+    # Of the work agents do. A `service_call` only counts consumption and never
+    # reports an error, so with many of them the rate would always look low.
     total_events_result = await db.execute(
-        select(func.count(TaskEvent.id)).where(TaskEvent.created_at >= since)
+        select(func.count(TaskEvent.id))
+        .where(TaskEvent.created_at >= since)
+        .where(TaskEvent.event_type != "service_call")
     )
     total_events = total_events_result.scalar_one() or 0
 
