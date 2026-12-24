@@ -1621,7 +1621,9 @@ skill composes these four tools into a pre-submission gate.
   LLM calls through the `ModelRouter`. Auth: Bearer `WORKER_API_TOKEN`.
   `X-Sensitivity` is required on both routes (400 without it); `X-Task-Type` is
   optional. `confidential` and `restricted` are served only by the local backend
-  (embeddings: org-config `local_embedding_model`), else 503.
+  (embeddings: org-config `local_embedding_model`), else 503. `model: "auto"`, or
+  no `model`, means the gateway's choice on both routes (embeddings: org-config
+  `embedding_model`).
 - **Service registry**: `OrgConfig.services` tracks external accounts (Resend,
   Anthropic, DeepInfra, Stripe, etc.) with plan, capacity, and payment status.
   Production config: `infra/k8s/production/org-config.yaml` (ConfigMap mounted
