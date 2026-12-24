@@ -59,6 +59,12 @@ How it verifies:
 - **Failures:** a verification error answers 401 with `WWW-Authenticate:
   Bearer`. A JWKS fetch error, including a failed forced refetch, answers 503.
   The WebSockets close with 4401.
+- **Machine tokens:** a token Janua issued to a service (`client_credentials`)
+  is taken only by a route that names a scope the token holds, declared as
+  `Security(get_current_user, scopes=[...])`. Every other route, and both
+  WebSockets, answer it like a caller without permission (403, or close 4401).
+  People's tokens are not held to a scope. The list of routes is in
+  `docs/INTEGRATION.md` → Machine tokens; `/mcp` checks its own scope.
 - The worker/gateway shared-secret token and the development bypass are
   handled in `get_current_user()` before JWT verification. They are documented
   in `AGENTS.md` ("Security Posture").

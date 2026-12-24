@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 import jwt
 from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, SecurityScopes
 from jwt.exceptions import InvalidKeyError, InvalidTokenError, PyJWTError
 
 from .config import Settings, get_settings
@@ -72,6 +73,11 @@ ORG_ADMIN_ROLE = "admin"
 # Role names that belong to the internal service credential (the worker shared
 # secret below). They are never read from a bearer token's `roles` claim.
 _SERVICE_CREDENTIAL_ROLES = frozenset({"service", "worker", "platform"})
+
+# Janua scopes a route can name to admit machine tokens (see
+# ``check_machine_scopes``). The MCP checks its own scope in ``mcp/router.py``.
+SELVA_INFER_SCOPE = "selva:infer"  # the inference gateway's /v1 routes
+SELVA_READ_SCOPE = "selva:read"  # the convergence feed
 
 
 class _UnknownKeyIdError(InvalidTokenError):
@@ -250,10 +256,50 @@ async def verify_jwt(token: str, settings: Settings | None = None) -> dict[str, 
         ) from exc
 
 
+def is_machine_token(payload: dict[str, Any]) -> bool:
+    """Whether Janua issued this token to a service (``client_credentials``).
+
+    Janua puts all three marks on such a token; any one of them decides.
+    """
+    return (
+        payload.get("token_use") == "client_credentials"
+        or payload.get("actor_type") == "service_account"
+        or str(payload.get("sub") or "").startswith("service-account:")
+    )
+
+
+def check_machine_scopes(payload: dict[str, Any], required: Sequence[str] = ()) -> None:
+    """Hold a machine token to the scopes its route names.
+
+    A route that names no scope takes no machine token. People's tokens carry
+    no Selva scope and are not held to one.
+
+    Raises:
+        HTTPException(403): the token is a machine's and the route names no
+            scope, or the token lacks one of them.
+    """
+    if not is_machine_token(payload):
+        return
+    if not required:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This route does not take service tokens",
+        )
+    scope = payload.get("scope")
+    granted = scope.split() if isinstance(scope, str) else []
+    missing = [name for name in required if name not in granted]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Service token missing required scope '{' '.join(missing)}'",
+        )
+
+
 async def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
     settings: Settings = Depends(get_settings),
+    security_scopes: SecurityScopes = SecurityScopes(),
 ) -> dict[str, Any]:
     """FastAPI dependency that extracts and verifies the Bearer token.
 
@@ -264,6 +310,10 @@ async def get_current_user(
     MUST be declared via the ``X-Selva-Tenant-Org`` request header.
     Calls without that header resolve to ``org_id="platform"`` and the
     receiving endpoint is expected to enforce the ``service`` role.
+
+    A route admits Janua machine tokens by naming a scope on every use of this
+    dependency: ``Security(get_current_user, scopes=[SELVA_READ_SCOPE])``.
+    Plain ``Depends(get_current_user)`` admits none (``check_machine_scopes``).
     """
     if settings.environment == "development" and settings.dev_auth_bypass:
         org_id_var.set("dev-org")
@@ -308,6 +358,7 @@ async def get_current_user(
         }
 
     payload = await verify_jwt(credentials.credentials, settings)
+    check_machine_scopes(payload, security_scopes.scopes)
 
     # Set the verified org_id in the context variable for RLS middleware
     org_id_var.set(payload.get("org_id", "default"))

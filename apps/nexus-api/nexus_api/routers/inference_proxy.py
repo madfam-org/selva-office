@@ -44,12 +44,12 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Security
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import SELVA_INFER_SCOPE, get_current_user
 from ..database import get_db, tenant_session
 from ..services.inference_usage_ledger import record_inference_usage
 
@@ -562,7 +562,7 @@ async def _record_usage(
 async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Security(get_current_user, scopes=[SELVA_INFER_SCOPE]),
     db: AsyncSession = Depends(get_db),
     x_task_type: str | None = Header(None, alias="X-Task-Type"),
     x_sensitivity: str | None = Header(None, alias="X-Sensitivity"),
@@ -850,7 +850,7 @@ async def chat_completions(
 @router.post("/embeddings")
 async def embeddings(
     body: EmbeddingRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Security(get_current_user, scopes=[SELVA_INFER_SCOPE]),
     x_task_type: str | None = Header(None, alias="X-Task-Type"),
     x_sensitivity: str | None = Header(None, alias="X-Sensitivity"),
     x_pseudonymized: str | None = Header(None, alias="X-Pseudonymized"),

@@ -98,6 +98,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Changed
+- **Janua machine tokens are matched to a scope per route** — a
+  `client_credentials` token is taken by the routes that name its scope:
+  `selva:infer` on the inference gateway's `/v1`, `selva:read` on the
+  convergence feed, `selva-cogs:read` on `/mcp`. A service that needs another
+  route asks for a scope on it. People's sessions and the worker credential are
+  unchanged. See `docs/INTEGRATION.md` → Machine tokens.
 - **The post queue refuses email** — `payload.platform: email` never worked in
   `scheduled_actions`: every row failed, because the worker and the email tool
   disagree on the arguments. Rather than start sending from a queue that does not

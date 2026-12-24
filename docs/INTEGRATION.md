@@ -64,6 +64,21 @@ The Nexus API validates Janua-issued JWTs on every protected endpoint via the
 
 The exact contract is in [SECURITY.md](../SECURITY.md#janua-jwt-verification-nexus-api). Janua's side is [docs/reference/ISSUER_AND_JWKS.md](https://github.com/madfam-org/janua/blob/main/docs/reference/ISSUER_AND_JWKS.md).
 
+### Machine tokens
+
+A service that calls Selva with its own Janua client (`client_credentials`,
+audience `selva-office`) reaches the routes that name its scope, and no others:
+
+| Scope | Route | Service |
+|-------|-------|---------|
+| `selva:infer` | `POST /v1/chat/completions`, `POST /v1/embeddings` | inference gateway |
+| `selva:read` | `GET /api/v1/convergence/ai-tasks` | nexus-api |
+| `selva-cogs:read` | `POST /mcp` | nexus-api |
+
+To admit machine tokens on another route, name the scope on every use of the
+dependency in that route, `Security(get_current_user, scopes=["..."])`, and add
+the route to `_MACHINE_ROUTES` in `apps/nexus-api/tests/test_machine_token_scopes.py`.
+
 ### JWT Claims
 
 Janua tokens include these claims used by Selva:
