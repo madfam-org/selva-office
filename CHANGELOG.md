@@ -121,6 +121,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **A saved day or night theme is kept** — the office opened on the clock's theme
+  whatever the operator had chosen: a saved `day` turned to night in the evening
+  and a saved `night` turned to day in the morning. `ThemeProvider` now works out
+  the theme from the choice and the clock instead of storing it apart, and no
+  longer paints night for an instant when the page loads by day. A test compares
+  it with the inline script at every hour and with every saved mode.
 - **Opt-outs stop marketing email** — `send_marketing_email` asks PhyndCRM before
   each send and does not send to a person who opted out, withdrew consent or has
   not confirmed a sign-up, nor when PhyndCRM cannot be asked. An approval does
