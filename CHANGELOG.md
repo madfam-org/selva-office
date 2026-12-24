@@ -121,6 +121,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Campaigns dashboard: long posts and old waiting posts** — Handoff & Feedback
+  cut a post to the platform's limit without room for the disclosure line, so it
+  failed when sent. It now says how much to shorten and queues nothing. Scheduled
+  Posts also shows posts still in the queue that are older than the latest 50.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses

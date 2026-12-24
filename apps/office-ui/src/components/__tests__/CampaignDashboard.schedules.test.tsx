@@ -86,7 +86,16 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
     );
     return json(schedules.find((s) => s.id === id));
   }
-  if (route === '/api/v1/scheduled-actions') return json(posts);
+  if (route === '/api/v1/scheduled-actions') {
+    const query = new URLSearchParams(path.split('?')[1]);
+    const status = query.get('status');
+    return json(
+      posts
+        .filter((p) => !status || p.status === status)
+        .sort((a, b) => Date.parse(b.scheduled_for) - Date.parse(a.scheduled_for))
+        .slice(0, Number(query.get('limit') ?? 50)),
+    );
+  }
   if (route.startsWith('/api/v1/scheduled-actions/')) {
     posts = posts.map((p) => (p.id === id ? { ...p, hitl_status: body.decision } : p));
     return json(posts.find((p) => p.id === id));
@@ -336,6 +345,46 @@ describe('Scheduled posts', () => {
     await openTab(/Scheduled Posts/);
     await press('Approve');
     expect(screen.getByText('Not approved: Already sent')).toBeInTheDocument();
+  });
+
+  it('shows a waiting post older than the latest fifty', async () => {
+    const sent = Array.from({ length: 50 }, (_, i) =>
+      post({ id: `sent-${i}`, status: 'completed', hitl_status: 'approved' }),
+    );
+    posts = [...sent, post({ id: 'old', scheduled_for: '2026-01-05T15:00:00Z' })];
+    await openTab(/^Scheduled Posts \(1\)$/);
+    expect(screen.getByRole('region', { name: 'Waiting for approval' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Queued and past' })).toHaveTextContent('(50)');
+  });
+
+  it.each([
+    ['bluesky', 255],
+    ['mastodon', 418],
+  ])('does not queue a %s post that is too long to send', async (platform, limit) => {
+    const queued = () => calls('POST', '/api/v1/campaigns/schedule-social');
+    const pack = { sku_key: 'sku-1', audience: 'schools', ga_readiness: 'ga_ready' };
+    refusals['POST /api/v1/campaigns/import-tulana-pack'] = {
+      status: 200,
+      body: { accepted: [pack], rejected: [], dispatched_task_ids: [] },
+    };
+    await openTab(/^Import$/);
+    fireEvent.change(screen.getByPlaceholderText(/sku_key/), {
+      target: { value: JSON.stringify([pack]) },
+    });
+    await press('Import Tulana Pack');
+    await press('Handoff & Feedback');
+    fireEvent.change(screen.getByDisplayValue('Reddit'), { target: { value: platform } });
+    const draft = screen.getByLabelText(/Draft variants/);
+
+    fireEvent.change(draft, { target: { value: 'x'.repeat(limit + 1) } });
+    await press('Schedule Post (HITL)');
+    const reason = `Shorten the first draft to ${limit} characters. It has ${limit + 1}.`;
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(queued()).toHaveLength(0);
+
+    fireEvent.change(draft, { target: { value: 'x'.repeat(limit) } });
+    await press('Schedule Post (HITL)');
+    expect(queued()).toHaveLength(1);
   });
 
   it('does not call a failed load an empty list', async () => {

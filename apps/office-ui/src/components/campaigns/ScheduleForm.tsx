@@ -3,6 +3,7 @@
 import { useId, useState, type FC, type FormEvent, type ReactNode } from 'react';
 
 import { ActionButton } from './controls';
+import { lengthOf, TEXT_LIMITS } from './post';
 import { UpcomingRunList, useCron } from './ScheduleTiming';
 import type { ScheduleCreate } from './types';
 import { describeCron, parseCron } from '@/lib/cron';
@@ -31,19 +32,11 @@ export const EMPTY_DRAFT: ScheduleDraft = {
   cron: '',
 };
 
-// The platform's own limit less the disclosure line Selva adds. The API takes a
-// longer text, and the worker then refuses every run.
-const TEXT_LIMITS: Record<Platform, number> = { bluesky: 255, mastodon: 418, reddit: 39_900 };
 const TITLE_LIMIT = 300;
 
 const EXAMPLES = ['0 15 * * MON', '0 15 * * MON-FRI', '0 15 1 * *'];
 
 type Errors = Partial<Record<keyof ScheduleDraft, string>>;
-
-/** Characters as the platforms count them: an emoji is one, not two. */
-function lengthOf(text: string): number {
-  return [...text].length;
-}
 
 function validate(draft: ScheduleDraft, cronProblem: string | null): Errors {
   const errors: Errors = {};
