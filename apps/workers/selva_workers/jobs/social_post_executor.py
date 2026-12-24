@@ -2,8 +2,8 @@
 
 Drains the ``scheduled_actions`` table once per minute, dispatching
 due rows through the corresponding social-platform tool
-(``mastodon_post``, ``bluesky_post``, ``reddit_post``, or
-``send_marketing_email``).
+(``mastodon_post``, ``bluesky_post``, ``reddit_post``, ``x_post`` or
+``linkedin_post``). It does not send email.
 
 Why this exists
 ---------------
@@ -150,10 +150,9 @@ _PLATFORM_TOOL_NAMES: dict[str, str] = {
     "x": "x_post",
     "twitter": "x_post",
     "linkedin": "linkedin_post",
-    # ``email`` here means "marketing email" (drip campaigns are the use
-    # case the executor was asked to power). Transactional ``send_email``
-    # is a separate tool with stricter HITL — it should NOT be schedulable.
-    "email": "send_marketing_email",
+    # No ``email``: this queue has no record of who agreed to receive email or
+    # opted out. PhyndCRM sends campaign email and checks both. The API refuses
+    # the platform, and a row queued before that fails here without a retry.
 }
 
 
@@ -562,22 +561,6 @@ def _build_tool_kwargs(
             "body": body,
             "persona_id": persona,
         }
-
-    if platform == "email":
-        # send_marketing_email's required fields per
-        # marketing_tools.SendMarketingEmailTool.parameters_schema().
-        # Forward through the whole sub-payload; the tool validates
-        # individual fields server-side and refuses on misses.
-        recipient = payload.get("recipient") or payload.get("to")
-        subject = payload.get("subject")
-        body = payload.get("body") or payload.get("html")
-        if not recipient or not subject or not body:
-            return None
-        kwargs = {"recipient": recipient, "subject": subject, "body": body}
-        for optional in ("agent_role", "campaign_id", "template_id", "list_unsubscribe"):
-            if optional in payload:
-                kwargs[optional] = payload[optional]
-        return kwargs
 
     return None
 

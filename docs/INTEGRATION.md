@@ -235,6 +235,10 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
   worker could not run is refused with a 422 (`selva_workflows.cron`, used by
   both sides).
 - `action` is `social_post`, the only action the worker runs.
+- The queue does not send email. Every route above answers 422 to
+  `payload.platform: email`, and the worker marks an email row queued before that
+  as failed without trying it. Campaign email goes through PhyndCRM
+  (`/campaigns/crm-handoff`), which checks consent and opt-outs before each send.
 - Posts go out from accounts configured in the worker's environment and picked
   with `payload.persona_id`; they are not separate per organization.
 
@@ -251,7 +255,7 @@ Implementation: `apps/nexus-api/nexus_api/routers/campaigns.py`,
 Tests: `apps/nexus-api/tests/test_tulana_campaign_import.py`,
 `test_scheduled_actions_router.py`, `test_schedules_api.py`,
 `test_schedules_worker_postgres.py`, `apps/workers/tests/test_campaign_graph.py`,
-`test_schedule_materializer.py`.
+`test_schedule_materializer.py`, `test_social_post_executor.py`.
 
 Tulana webhook outcomes (pricing apply) use existing `TULANA_API_URL` +
 `tulana_selva_webhook_secret` settings — see `services/pricing_apply.py`.

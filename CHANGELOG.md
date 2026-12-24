@@ -93,6 +93,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Changed
+- **The post queue refuses email** — `payload.platform: email` never worked in
+  `scheduled_actions`: every row failed, because the worker and the email tool
+  disagree on the arguments. Rather than start sending from a queue that does not
+  know who agreed to receive email or opted out, the scheduled-action, campaign
+  and recurring-schedule routes now answer 422, and the worker marks an email row
+  queued earlier as failed without trying it. The campaign graph skips the
+  schedule for `auto_schedule_platform: email`. Campaign email goes through
+  PhyndCRM. A new test compares what each remaining platform sends with the
+  parameters the real posting tool declares, and CI now runs the executor's tests.
 - **Every queued social post waits for approval by an organization
   administrator** — one-off and campaign posts start `pending` and the worker
   sends approved rows only. The server sets the approval state: on creation,
