@@ -24,9 +24,7 @@ logger = logging.getLogger(__name__)
 # SHIP DARK (disabled by default via SELVA_X_POST_ENABLED /
 # SELVA_LINKEDIN_POST_ENABLED). Enqueue is allowed; the worker fails the row
 # closed with a clear error until the operator arms + provisions the channel.
-_SUPPORTED_PLATFORMS = frozenset(
-    {"mastodon", "bluesky", "reddit", "x", "linkedin", "email"}
-)
+_SUPPORTED_PLATFORMS = frozenset({"mastodon", "bluesky", "reddit", "x", "linkedin"})
 _DEFAULT_PLAYBOOK_BY_PLATFORM: dict[str, str] = {
     "reddit": "reddit_promo_v1",
     "mastodon": "mastodon_promo_v1",
@@ -38,6 +36,13 @@ _DEFAULT_PLAYBOOK_BY_PLATFORM: dict[str, str] = {
 
 def _validate_social_payload(platform: str, payload: dict[str, Any]) -> None:
     platform = platform.strip().lower()
+    if platform == "email":
+        # This queue has no record of who agreed to receive email or opted out.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This queue does not send email. Send campaign email from PhyndCRM, "
+            "which checks consent and opt-outs.",
+        )
     if platform not in _SUPPORTED_PLATFORMS:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -74,14 +79,6 @@ def _validate_social_payload(platform: str, payload: dict[str, Any]) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="reddit posts require payload.subreddit, title, and body",
         )
-    if platform == "email":
-        recipient = payload.get("recipient") or payload.get("to")
-        body = payload.get("body") or payload.get("html")
-        if not recipient or not payload.get("subject") or not body:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="email posts require recipient/to, subject, and body/html",
-            )
 
 
 def _row_to_response(row: ScheduledActionRow) -> ScheduledActionResponse:

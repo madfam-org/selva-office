@@ -12,6 +12,8 @@ Covers the contract documented in the executor's module docstring:
   text containing the right WHERE clause).
 - Malformed payload → permanent failure (no retry churn).
 - Unknown platform → permanent failure.
+- What each platform's row sends is what the real tool declares.
+- Email row → permanent failure, and the email tool is never called.
 - Executor never crashes on tool exception.
 - ``_emit_dispatch_event`` falls back to log-line when emitter raises.
 - Periodic loop respects shutdown signal.
@@ -341,21 +343,129 @@ class TestBuildToolKwargs:
             is None
         )
 
-    def test_email_required_fields(self) -> None:
-        kwargs = executor._build_tool_kwargs(
-            "email",
-            {"recipient": "u@example.com", "subject": "s", "body": "b"},
-            persona_id=None,
-        )
-        assert kwargs is not None
-        assert kwargs["recipient"] == "u@example.com"
-
     def test_persona_id_default(self) -> None:
         kwargs = executor._build_tool_kwargs(
             "bluesky", {"text": "hi"}, persona_id=None
         )
         assert kwargs is not None
         assert kwargs["persona_id"] == "default"
+
+
+# ---------------------------------------------------------------------------
+# The real registry — a tool and the executor can drift apart unnoticed when
+# both sides of a test are fakes. Only ``execute`` is replaced here, so nothing
+# is ever posted or emailed.
+# ---------------------------------------------------------------------------
+
+
+def _record_execute(monkeypatch: pytest.MonkeyPatch, tool_name: str) -> tuple[Any, AsyncMock]:
+    """The real tool from a fresh registry, with ``execute`` replaced by a recorder.
+
+    X and LinkedIn register only when an operator arms them, so arm them here.
+    """
+    from selva_tools.registry import ToolRegistry
+
+    monkeypatch.setenv("SELVA_X_POST_ENABLED", "true")
+    monkeypatch.setenv("SELVA_LINKEDIN_POST_ENABLED", "true")
+    registry = ToolRegistry()
+    registry.discover_builtins()
+    monkeypatch.setattr("selva_tools.get_tool_registry", lambda: registry)
+
+    tool = registry.get(tool_name)
+    assert tool is not None, f"{tool_name} is not registered"
+    recorder = AsyncMock(return_value=_FakeToolResult(success=True))
+    monkeypatch.setattr(tool, "execute", recorder)
+    return tool, recorder
+
+
+class TestRealToolSignatures:
+    # Every field the executor forwards, optional ones included.
+    PAYLOADS: dict[str, dict[str, Any]] = {
+        "mastodon": {
+            "instance": "fosstodon.org",
+            "status": "hello",
+            "visibility": "public",
+            "content_warning": "cw",
+            "sensitive": False,
+        },
+        "bluesky": {"text": "hello"},
+        "reddit": {"subreddit": "saas", "title": "t", "body": "b"},
+        "x": {"text": "hello"},
+        "twitter": {"text": "hello"},
+        "linkedin": {"text": "hello"},
+    }
+
+    def test_every_platform_has_a_payload(self) -> None:
+        assert set(self.PAYLOADS) == set(executor._PLATFORM_TOOL_NAMES)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("platform", sorted(PAYLOADS))
+    async def test_row_sends_what_the_tool_declares(
+        self, platform: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tool, execute = _record_execute(monkeypatch, executor._PLATFORM_TOOL_NAMES[platform])
+
+        outcome = await executor._dispatch_row(
+            {
+                "id": "row-1",
+                "org_id": "org-a",
+                "payload": {"platform": platform, **self.PAYLOADS[platform]},
+                "persona_id": "madfam",
+            }
+        )
+
+        assert outcome.success is True, outcome.error
+        execute.assert_awaited_once()
+        sent = execute.await_args.kwargs
+        schema = tool.parameters_schema()
+        assert set(schema["required"]) <= set(sent), "a required argument is missing"
+        assert set(sent) <= set(schema["properties"]), "the tool does not know an argument"
+        assert set(self.PAYLOADS[platform]) <= set(sent), "a field of the post was dropped"
+
+    @pytest.mark.asyncio
+    async def test_approved_email_row_fails_without_reaching_the_email_tool(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A row queued before the API refused email. ``max_retries`` allows a
+        retry, so ending in ``failed`` shows that the row is not tried again."""
+        _, execute = _record_execute(monkeypatch, "send_marketing_email")
+        conn = _FakeConnection(
+            claim_rows=[
+                {
+                    "id": "row-1",
+                    "action_type": "social_post",
+                    "payload": {
+                        "platform": "email",
+                        "recipient": "someone@example.com",
+                        "subject": "s",
+                        "body": "b",
+                    },
+                    "retry_count": 0,
+                    "max_retries": 3,
+                    "playbook_id": None,
+                    "hitl_status": "approved",
+                    "persona_id": None,
+                    "org_id": "org-a",
+                }
+            ]
+        )
+        summary: dict[str, Any] = {
+            "claimed": 0,
+            "completed": 0,
+            "failed": 0,
+            "rescheduled": 0,
+            "retried": 0,
+            "skipped_hitl": 0,
+            "errors": [],
+        }
+
+        await executor._drain_once(conn, summary)
+
+        execute.assert_not_awaited()
+        assert (summary["claimed"], summary["failed"], summary["retried"]) == (1, 1, 0)
+        sql, params = conn.cursors[-1].executed[0]
+        assert "status = 'failed'" in sql
+        assert "'email'" in params["last_error"]
 
 
 # ---------------------------------------------------------------------------

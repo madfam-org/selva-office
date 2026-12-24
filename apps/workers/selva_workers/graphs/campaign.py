@@ -227,7 +227,10 @@ def _build_social_schedule_body(
     sku_key = str(pack.get("sku_key") or "campaign")
     audience = str(pack.get("audience") or "general")
     platform = str(payload_root.get("auto_schedule_platform") or "reddit").strip().lower()
-    if platform not in {"reddit", "bluesky", "mastodon", "email"}:
+    if platform == "email":
+        # Never fall back to Reddit here: the drafts were meant for one person.
+        raise ValueError("the post queue does not send email; use PhyndCRM")
+    if platform not in {"reddit", "bluesky", "mastodon"}:
         platform = "reddit"
 
     primary_copy = variants[0] if variants else str(pack.get("value_prop") or sku_key)
@@ -255,20 +258,10 @@ def _build_social_schedule_body(
             }
         elif platform == "bluesky":
             post_payload = {"text": variant[:300]}
-        elif platform == "mastodon":
+        else:
             post_payload = {
                 "instance": str(payload_root.get("mastodon_instance") or "mastodon.social"),
                 "status": variant[:500],
-            }
-        else:
-            recipient_raw = payload_root.get("email_recipient")
-            recipient = str(recipient_raw).strip() if recipient_raw else ""
-            if not recipient:
-                raise ValueError("email_recipient is required for campaign email scheduling")
-            post_payload = {
-                "recipient": recipient,
-                "subject": title,
-                "body": variant[:4000],
             }
         posts.append({"scheduled_for": when.isoformat(), "payload": post_payload})
 

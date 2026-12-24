@@ -5124,7 +5124,7 @@ export interface components {
              * Platform
              * @enum {string}
              */
-            platform: "mastodon" | "bluesky" | "reddit" | "x" | "linkedin" | "email";
+            platform: "mastodon" | "bluesky" | "reddit" | "x" | "linkedin";
             /** Posts */
             posts: components["schemas"]["CampaignSocialPostItem"][];
             /** Playbook Id */
