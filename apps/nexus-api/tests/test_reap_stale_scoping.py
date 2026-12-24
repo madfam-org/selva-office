@@ -35,10 +35,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from nexus_api.auth import get_current_user
 from nexus_api.main import app as _fastapi_app
-from nexus_api.models import SwarmTask
+from nexus_api.models import SwarmTask, TaskHistory
 
 
 def _user_with_roles(
@@ -246,7 +247,18 @@ class TestReapStaleCrossTenant:
                     f"got {task.status}"
                 )
                 assert task.error_message and "stale" in task.error_message.lower()
-            assert fresh_task.status == "queued"
+                assert task.kanban_status == "blocked", "the board card must show the failure"
+            assert (fresh_task.status, fresh_task.kanban_status) == ("queued", "todo")
+
+            history = (await db_session.execute(select(TaskHistory))).scalars().all()
+            assert {(h.task_id, h.org_id, h.event_type) for h in history} == {
+                (task.id, task.org_id, "task.kanban_status_changed") for task in stale_tasks
+            }
+            assert history[0].payload == {
+                "old_kanban_status": "todo",
+                "new_kanban_status": "blocked",
+                "runtime_status": "failed",
+            }
         finally:
             _fastapi_app.dependency_overrides.pop(get_current_user, None)
 
