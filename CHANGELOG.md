@@ -151,6 +151,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sign-in, guest and demo accounts and the worker token still count for the
   address. Counting uses the signing keys already in memory and never waits for
   Janua.
+- **Inference calls show in the activity feed** — the gateway's event for each
+  call went to an address the events API redirects, and was not saved. It is now
+  filed under the organization that made the call, sent without holding up other
+  requests, and an event that is not saved leaves a warning. The dashboard's
+  error rate leaves these events out. Billing never used them.
 - **Office panels no longer cover each other** — the Atrium bar is now a
   full-height bar on the left edge, and the roster, the chat, the top controls
   and the simple view start after it. Avatar, Calendar, the status buttons, Ops

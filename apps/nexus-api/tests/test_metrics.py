@@ -343,6 +343,22 @@ class TestMetricsDashboard:
         # We seeded 2 error events out of 6 total events, so rate should be > 0
         assert data["error_rate"] > 0
 
+    async def test_error_rate_leaves_out_consumption_events(
+        self,
+        client: httpx.AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+    ) -> None:
+        await _seed_metrics_data(db_session)
+        before = (await client.get("/api/v1/metrics/dashboard", headers=auth_headers)).json()
+        db_session.add_all(
+            TaskEvent(event_type="service_call", event_category="inference_proxy")
+            for _ in range(20)
+        )
+        await db_session.commit()
+        after = (await client.get("/api/v1/metrics/dashboard", headers=auth_headers)).json()
+        assert after["error_rate"] == before["error_rate"] > 0
+
     async def test_error_rate_is_null_without_events(
         self,
         client: httpx.AsyncClient,
