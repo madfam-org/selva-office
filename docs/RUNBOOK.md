@@ -368,6 +368,20 @@ Workers use Redis Streams consumer groups. When a worker crashes:
 - On startup, workers run `XAUTOCLAIM` to reclaim stalled messages from dead consumers
 - No manual intervention is required for normal crash-recovery cycles
 
+### Tasks Saved While Redis Was Down
+
+Nexus saves a task and its queue message (`swarm_task_outbox`) in one
+transaction, then publishes the message. If Redis refuses it, the task stays
+`pending`, the outbox row turns `retryable`, and every worker retries due rows
+about every 5 seconds, backing off up to a minute or so per row. No manual step
+is needed.
+
+A `pending` task with **no** outbox row is never started. It is either a
+task-board card (`/task create`) or a task saved by an A2A call, an invoice
+request or a gateway wave before 2026-12-23, when those did not keep their
+message. By the owner's decision the old ones stay as they are: dispatch again
+any that still matter.
+
 ### Manual Stale Message Recovery
 
 If messages are stuck (e.g., all workers crashed simultaneously and none have restarted):

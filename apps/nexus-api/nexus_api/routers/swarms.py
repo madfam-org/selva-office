@@ -1347,9 +1347,8 @@ async def dispatch_task(
     db.add(outbox)
     await db.flush()
 
-    # Existing best-effort Redis publish path remains for compatibility.
-    # The outbox row above is durable and committed with the SwarmTask;
-    # if Redis fails, the legacy DB-pending worker reclaim still applies.
+    # Best effort: the outbox row above is committed with the SwarmTask, so if
+    # Redis fails here the worker's publish loop sends the message later.
     try:
         pool = get_redis_pool(url=settings.redis_url)
         task_msg = json.dumps(task_msg_data)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
@@ -10,12 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from selva_redis_pool import get_redis_pool
-
 from ..auth import get_current_user, require_non_guest
-from ..config import get_settings
 from ..database import get_db
 from ..models import SwarmTask
+from ..services.task_outbox import enqueue_task
 from ..tenant import TenantContext, get_tenant
 
 logger = logging.getLogger(__name__)
@@ -80,7 +77,6 @@ async def generate_invoice(
     Creates a ``SwarmTask`` with ``graph_type="billing"`` and enqueues it
     on the Redis task stream for worker consumption.
     """
-    settings = get_settings()
     request_id = getattr(request.state, "request_id", None)
 
     payload: dict[str, Any] = {
@@ -108,28 +104,13 @@ async def generate_invoice(
         status="queued",
         org_id=tenant.org_id,
     )
-    db.add(task)
-    await db.flush()
-    await db.refresh(task)
-
-    # Enqueue to Redis task stream.
-    try:
-        pool = get_redis_pool(url=settings.redis_url)
-        task_msg_data: dict[str, Any] = {
-            "task_id": str(task.id),
-            "graph_type": "billing",
-            "description": task.description,
-            "assigned_agent_ids": [],
-            "required_skills": ["invoicing"],
-            "payload": payload,
-            "request_id": request_id,
-        }
-        task_msg = json.dumps(task_msg_data)
-        await pool.execute_with_retry("xadd", "selva:task-stream", {"data": task_msg})
-    except Exception:
-        task.status = "pending"
-        await db.flush()
-        logger.warning("Redis unavailable; billing task %s persisted as pending", task.id)
+    await enqueue_task(
+        db,
+        task,
+        source="invoices",
+        required_skills=["invoicing"],
+        request_id=request_id,
+    )
 
     # Emit task.dispatched event (direct DB insert).
     try:
