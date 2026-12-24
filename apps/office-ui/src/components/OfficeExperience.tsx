@@ -44,6 +44,7 @@ import { useRecording } from '@/hooks/useRecording';
 import { useWhiteboard } from '@/hooks/useWhiteboard';
 import { useSpotlight } from '@/hooks/useSpotlight';
 import { useNotifications } from '@/hooks/useNotifications';
+import type { VoiceMode } from '@/hooks/useVoiceMode';
 import { MobileNav } from '@/components/MobileNav';
 import { AtriumOverlay } from '@/components/atrium/AtriumOverlay';
 import { MegaphoneControls } from '@/components/MegaphoneControls';
@@ -51,6 +52,7 @@ import { SpotlightControls } from '@/components/SpotlightControls';
 import { SpotlightView } from '@/components/SpotlightView';
 import { RoomNavigator } from '@/components/RoomNavigator';
 import { SimplifiedView } from '@/components/SimplifiedView';
+import { VoiceModeButton } from '@/components/VoiceModeButton';
 import { OpsFeed } from '@/components/OpsFeed';
 import { MetricsDashboard } from '@/components/MetricsDashboard';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
@@ -85,9 +87,12 @@ const PhaserGame = dynamic(() => import('@/game/PhaserGame'), {
 
 export interface OfficeExperienceProps {
   mode: 'live' | 'demo';
+  /** How messages sent for this person are signed. Left out in the demo. */
+  voiceMode?: VoiceMode | null;
+  onChangeVoiceMode?: () => void;
 }
 
-export function OfficeExperience({ mode }: OfficeExperienceProps) {
+export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeExperienceProps) {
   const isDemo = mode === 'demo';
 
   // Real daily compute-token usage for the HUD meter (disabled in demo,
@@ -675,7 +680,19 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
             rosterInset={rosterOpen}
             viewMode={viewMode}
             onToggleViewMode={handleToggleViewMode}
+            voiceMode={voiceMode}
+            onChangeVoiceMode={onChangeVoiceMode}
           />
+
+          {/* Phones hide the HUD's button row, so the same control sits in the
+              free space under Approvals there. */}
+          {voiceMode && onChangeVoiceMode && (
+            <VoiceModeButton
+              mode={voiceMode}
+              onClick={onChangeVoiceMode}
+              className="absolute right-2 top-32 z-hud min-h-[44px] rounded bg-slate-800/90 px-3 py-2 font-mono text-xs text-slate-300 retro-btn hover:bg-slate-700 sm:hidden"
+            />
+          )}
 
           {/* Space roster — persistent left rail (Gather brief #1). Fixed
               overlay so it never disturbs the Phaser canvas sizing. */}
@@ -952,6 +969,8 @@ export function OfficeExperience({ mode }: OfficeExperienceProps) {
           onDispatchTask={handleDispatchOpen}
           onOpenMarketplace={isDemo ? undefined : handleMarketplaceOpen}
           onToggleViewMode={handleToggleViewMode}
+          voiceMode={voiceMode}
+          onChangeVoiceMode={onChangeVoiceMode}
           colyseusConnected={colyseusConnected}
           approvalsConnected={approvalsConnected}
         />

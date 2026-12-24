@@ -130,6 +130,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **The outbound voice button no longer covers other controls** — it was pinned
+  to the top right corner of `/office`, over Skills, New Task and Game View in
+  the simple view and over Avatar and Approvals in the game view, so they could
+  not be clicked. It now sits in each view's own row of controls, says the choice
+  in words ("Voice: Co-branded") instead of its internal code, and shows the new
+  choice right after a change.
 - **Signing in to the office** — every real sign-in went back to the login page
   without a word. The office used an older Janua client and required that client's
   id as the token's audience, which is not what Janua puts there nor what nexus-api

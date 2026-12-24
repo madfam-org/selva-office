@@ -9,12 +9,7 @@ import {
   type VoiceModePreview as PreviewData,
   useVoiceMode,
 } from '@/hooks/useVoiceMode';
-
-const MODE_LABELS: Record<VoiceMode, string> = {
-  user_direct: 'Send as me (no AI disclosure)',
-  dyad_selva_plus_user: 'Co-branded: Selva on behalf of me',
-  agent_identified: 'Selva agent identifies itself',
-};
+import { VOICE_MODE_LABELS } from '@/lib/voice-mode-labels';
 
 interface Props {
   onDone: (status: OnboardingStatus) => void;
@@ -75,9 +70,9 @@ export function VoiceModeStep({ onDone, mode: flowMode }: Props) {
           className="w-full rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-slate-100"
           disabled={busy}
         >
-          {(Object.keys(MODE_LABELS) as VoiceMode[]).map((m) => (
+          {(Object.keys(VOICE_MODE_LABELS) as VoiceMode[]).map((m) => (
             <option key={m} value={m}>
-              {MODE_LABELS[m]}
+              {VOICE_MODE_LABELS[m]}
             </option>
           ))}
         </select>
