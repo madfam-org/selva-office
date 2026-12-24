@@ -29,7 +29,6 @@ _WITHOUT_ROW_SECURITY = {
     "schedules": "the worker reads every organization's rows in one pass (0047)",
     "scheduled_actions": "the worker reads every organization's rows in one pass (0047)",
     "swarm_task_outbox": "the worker publishes every organization's rows in one pass",
-    "agent_hours_ledger": "0040 added no policy; its one reader filters by org_id",
 }
 
 

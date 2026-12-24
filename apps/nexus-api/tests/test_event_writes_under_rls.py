@@ -19,6 +19,7 @@ import os
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -29,7 +30,7 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import PendingRollbackError
+from sqlalchemy.exc import DBAPIError, PendingRollbackError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -45,32 +46,43 @@ from nexus_api.auth import get_current_user
 from nexus_api.database import Base, get_db, tenant_session
 from nexus_api.main import app as fastapi_app
 from nexus_api.middleware.security import org_id_var
-from nexus_api.models import Artifact, TenantConfig
+from nexus_api.models import AgentHoursLedger, Artifact, SwarmTask, TenantConfig
 from nexus_api.routers import artifacts
 
 _PG_URL = os.environ.get("SELVA_RLS_TEST_DATABASE_URL", "")
-_MIGRATION_0028 = (
-    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0028_rls_strict_mode.py"
-)
-_RLS_TABLES = ("artifacts", "tenant_configs", "task_events")
+_VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+_RLS_TABLES = ("swarm_tasks", "artifacts", "tenant_configs", "task_events")
 _SECRET = "test-secret"
 
 pytestmark = pytest.mark.skipif(not _PG_URL, reason="SELVA_RLS_TEST_DATABASE_URL not set")
 
 
-def _build(conn: sa.Connection) -> None:
-    parents = ("workflows", "swarm_tasks", "departments", "agents", "tenant_identities")
-    Base.metadata.create_all(conn, tables=[Base.metadata.tables[t] for t in parents + _RLS_TABLES])
-    spec = importlib.util.spec_from_file_location("_migration_0028", _MIGRATION_0028)
+def _migration(filename: str) -> Any:
+    spec = importlib.util.spec_from_file_location(f"_migration_{filename}", _VERSIONS / filename)
     assert spec is not None and spec.loader is not None
-    strict = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(strict)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _build(conn: sa.Connection) -> None:
+    others = (
+        "workflows",
+        "departments",
+        "agents",
+        "tenant_identities",
+        "task_history",
+        "agent_hours_ledger",
+    )
+    Base.metadata.create_all(conn, tables=[Base.metadata.tables[t] for t in others + _RLS_TABLES])
+    strict = _migration("0028_rls_strict_mode.py")
     strict._TENANT_TABLES = _RLS_TABLES
     with Operations.context(MigrationContext.configure(conn)):
         for table in _RLS_TABLES:
             conn.execute(sa.text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
         strict._create_strict_policies()
         strict._force_rls_on_tenant_tables()
+        _migration("0048_agent_hours_ledger_rls.py").upgrade()
 
 
 @pytest.fixture
@@ -229,3 +241,48 @@ async def test_an_invoice_webhook_that_fails_saves_nothing(
         await deliver(client, "invoice.payment_failed")
 
     assert await _rows("SELECT subscription_status FROM tenant_configs") == [("active",)]
+
+
+@pytest.mark.parametrize("named_org", ["org-a", None])
+async def test_completing_a_task_records_its_hours_for_its_own_organization(
+    client: httpx.AsyncClient,
+    pg: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    named_org: str | None,
+) -> None:
+    """A worker names the task's organization, or none and gets ``platform``."""
+    monkeypatch.setattr(_cfg_mod.get_settings(), "dev_auth_bypass", False)
+    headers = {"Authorization": f"Bearer {_SECRET}"}
+    task = SwarmTask(
+        description="metered work",
+        graph_type="research",
+        assigned_agent_ids=["agent-1"],
+        payload={},
+        status="running",
+        org_id="org-a",
+        started_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    async with tenant_session("org-a") as db:
+        db.add(task)
+
+    resp = await client.patch(
+        f"/api/v1/swarms/tasks/{task.id}",
+        json={"status": "completed"},
+        headers=headers | ({"X-Selva-Tenant-Org": named_org} if named_org else {}),
+    )
+
+    assert resp.status_code == 200, resp.text
+    hours = "SELECT org_id, round(agent_hours, 2)::text FROM agent_hours_ledger"
+    assert await _rows(hours) == [("org-a", "1.00")]
+    assert await _rows(hours, "org-b") == []
+    for org_id, tasks in (("org-a", 1), ("org-b", 0)):
+        usage = await client.get(
+            "/api/v1/billing/agent-hours", headers=headers | {"X-Selva-Tenant-Org": org_id}
+        )
+        assert usage.json()["task_count"] == tasks, usage.text
+
+
+async def test_hours_cannot_be_recorded_for_another_organization(pg: AsyncEngine) -> None:
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with tenant_session("org-b") as db:
+            db.add(AgentHoursLedger(org_id="org-a"))
