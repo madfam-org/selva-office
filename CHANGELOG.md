@@ -145,6 +145,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Forge Sight and Cotiza open again from the Atrium** — their buttons pointed
+  at domains that no longer resolve (`forgesight.quest`, `cotiza.mx`). They now
+  use `forgesight.app` and `cotiza.studio`, and a test keeps the old domains out
+  of the catalogue. Cotiza refuses to be shown inside another page, so use its
+  «Public site» link on `/atrium`.
 - **Admin console: a way out of the wrong account** — a signed-in person
   without the admin role got a bare line of text, and single sign-on reused the
   same account on every retry. They now see a page (still status 403) that names

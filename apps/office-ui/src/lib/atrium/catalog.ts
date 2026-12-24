@@ -60,9 +60,11 @@ export interface AtriumPlatform {
  * Notable adjustments from the original brief:
  *   - tezca: documented healthPath was /api/v1/health/ (404); the
  *     working liveness path is /health.
- *   - forgesight: api.forgesight.quest/health returned 503 during
- *     audit — health field omitted (apiUrl kept; the proxy resolves
- *     even though upstream is degraded — embed should not be blocked).
+ *   - forgesight: moved from forgesight.quest to forgesight.app on
+ *     2026-08-21 and the old domain is retired; app, www and api/health
+ *     answered 200 on 2026-12-24.
+ *   - cotiza: cotiza.mx does not resolve; the live site is
+ *     cotiza.studio, which has no separate app host (2026-12-24).
  *   - fortuna: app.fortuna.tube did not resolve; appUrl dropped.
  *     Marketing site fortuna.tube is live and used as fallback CTA.
  *   - rondelio: admin.rondel.io returned 525 (CF SSL handshake) while
@@ -99,12 +101,12 @@ export const ATRIUM_CATALOG: readonly AtriumPlatform[] = [
     displayName: 'Forge Sight',
     tagline: 'Global digital fabrication pricing intelligence',
     tier: 'self-serve',
-    appUrl: 'https://app.forgesight.quest',
-    // adminUrl omitted: admin.forgesight.quest did not resolve on 2026-12-23.
-    publicUrl: 'https://www.forgesight.quest',
-    apiUrl: 'https://api.forgesight.quest',
-    // healthPath omitted: api returned 503 during audit (degraded but
-    // resolvable). Re-enable once Forge Sight prod stabilizes.
+    appUrl: 'https://app.forgesight.app',
+    // adminUrl omitted: admin.forgesight.app answers, but nobody has checked
+    // that the console asks for the administrator role itself.
+    publicUrl: 'https://www.forgesight.app',
+    apiUrl: 'https://api.forgesight.app',
+    healthPath: '/health',
   },
   {
     slug: 'tezca',
@@ -179,7 +181,9 @@ export const ATRIUM_CATALOG: readonly AtriumPlatform[] = [
     displayName: 'Cotiza',
     tagline: 'Quoting platform',
     tier: 'ecosystem-service',
-    appUrl: 'https://app.cotiza.mx',
+    // appUrl omitted: there is no separate app host. cotiza.studio refuses to
+    // be framed; its «Public site» link on /atrium is the way in.
+    publicUrl: 'https://cotiza.studio',
   },
   {
     slug: 'pravara-mes',
