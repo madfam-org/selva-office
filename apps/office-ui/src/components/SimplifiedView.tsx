@@ -122,7 +122,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
           )}
           <button
             onClick={onDispatchTask}
-            className="rounded bg-indigo-600 px-2 py-1 font-mono text-[8px] text-white transition-colors hover:bg-indigo-500"
+            className="rounded bg-indigo-600 px-2 py-1 font-mono text-[8px] text-accent-fg transition-colors hover:bg-accent-hover"
           >
             + New Task
           </button>

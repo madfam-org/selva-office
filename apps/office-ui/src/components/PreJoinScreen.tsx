@@ -193,7 +193,7 @@ export function PreJoinScreen({
           <button
             type="button"
             onClick={join}
-            className="w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90"
+            className="w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover"
           >
             Join
           </button>

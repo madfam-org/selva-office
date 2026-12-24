@@ -81,7 +81,6 @@ _CATEGORY_MAP: dict[str, str] = {
     "pricing_intel": "pricing",
     "product_catalog": "pricing",
     "meta_harness": "meta",
-    "hitl_introspection": "meta",
     "tool_catalog": "meta",
     "factory_manifest": "meta",
     "skill_performance": "meta",

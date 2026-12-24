@@ -73,7 +73,7 @@ export function UpgradeModal({
           type="button"
           onClick={() => startCheckout(suggestedTier)}
           disabled={loading}
-          className="w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="w-full rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover disabled:opacity-50"
         >
           {loading ? 'Starting checkout…' : 'Upgrade my plan'}
         </button>

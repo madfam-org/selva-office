@@ -252,13 +252,12 @@ Per 2026-04-17 memory. Tools:
 - `meta_harness_submit_round`
 - `meta_harness_escalate_tier`
 
-### 4.2 `hitl_introspection.py` — query own trust state
+### 4.2 `hitl_introspection.py` — query own trust state (removed 2026-12-23)
 
-Tools:
-- `hitl_get_my_bucket_state` (agent_id, action_category → BucketState)
-- `hitl_get_effective_tier` (bucket_key, decision_nonce → ASK/QUIET/SHADOW/ALLOW)
-- `hitl_recent_decisions` (last N from `hitl_decisions`)
-- `hitl_why_asked` (decision_id → narrative: sample-limited / LCB-below-threshold / locked / forced-sample)
+Its four tools read the platform administrators' dashboards with the worker
+token, which those routes refuse, and no agent was ever offered them. If agents
+need their approval history, add a read limited to the organization of the
+running task; do not open the dashboards to the worker token.
 
 ### 4.3 `tool_catalog.py` — introspect own capabilities
 

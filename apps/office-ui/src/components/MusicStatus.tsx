@@ -114,7 +114,7 @@ export const MusicStatus: FC<MusicStatusProps> = ({ currentStatus, onStatusChang
           <div className="flex gap-1">
             <button
               onClick={handleSubmit}
-              className="text-[7px] font-mono bg-indigo-600 hover:bg-indigo-500 text-white px-2 py-1 rounded transition-colors flex-1"
+              className="text-[7px] font-mono bg-indigo-600 hover:bg-accent-hover text-accent-fg px-2 py-1 rounded transition-colors flex-1"
             >
               Set
             </button>

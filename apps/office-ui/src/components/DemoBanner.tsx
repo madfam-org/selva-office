@@ -16,7 +16,7 @@ export function DemoBanner() {
       <span className="text-slate-300">Actions are simulated</span>
       <button
         onClick={convertToReal}
-        className="touch-target rounded bg-indigo-600 px-2 py-0.5 text-[8px] text-white transition-colors hover:bg-indigo-500"
+        className="touch-target rounded bg-indigo-600 px-2 py-0.5 text-[8px] text-accent-fg transition-colors hover:bg-accent-hover"
       >
         Sign In for Real
       </button>

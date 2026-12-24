@@ -73,7 +73,7 @@ export const MapToolbar: FC<MapToolbarProps> = ({
   const btnBase =
     'px-2 py-1 text-[8px] font-mono rounded transition-colors';
   const btnDefault = `${btnBase} bg-slate-700 text-slate-300 hover:bg-slate-600`;
-  const btnPrimary = `${btnBase} bg-indigo-600 text-white hover:bg-indigo-500`;
+  const btnPrimary = `${btnBase} bg-indigo-600 text-accent-fg hover:bg-accent-hover`;
   const btnDisabled = `${btnBase} bg-slate-800 text-slate-600 cursor-not-allowed`;
 
   return (
