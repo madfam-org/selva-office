@@ -113,6 +113,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `hitl_status` accepts only `pending` and `require_hitl` only `true`. Queuing a
   post needs an account that belongs to an organization. Migration 0047 gives
   every waiting post an approval state.
+- **The office takes a ticket or a guest's token** — the live office's token path
+  is for guests and the demo, as the app already uses it. Everyone else joins
+  with a single-use ticket from `POST /api/v1/realtime/tickets`.
 
 ### Removed
 - **Four agent tools that could not work** — `hitl_get_my_bucket_state`,

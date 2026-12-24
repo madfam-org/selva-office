@@ -1,8 +1,8 @@
 /**
  * Who is joining the office.
  *
- * A signed-in person presents a single-use ticket from nexus-api; guests and the
- * demo present the token they hold, verified against Janua's JWKS.
+ * A signed-in person presents a single-use ticket from nexus-api. A guest presents
+ * the token Janua gave them, verified against its JWKS; the demo presents its own.
  * Falls back to accepting any connection when DEV_AUTH_BYPASS is enabled.
  */
 
@@ -93,8 +93,17 @@ function displayName(...names: unknown[]): string {
   return (name ?? "Player").slice(0, MAX_NAME_LENGTH);
 }
 
+/** A Janua guest session and nothing more, as in office-ui's `verify-session.ts`. */
+function isGuestGrant(claims: JWTPayload): boolean {
+  const { type, roles } = claims;
+  return (
+    type === "guest_access" && Array.isArray(roles) && roles.length === 1 && roles[0] === "guest"
+  );
+}
+
 /**
- * Verify a JWT token from the client's join options.
+ * Verify the token of a guest or the demo from the client's join options.
+ * Everyone else joins with a ticket.
  *
  * In dev mode with DEV_AUTH_BYPASS=true, returns a synthetic auth result
  * allowing any connection.
@@ -156,7 +165,9 @@ export async function verifyToken(
       issuer: JANUA_ISSUER_URL,
     });
 
-    const roles = (payload as JWTPayload & { roles?: string[] }).roles ?? [];
+    if (!isGuestGrant(payload)) {
+      throw new Error("Only a guest joins with a Janua token; everyone else needs a ticket");
+    }
     const orgId =
       (payload as JWTPayload & { org_id?: string; oid?: string }).org_id ||
       (payload as JWTPayload & { oid?: string }).oid ||
@@ -165,9 +176,9 @@ export async function verifyToken(
     return {
       sub: payload.sub ?? "unknown",
       orgId,
-      roles,
+      roles: ["guest"],
       name: displayName(payload.name, options?.name),
-      isGuest: roles.includes("guest"),
+      isGuest: true,
       isDemo: false,
     };
   } catch (err) {

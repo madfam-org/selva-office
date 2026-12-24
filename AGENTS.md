@@ -1786,7 +1786,8 @@ skill composes these four tools into a pre-submission gate.
   No-op when unset. W3C Trace Context propagation. Redis pool OTel spans.
 - **Colyseus auth**: the static `OfficeRoom.onAuth` runs before a room is chosen.
   It redeems the ticket of a signed-in person, or verifies the token of a guest
-  (`jose` + Janua JWKS) or the demo, and sets the `orgId` that
+  (`jose` + Janua JWKS, `type: guest_access` and no role but `guest`) or the
+  demo; anyone else needs a ticket. It sets the `orgId` that
   `filterBy(["orgId"])` uses, so there is one room per organization; people whose
   session names no organization get a room each. `onJoin` checks it again.
   Nothing a client sends chooses the organization, or a signed-in person's name.

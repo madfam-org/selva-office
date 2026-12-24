@@ -46,7 +46,9 @@ interface Seat {
 let services: HttpServer;
 let rooms: Server;
 let base: string;
-let signGuest: (claims: Record<string, unknown>) => Promise<string>;
+let sign: (claims: Record<string, unknown>) => Promise<string>;
+const signGuest = (claims: Record<string, unknown>) =>
+  sign({ roles: ["guest"], type: "guest_access", ...claims });
 const agentReads: string[] = [];
 /** The organization each saved chat message was filed under. */
 const chatSaves: string[] = [];
@@ -78,8 +80,8 @@ beforeAll(async () => {
   await once(services, "listening");
   const servicesUrl = `http://127.0.0.1:${(services.address() as AddressInfo).port}`;
 
-  signGuest = (claims) =>
-    new SignJWT({ roles: ["guest"], type: "guest_access", ...claims })
+  sign = (claims) =>
+    new SignJWT(claims)
       .setProtectedHeader({ alg: "RS256", kid: "k1" })
       .setIssuer(servicesUrl)
       .setExpirationTime("5m")
@@ -253,6 +255,42 @@ describe("the ticket", () => {
     const options = { ticket: ticket("org-a", "u1") };
     const first = await OfficeRoom.onAuth("", options);
     expect(await OfficeRoom.onAuth("", options)).toBe(first);
+  });
+});
+
+describe("the token", () => {
+  const person = { sub: "u1", org_id: "org-a", type: "access", roles: ["member"], name: "Ada" };
+
+  it.each([
+    ["a guest's", { sub: "g1", org_id: "org-a", type: "guest_access", roles: ["guest"] }, true],
+    ["a signed-in person's", person, false],
+    ["a person's who also has the guest role", { ...person, roles: ["guest", "member"] }, false],
+    ["an access token with only the guest role", { ...person, roles: ["guest"] }, false],
+    ["a guest's with one more role", { ...person, type: "guest_access", roles: ["guest", "admin"] }, false],
+    ["one without roles", { ...person, type: "guest_access", roles: undefined }, false],
+    [
+      "a service's",
+      {
+        sub: "service-account:reports",
+        client_id: "reports",
+        org_id: "org-a",
+        type: "access",
+        token_use: "client_credentials",
+        actor_type: "service_account",
+        roles: ["service_account", "reports:read"],
+        aud: "reports-api",
+      },
+      false,
+    ],
+  ])("opens the office for a guest and nobody else: %s", async (_, claims, admitted) => {
+    const token = await sign(claims);
+    if (admitted) {
+      expect(player(await join({ token })).isGuest).toBe(true);
+      return;
+    }
+    const response = await ask("joinOrCreate/office", { token });
+    expect(((await response.json()) as Partial<Seat>).roomId).toBeUndefined();
+    expect(await matchMaker.query({})).toHaveLength(0);
   });
 });
 
