@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 
+import { DAY_START_HOUR, NIGHT_START_HOUR, STORAGE_KEY } from '@/lib/theme-init';
+
 /**
  * Tropical solarpunk day/night theming.
  *
@@ -24,10 +26,6 @@ import {
 
 export type ThemeMode = 'auto' | 'day' | 'night';
 export type ResolvedTheme = 'day' | 'night';
-
-const STORAGE_KEY = 'selva:theme-mode';
-const DAY_START_HOUR = 7;
-const NIGHT_START_HOUR = 19;
 
 export function resolveByClock(date: Date = new Date()): ResolvedTheme {
   const h = date.getHours();
@@ -113,10 +111,3 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     </ThemeContext.Provider>
   );
 }
-
-/**
- * Inline pre-hydration script body — stamped into the root layout <head>
- * so first paint already has the right palette. Mirrors readStoredMode +
- * resolveByClock; keep the three in sync.
- */
-export const THEME_INIT_SCRIPT = `(function(){try{var m='auto';try{if(typeof localStorage!=='undefined'&&typeof localStorage.getItem==='function'){var r=localStorage.getItem('${STORAGE_KEY}');if(r==='day'||r==='night'||r==='auto')m=r;}}catch(e){}var h=new Date().getHours();var t=m==='auto'?(h>=${DAY_START_HOUR}&&h<${NIGHT_START_HOUR}?'day':'night'):m;document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','night');}})();`;

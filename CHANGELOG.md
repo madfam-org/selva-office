@@ -121,6 +121,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Office pages no longer fail hydration now and then** — the root layout
+  imported the theme's inline script from a `'use client'` module, so the server
+  sent a reference to a JavaScript chunk instead of the text. When the chunk was
+  not there yet, React threw error 418 and rendered the whole page again. The
+  script now lives in `lib/theme-init.ts`, and a test stops server files from
+  importing plain values from client modules.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
