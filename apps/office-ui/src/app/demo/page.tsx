@@ -5,6 +5,7 @@ import { OfficeExperience } from '@/components/OfficeExperience';
 import { PreJoinScreen, shouldSkipPreJoin } from '@/components/PreJoinScreen';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { isDemo } from '@/lib/api';
+import { useEarlyInput } from '@/hooks/useEarlyInput';
 
 function generateDemoJWT(name: string): string {
   const header = btoa(JSON.stringify({ alg: 'none', typ: 'JWT' }));
@@ -26,6 +27,7 @@ export default function DemoPage() {
   const [preJoinDone, setPreJoinDone] = useState(false);
   const [name, setName] = useState('');
   const [signedIn, setSignedIn] = useState(false);
+  const nameRef = useEarlyInput(setName);
 
   const enterDemo = useCallback(() => {
     // Clear any existing session to avoid conflicts
@@ -108,6 +110,7 @@ export default function DemoPage() {
         </label>
         <input
           id="demoName"
+          ref={nameRef}
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
