@@ -283,10 +283,14 @@ describe("the token", () => {
       false,
     ],
   ])("opens the office for a guest and nobody else: %s", async (_, claims, admitted) => {
-    const response = await ask("joinOrCreate/office", { token: await sign(claims) });
-    const seat = (await response.json()) as Partial<Seat>;
-    expect(Boolean(seat.roomId)).toBe(admitted);
-    expect(await matchMaker.query({})).toHaveLength(admitted ? 1 : 0);
+    const token = await sign(claims);
+    if (admitted) {
+      expect(player(await join({ token })).isGuest).toBe(true);
+      return;
+    }
+    const response = await ask("joinOrCreate/office", { token });
+    expect(((await response.json()) as Partial<Seat>).roomId).toBeUndefined();
+    expect(await matchMaker.query({})).toHaveLength(0);
   });
 });
 
