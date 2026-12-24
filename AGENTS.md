@@ -92,26 +92,39 @@ stateless, read-only.
 - **Switch and binding:** `SELVA_MCP_ENABLED` defaults to `false`. The route
   answers 404 before authentication unless the owner enables it and supplies
   one approved `client_id@organization_uuid` in `SELVA_MCP_READ_CLIENT`.
+- **Second switch:** `SELVA_MCP_FLEET_CENSUS_ORG` (empty by default) lists
+  `fleet_census`. It holds the Janua organization UUID of the platform operator,
+  and the tool exists only while `SELVA_MCP_READ_CLIENT` is bound to that same
+  organization. Otherwise a call answers «Unknown tool», as before it was built.
 - **Callers:** Janua machine tokens with `token_use=client_credentials`,
   `actor_type=service_account`, matching `client_id` and `service-account:<client>`
-  subject, exact audience `JANUA_CLIENT_ID` (`selva-office`), and scope
-  `selva-cogs:read`. Both signed `org_id` and `tenant_id` must match the reader
-  binding. People's tokens, the worker shared secret and browser `Origin`
-  headers are refused.
+  subject, exact audience `JANUA_CLIENT_ID` (`selva-office`), and a tool's scope:
+  `selva-cogs:read` opens `inference_usage`, `selva:fleet-read` opens
+  `fleet_census`, and neither opens the other. Both signed `org_id` and
+  `tenant_id` must match the reader binding. People's tokens, the worker shared
+  secret and browser `Origin` headers are refused.
 - **Tool:** `inference_usage(org, month)` (title `inference.usage`). It serves
   `GET /api/v1/billing/inference-usage?month=YYYY-MM`: same service function
   (`services/inference_usage_report.py`), same org scoping, same RLS session. `org`
   may only name the token's own org. Months are civil months in
   `America/Mexico_City`.
+- **Tool:** `fleet_census()` (title `fleet.census`, no arguments). How many agents
+  and skills the platform operator's own fleet has registered: agents by state,
+  loaded skills by tier and by audience, the day an agent's record last changed
+  and the time read (`services/fleet_census.py`). Agents of `PLATFORM_ORG_ID` and
+  of the reader's organization count; no other organization's do, and the answer
+  does not say how many were left out. The output schema has no free text
+  (`schemas/fleet_census.py`), so no name can leave; keep it that way. A source
+  that cannot be read is an error, never 0.
 - **Wording:** `list_price_estimate_usd` is a list-price ESTIMATE in USD from the
   public price table in `madfam_budget_gate.cost_model`. It is not cash and not
   COGS, and it is never converted. `funding` is `unattributed`. The ledger stores
   total tokens only, so input/output are `null`. An empty month answers
   `status: "empty"` with `null` totals, never zeros.
 - **Coverage contract:** `nexus_api/mcp/coverage.py` lists every route under
-  `/api/v1/billing`, `/metrics`, `/convergence` and `/providers` as COVERED or
-  EXEMPTED with a reason. `tests/test_mcp_coverage.py` fails on a new route that is
-  neither. Add the decision in the same PR as the route.
+  `/api/v1/billing`, `/metrics`, `/convergence`, `/providers`, `/agents` and
+  `/skills` as COVERED or EXEMPTED with a reason. `tests/test_mcp_coverage.py`
+  fails on a new route that is neither. Add the decision in the same PR as the route.
 - **Audit and limits:** one line per `tools/call` on logger `selva.mcp.audit`
   (`client`, `tool`, `outcome`, `latency_ms`, `args_sha256`; never the arguments),
   Prometheus counter `selva_mcp_tool_calls_total{tool,outcome}`, and a per-client

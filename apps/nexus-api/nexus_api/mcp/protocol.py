@@ -11,7 +11,9 @@ body, audit fields) out; no FastAPI here.
 * A notification or a client response (no ``id``) gets HTTP 202, no body.
 * Batches (JSON arrays) are refused: MCP removed them in 2025-06-18.
 * No ``Mcp-Session-Id`` is issued; every request stands alone.
-* Unknown tool → JSON-RPC ``-32602``; bad arguments or a failing tool → a tool
+* ``tools/list`` shows the tools the token's scopes open. Calling one it does not
+  open answers a tool result ``missing_scope: <scope>`` with ``isError: true``.
+* Unknown tool (or one switched off) → JSON-RPC ``-32602``; bad arguments or a failing tool → a tool
   result with ``isError: true`` (the model can read and correct it).
 """
 
@@ -30,13 +32,19 @@ logger = logging.getLogger(__name__)
 #: Newest first; ``initialize`` answers the client's version when listed here.
 SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_VERSION = SUPPORTED_VERSIONS[0]
-SERVER_INFO = {"name": "selva", "title": "Selva — inference usage (read-only)", "version": "0.1.0"}
+SERVER_INFO = {
+    "name": "selva",
+    "title": "Selva — inference usage and fleet counts (read-only)",
+    "version": "0.2.0",
+}
 INSTRUCTIONS = (
     "Read-only inference-usage tools for MADFAM's cost ledger (RFC 0051). Dollar figures "
     "are LIST-PRICE ESTIMATES in USD from a public price table: not cash, not COGS, never "
     "converted. Funding is unattributed. Periods are civil months in America/Mexico_City "
     "(YYYY-MM). Unknown values are null, never 0. Every answer is scoped to the "
-    "organization your machine client is bound to; there are no write tools."
+    "organization your machine client is bound to; there are no write tools. "
+    "fleet_census (while switched on, and only with its own scope) returns counts and "
+    "one date of the platform operator's agents and skills, never a name."
 )
 #: Requests are tiny; anything larger is refused before parsing.
 MAX_BODY_BYTES = 64 * 1024
@@ -53,7 +61,8 @@ class Exchange:
     body: dict[str, Any] | None
     method: str = ""
     tool: str = ""
-    #: ok | tool_error | invalid_arguments | unknown_tool | internal_error (tools/call only)
+    #: ok | tool_error | invalid_arguments | unknown_tool | missing_scope | internal_error
+    #: (tools/call only)
     outcome: str = ""
     args_sha256: str = ""
 
@@ -120,6 +129,9 @@ async def _call_tool(
             outcome="unknown_tool",
             **audit,
         )
+    if spec.scope not in context.scopes:
+        failure = _tool_failure("missing_scope", spec.scope)
+        return _result(request_id, failure, outcome="missing_scope", **audit)
     problems = validate_arguments(spec.input_schema, arguments)
     if problems:
         failure = _tool_failure("invalid_arguments", "; ".join(problems))
@@ -163,7 +175,7 @@ async def handle(raw: bytes, context: ToolContext, tools: dict[str, ToolSpec]) -
     if method == "ping":
         return _result(request_id, {}, method=method)
     if method == "tools/list":
-        listing = [spec.listing() for spec in tools.values()]
+        listing = [spec.listing() for spec in tools.values() if spec.scope in context.scopes]
         return _result(request_id, {"tools": listing}, method=method)
     if method == "tools/call":
         return await _call_tool(request_id, params, context, tools)

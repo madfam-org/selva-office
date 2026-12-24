@@ -8,7 +8,8 @@ Order of checks, all before any tool runs:
 3. ``auth.verify_jwt``, the same Janua decode as every route (RS256 / JWKS,
    issuer, Selva's API audience ``JANUA_CLIENT_ID``, ``exp``) → 401. The worker
    shared secret is not a JWT and is refused here too.
-4. Missing canonical machine identity or ``selva-cogs:read`` → 403.
+4. Missing canonical machine identity, or no scope that opens a tool switched on
+   for this reader (``selva-cogs:read``, ``selva:fleet-read``) → 403.
 5. A client or signed organization outside the approved binding → 403.
 6. Per-client rate limit (``SELVA_MCP_RATE_PER_MINUTE``) → 429.
 
@@ -24,6 +25,7 @@ import logging
 import re
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -33,13 +35,11 @@ from fastapi.responses import JSONResponse, Response
 from ..auth import verify_jwt
 from ..config import get_settings
 from . import protocol
-from .registry import ToolContext
-from .tools import TOOLS
+from .registry import ToolContext, ToolSpec
+from .tools import available_tools
 
 audit_logger = logging.getLogger("selva.mcp.audit")
 
-#: Janua machine scope for Selva's COGS reads (RFC 0051 M2: one colon).
-SELVA_COGS_READ_SCOPE = "selva-cogs:read"
 #: Janua ``client_credentials`` subject prefix.
 SERVICE_ACCOUNT_SUB_PREFIX = "service-account:"
 
@@ -49,7 +49,7 @@ try:
     TOOL_CALLS: Any = Counter(
         "selva_mcp_tool_calls_total",
         "MCP tool calls by tool and outcome (ok, tool_error, invalid_arguments, "
-        "unknown_tool, internal_error, rate_limited).",
+        "unknown_tool, missing_scope, internal_error, rate_limited).",
         ["tool", "outcome"],
     )
 except ImportError:  # pragma: no cover - prometheus_client ships with the instrumentator
@@ -115,8 +115,10 @@ def _require_reader() -> ToolContext:
     return ToolContext(org_id=org_id, client_id=client_id)
 
 
-async def _verify_reader(request: Request, reader: ToolContext) -> None:
-    """Verify Janua's machine claims and the fixed client and organization."""
+async def _verify_reader(
+    request: Request, reader: ToolContext, tools: dict[str, ToolSpec]
+) -> ToolContext:
+    """Verify Janua's machine claims and the fixed client and organization; add the scopes."""
     authorization = request.headers.get("authorization", "")
     token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
     if not token:
@@ -141,10 +143,13 @@ async def _verify_reader(request: Request, reader: ToolContext) -> None:
             detail="Selva's MCP takes Janua machine tokens only for now (RFC 0051).",
         )
     scope = payload.get("scope")
-    if not isinstance(scope, str) or SELVA_COGS_READ_SCOPE not in scope.split():
+    held = frozenset(scope.split()) if isinstance(scope, str) else frozenset()
+    opening = [spec.scope for spec in tools.values()]
+    if held.isdisjoint(opening):
+        wanted = " or ".join(f"'{name}'" for name in opening)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Service token missing required scope '{SELVA_COGS_READ_SCOPE}'.",
+            detail=f"Service token missing required scope {wanted}.",
         )
     if (
         client_id != reader.client_id
@@ -155,17 +160,19 @@ async def _verify_reader(request: Request, reader: ToolContext) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Service client is not approved for this organization.",
         )
+    return replace(reader, scopes=held)
 
 
 @router.post("/mcp", include_in_schema=False)
 async def mcp_post(request: Request) -> Response:
-    context = _require_reader()
+    reader = _require_reader()
     if "origin" in request.headers:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Browser origins are not accepted on this endpoint.",
         )
-    await _verify_reader(request, context)
+    tools = available_tools(reader.org_id)
+    context = await _verify_reader(request, reader, tools)
     if not rate_limiter.allow(context.client_id, get_settings().selva_mcp_rate_per_minute):
         audit(context.client_id, "", "rate_limited", 0)
         return JSONResponse(
@@ -177,7 +184,7 @@ async def mcp_post(request: Request) -> Response:
             {"detail": f"Unsupported MCP-Protocol-Version {version[:32]}"}, status_code=400
         )
     started = time.monotonic()
-    exchange = await protocol.handle(await request.body(), context, TOOLS)
+    exchange = await protocol.handle(await request.body(), context, tools)
     if exchange.method == "tools/call":
         latency_ms = int((time.monotonic() - started) * 1000)
         audit(

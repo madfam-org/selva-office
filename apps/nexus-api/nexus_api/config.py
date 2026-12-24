@@ -215,6 +215,11 @@ class Settings(BaseSettings):
     selva_mcp_enabled: bool = False
     # One owner-approved Janua client@organization UUID. Empty keeps MCP held.
     selva_mcp_read_client: str = ""
+    # Lists the MCP tool `fleet_census` (counts of the platform operator's own
+    # agents and skills). The Janua organization UUID of the operator; the tool
+    # exists only while SELVA_MCP_READ_CLIENT is bound to that organization.
+    # Empty keeps it off.
+    selva_mcp_fleet_census_org: str = ""
     # Tool calls per machine client per minute on /mcp (per process).
     selva_mcp_rate_per_minute: int = 60
     rate_limit_per_minute: int = 60

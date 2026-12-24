@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Fleet census on the MCP, off by default** — the read-only tool `fleet_census`
+  on `POST /mcp` answers how many agents and skills the platform operator's own
+  fleet has registered: counts by state, tier and audience, and one date, never a
+  name. It has its own scope (`selva:fleet-read`) and its own switch
+  (`SELVA_MCP_FLEET_CENSUS_ORG`). The coverage contract now also guards every
+  `/api/v1/agents` and `/api/v1/skills` route.
 - **Recurring schedules, open to organization administrators** — the
   `/api/v1/schedules` routes, closed until now, let an administrator create,
   list, approve and cancel the schedules of their own organization. A schedule
