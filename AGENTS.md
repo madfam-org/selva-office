@@ -1624,6 +1624,21 @@ skill composes these four tools into a pre-submission gate.
   JWT via `jose` + JWKS, blocks guests from `approve`, `deny`,
   `megaphone_start`, `spotlight_start`. Frontend `/guest` page, `isGuest()`
   helper in `api.ts`. `TacticianSchema.isGuest` field.
+- **`/guest` needs an invitation** (`/guest?invite=<code>`). Janua's
+  `GET /api/v1/auth/guest/validate/{code}` answers 200 for a bad one too: read
+  `valid`, never the status alone. Without a code the page asks for a link and
+  shows no form, and a person who is already signed in is sent to the office
+  instead of spending the invitation.
+- **Guest invitations**: `GuestInvitesPanel`, opened from the HUD, the ⌘K
+  palette and the simplified view, creates, copies and revokes them. The browser
+  calls `/api/guest-invites`, whose server (`lib/guest-invites-server.ts`) calls
+  Janua's `/api/v1/organizations/{org}/guest-invites` with the session token and
+  the organization in its verified claims, never one the browser names. Janua
+  decides who may manage them; the entry points show only after the server has
+  listed them. The code is given once, when an invitation is created, and the
+  link is built here (`guestInviteLink`): Janua's own `invite_url` is not used.
+  Janua must accept this app's token audience (`selva-office`) on those routes;
+  until it does the server answers 503 and nobody is offered the panel.
 
 ### Meeting Title Badge
 - `TacticianSchema.meetingTitle` (`@type("string")`, default `""`). Set by

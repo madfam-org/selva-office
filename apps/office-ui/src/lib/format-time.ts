@@ -36,6 +36,18 @@ export function formatHM(input: TimeInput): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/** Format as a short date and `HH:MM` using the user's locale: `Dec 31, 02:00 PM`. */
+export function formatDateHM(input: TimeInput): string {
+  const d = toDate(input);
+  if (!d) return '';
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 /**
  * Format as `HH:MM:SS` using the user's locale.
  *

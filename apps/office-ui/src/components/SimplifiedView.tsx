@@ -47,6 +47,8 @@ interface SimplifiedViewProps {
   onDeny: (requestId: string, feedback?: string) => Promise<boolean>;
   onDispatchTask: () => void;
   onOpenMarketplace?: () => void;
+  /** Left out for anyone who may not invite guests. */
+  onInviteGuests?: () => void;
   onToggleViewMode: () => void;
   voiceMode?: VoiceMode | null;
   onChangeVoiceMode?: () => void;
@@ -63,6 +65,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
   onDeny,
   onDispatchTask,
   onOpenMarketplace,
+  onInviteGuests,
   onToggleViewMode,
   voiceMode = null,
   onChangeVoiceMode,
@@ -131,6 +134,14 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
               className="rounded bg-purple-600 px-2 py-1 font-mono text-[8px] text-solid-fg transition-colors hover:bg-purple-700"
             >
               Skills
+            </button>
+          )}
+          {onInviteGuests && (
+            <button
+              onClick={onInviteGuests}
+              className="rounded bg-slate-700 px-2 py-1 font-mono text-[8px] text-slate-300 transition-colors hover:bg-slate-600 hover:text-white"
+            >
+              Invite guests
             </button>
           )}
           <button

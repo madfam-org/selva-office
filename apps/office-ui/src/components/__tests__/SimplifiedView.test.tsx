@@ -252,4 +252,14 @@ describe('SimplifiedView', () => {
 
     expect(props.onOpenMarketplace).toHaveBeenCalled();
   });
+
+  it('offers to invite guests only to someone who may', () => {
+    const { unmount } = renderView();
+    expect(screen.queryByRole('button', { name: 'Invite guests' })).not.toBeInTheDocument();
+    unmount();
+
+    const { props } = renderView({ onInviteGuests: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guests' }));
+    expect(props.onInviteGuests).toHaveBeenCalledTimes(1);
+  });
 });

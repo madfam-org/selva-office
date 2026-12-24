@@ -19,6 +19,7 @@ import { PopupOverlay } from '@/components/PopupOverlay';
 import { SkillMarketplace } from '@/components/SkillMarketplace';
 import { CampaignDashboard } from '@/components/campaigns/CampaignDashboard';
 import { CalendarPanel } from '@/components/CalendarPanel';
+import { GuestInvitesPanel } from '@/components/GuestInvitesPanel';
 import { WhiteboardPanel } from '@/components/WhiteboardPanel';
 import { DeskInfoPanel } from '@/components/DeskInfoPanel';
 import { VideoOverlay } from '@/components/VideoOverlay';
@@ -30,6 +31,7 @@ import { useLocalStorageState } from '@/hooks/useLocalStorageState';
 import { useApprovals } from '@/hooks/useApprovals';
 import { useTaskDispatch } from '@/hooks/useTaskDispatch';
 import { useCalendar } from '@/hooks/useCalendar';
+import { useGuestInvites } from '@/hooks/useGuestInvites';
 import { useMeetingNotes } from '@/hooks/useMeetingNotes';
 import { useColyseus } from '@/hooks/useColyseus';
 import { useComputeTokens } from '@/hooks/useComputeTokens';
@@ -320,6 +322,9 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [mapEditorOpen, setMapEditorOpen] = useState(false);
   const [calendarPanelOpen, setCalendarPanelOpen] = useState(false);
+  const [guestInvitesOpen, setGuestInvitesOpen] = useState(false);
+  const closeGuestInvites = useCallback(() => setGuestInvitesOpen(false), []);
+  const guestInvites = useGuestInvites(!isDemo);
   const [meetingNotesPanelOpen, setMeetingNotesPanelOpen] = useState(false);
   const [opsFeedOpen, setOpsFeedOpen] = useState(false);
   const [chatForceCollapsed, setChatForceCollapsed] = useState(false);
@@ -587,8 +592,25 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
         glyph: '👥',
         run: () => setRosterOpen((v) => !v),
       },
+      ...(guestInvites.allowed
+        ? [
+            {
+              id: 'guests',
+              label: 'Invite guests',
+              hint: 'Create or revoke a link',
+              glyph: '✉️',
+              run: () => setGuestInvitesOpen(true),
+            },
+          ]
+        : []),
     ],
-    [handleDispatchOpen, handleApprovalPanelOpen, pendingApprovals.length, rosterOpen],
+    [
+      handleDispatchOpen,
+      handleApprovalPanelOpen,
+      pendingApprovals.length,
+      rosterOpen,
+      guestInvites.allowed,
+    ],
   );
 
   // Send avatar config to server when connected
@@ -738,6 +760,14 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
                   >
                     Campaigns
                   </button>
+                  {guestInvites.allowed && (
+                    <button
+                      onClick={() => setGuestInvitesOpen(true)}
+                      className={`${HUD_BUTTON} ${HUD_BUTTON_NEUTRAL}`}
+                    >
+                      Invite guests
+                    </button>
+                  )}
                 </>
               )
             }
@@ -991,6 +1021,7 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
           onDeny={handleDeny}
           onDispatchTask={handleDispatchOpen}
           onOpenMarketplace={isDemo ? undefined : handleMarketplaceOpen}
+          onInviteGuests={guestInvites.allowed ? () => setGuestInvitesOpen(true) : undefined}
           onToggleViewMode={handleToggleViewMode}
           voiceMode={voiceMode}
           onChangeVoiceMode={onChangeVoiceMode}
@@ -1064,6 +1095,14 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
           onConnect={connectCalendar}
           onDisconnect={disconnectCalendar}
           onRefresh={refreshCalendar}
+        />
+      )}
+
+      {guestInvites.allowed && (
+        <GuestInvitesPanel
+          open={guestInvitesOpen}
+          onClose={closeGuestInvites}
+          guests={guestInvites}
         />
       )}
 
