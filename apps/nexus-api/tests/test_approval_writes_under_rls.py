@@ -1,10 +1,11 @@
-"""Approve, deny and decision writes under the strict, FORCEd RLS of migration 0028.
+"""Approval and decision writes, and the dashboards over them, under FORCEd RLS.
 
 Each of these requests writes rows of more than one organization, or of an
 organization the caller's token does not name, while a session may only write
 rows of the organization it was opened for. A schedule change writes only the
 caller's own organization, and must do it before the commit that ends the
-session's setting. SQLite has no row security, so
+session's setting. The two decision dashboards read every organization's rows,
+for platform administrators only. SQLite has no row security, so
 these drive the routes on a real Postgres as a plain role that owns the
 tables. They run when ``SELVA_RLS_TEST_DATABASE_URL`` names a throwaway
 database reachable as a role that can create roles (CI's test-py job sets it),
@@ -40,12 +41,20 @@ from nexus_api.auth import get_current_user
 from nexus_api.database import Base, get_db, tenant_session
 from nexus_api.main import app as fastapi_app
 from nexus_api.middleware.security import org_id_var
-from nexus_api.models import ApprovalStatus, CommandApprovalRequest
+from nexus_api.models import (
+    ApprovalStatus,
+    CommandApprovalRequest,
+    HitlConfidence,
+    HitlDecision,
+    HitlOutcome,
+)
 
 _PG_URL = os.environ.get("SELVA_RLS_TEST_DATABASE_URL", "")
 _VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 _RLS_TABLES = ("task_events", "hitl_decisions", "hitl_confidence")
 _WORKER_TOKEN = "test-worker-token"
+# The command approval routes file their decisions under ``*``.
+_DECISION_ORGS = ["*", "org-a", "org-b"]
 
 pytestmark = pytest.mark.skipif(not _PG_URL, reason="SELVA_RLS_TEST_DATABASE_URL not set")
 
@@ -111,14 +120,17 @@ async def pg(
         await owner.dispose()
 
 
-def _sign_in_administrator(org_id: str) -> None:
-    """A platform administrator whose token names ``org_id``."""
-
+def _sign_in(user: dict[str, Any]) -> None:
     async def _user() -> dict[str, Any]:
-        org_id_var.set(org_id)  # as the real get_current_user does
-        return {"sub": "admin-1", "roles": [], "org_id": org_id, "is_admin": True}
+        org_id_var.set(user["org_id"])  # as the real get_current_user does
+        return user
 
     fastapi_app.dependency_overrides[get_current_user] = _user
+
+
+def _sign_in_administrator(org_id: str) -> None:
+    """A platform administrator whose token names ``org_id``."""
+    _sign_in({"sub": "admin-1", "roles": [], "org_id": org_id, "is_admin": True})
 
 
 async def _pending_request() -> str:
@@ -247,3 +259,76 @@ async def test_a_schedule_change_is_saved_with_its_event(
         ("org-a", "schedule.denied"),
         ("org-b", "schedule.deleted"),
     ]
+
+
+async def _one_decision_per_organization() -> None:
+    for org_id in _DECISION_ORGS:
+        row = {
+            "bucket_key": f"bucket-{org_id}",
+            "action_category": "email_send",
+            "org_id": org_id,
+            "context_signature": "sig",
+        }
+        async with tenant_session(org_id) as db:
+            db.add(HitlDecision(outcome=HitlOutcome.APPROVED_CLEAN, **row))
+            db.add(HitlConfidence(n_observed=1, **row))
+
+
+# org-a has rows of its own, org-c has none.
+@pytest.mark.parametrize("org_id", ["org-a", "org-c", "platform"])
+async def test_the_dashboards_show_an_administrator_every_organization(
+    client: httpx.AsyncClient, pg: AsyncEngine, org_id: str
+) -> None:
+    await _one_decision_per_organization()
+    _sign_in_administrator(org_id)
+
+    resp = await client.get("/api/v1/hitl/decisions", headers={"Authorization": "x"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total"] == 3
+    assert sorted(d["org_id"] for d in resp.json()["decisions"]) == _DECISION_ORGS
+
+    resp = await client.get("/api/v1/hitl/confidence", headers={"Authorization": "x"})
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["total_buckets"], resp.json()["total_decisions"]) == (3, 3)
+    assert sorted(b["org_id"] for b in resp.json()["buckets"]) == _DECISION_ORGS
+
+
+@pytest.mark.parametrize("wanted", ["*", "org-b"])
+async def test_the_organization_filter_returns_only_that_organization(
+    client: httpx.AsyncClient, pg: AsyncEngine, wanted: str
+) -> None:
+    await _one_decision_per_organization()
+    _sign_in_administrator("org-a")
+
+    resp = await client.get(
+        "/api/v1/hitl/confidence", params={"org_id": wanted}, headers={"Authorization": "x"}
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert [b["org_id"] for b in resp.json()["buckets"]] == [wanted]
+
+
+@pytest.mark.parametrize("path", ["/api/v1/hitl/confidence", "/api/v1/hitl/decisions"])
+@pytest.mark.parametrize(
+    "user",
+    [
+        {"sub": "u", "roles": ["admin"], "org_roles": ["admin"], "org_id": "org-a"},
+        {"sub": "service:worker", "roles": ["service", "worker"], "org_id": "platform"},
+    ],
+    ids=["organization-admin", "worker-token"],
+)
+async def test_the_dashboards_refuse_anyone_else_before_a_row_is_read(
+    client: httpx.AsyncClient, pg: AsyncEngine, user: dict[str, Any], path: str
+) -> None:
+    await _one_decision_per_organization()
+    _sign_in({**user, "is_admin": False})
+    statements: list[str] = []
+
+    @sa.event.listens_for(pg.sync_engine, "before_cursor_execute")
+    def _record(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        statements.append(statement)
+
+    resp = await client.get(path, headers={"Authorization": "x"})
+
+    assert resp.status_code == 403, resp.text
+    assert statements == []
