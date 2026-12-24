@@ -47,7 +47,7 @@ import type {
 } from "../handlers/whiteboard";
 import { WhiteboardSchema } from "../schema/Whiteboard";
 import { MessageThrottler } from "../throttle";
-import { DEMO_ORG, NO_ORG, officeOf, redeemTicket, verifyToken, type AuthResult } from "../auth";
+import { DEMO_ORG, officeOf, redeemTicket, verifyToken, type AuthResult } from "../auth";
 import { DemoSimulator } from "../demo/DemoSimulator";
 import { createLogger } from "@selva/config/logging";
 import { getRedisSubscriber } from "../redis-client";
