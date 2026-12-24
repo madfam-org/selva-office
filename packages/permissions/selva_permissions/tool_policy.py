@@ -299,11 +299,7 @@ BUILTIN_TOOL_POLICY: dict[str, ToolPolicy] = {
     "sentry_issue_get": _READ_INFRA,
     "sentry_issue_list": _READ_INFRA,
     "sentry_issue_update": _EXT_WRITE,
-    # -- HITL / meta-harness introspection --------------------------------------
-    "hitl_get_effective_tier": _READ,
-    "hitl_get_my_bucket_state": _READ,
-    "hitl_recent_decisions": _READ,
-    "hitl_why_asked": _READ,
+    # -- Meta-harness introspection ---------------------------------------------
     "meta_harness_budget_gate": _READ,
     "meta_harness_convergence_check": _READ,
     "meta_harness_escalate_tier": _DRAFT,  # can only make gating stricter

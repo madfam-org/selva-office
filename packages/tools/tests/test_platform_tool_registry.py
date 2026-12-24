@@ -88,11 +88,6 @@ PLATFORM_TOOL_NAMES: frozenset[str] = frozenset(
         # Grafana — observability
         "grafana_dashboard_list",
         "grafana_panel_export",
-        # HITL introspection — self-introspection of Bayesian trust state
-        "hitl_get_my_bucket_state",
-        "hitl_get_effective_tier",
-        "hitl_recent_decisions",
-        "hitl_why_asked",
         # Janua admin — OAuth client + org create (platform onboards)
         "janua_oauth_client_create",
         "janua_oauth_client_update",
