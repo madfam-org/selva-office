@@ -12,20 +12,27 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
+import subprocess
+import sys
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
 )
 from sqlalchemy.ext.asyncio import (
     create_async_engine as _real_create_async_engine,
 )
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 from nexus_api.config import Settings
 
@@ -166,6 +173,63 @@ async def _setup_database() -> AsyncGenerator[None, None]:
     yield
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+
+
+def _run_sql(url: URL, *statements: str) -> Any:
+    """Run ``statements`` in autocommit; return the first value of the last one."""
+
+    async def _run() -> Any:
+        server = _real_create_async_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+        value = None
+        async with server.connect() as conn:
+            for statement in statements:
+                result = await conn.execute(sa.text(statement))
+                value = result.scalar() if result.returns_rows else None
+        await server.dispose()
+        return value
+
+    # In a thread of its own, so it never meets the event loop of a test.
+    with ThreadPoolExecutor(1) as thread:
+        return thread.submit(asyncio.run, _run()).result()
+
+
+@pytest.fixture(scope="session")
+def migrated_postgres() -> Iterator[URL]:
+    """A Postgres database built by ``alembic upgrade head``, dropped at the end.
+
+    Needs ``SELVA_RLS_TEST_DATABASE_URL`` to name a server reachable as a
+    superuser (migration 0028 needs BYPASSRLS; CI's test-nexus-api job sets
+    it). The database is shared by the whole run: leave its schema as it was,
+    and use organization ids of your own.
+    """
+    pg_url = os.environ.get("SELVA_RLS_TEST_DATABASE_URL", "")
+    if not pg_url:
+        pytest.skip("SELVA_RLS_TEST_DATABASE_URL not set")
+    base = make_url(pg_url).set(drivername="postgresql+asyncpg")
+    name = f"migrated_{uuid.uuid4().hex[:12]}"
+    url = base.set(database=name)
+    # Migration 0028 creates this role, and roles outlive the database.
+    role_was_there = _run_sql(base, "SELECT 1 FROM pg_roles WHERE rolname = 'app_admin'")
+    _run_sql(base, f"CREATE DATABASE {name}")
+    try:
+        upgrade = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=Path(__file__).resolve().parents[1],
+            env={
+                **os.environ,
+                "ENVIRONMENT": "development",
+                "DATABASE_URL": url.render_as_string(hide_password=False),
+            },
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert upgrade.returncode == 0, upgrade.stderr[-4000:]
+        yield url
+    finally:
+        _run_sql(base, f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        if not role_was_there:
+            _run_sql(base, "DROP ROLE IF EXISTS app_admin")
 
 
 @pytest.fixture()

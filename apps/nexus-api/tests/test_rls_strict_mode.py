@@ -15,19 +15,17 @@ Pins the contract surface defined in ``docs/RLS_PHASE_1_5_AUDIT.md`` §5
   - The ``reap_stale_tasks`` router is wired to ``admin_session()`` and
     no longer takes a ``Depends(get_db)`` parameter.
 
-Postgres-only assertions (the ones that need real RLS to be meaningful)
-are skipped on SQLite -- the test infra runs against in-memory SQLite,
-not Postgres. Each Postgres-only test is gated by an explicit
-``pytest.mark.skipif`` on the underlying engine dialect, so the suite
-stays green on the SQLite test runner AND we have a clear list of
-"things to also assert in CI when DATABASE_URL points at Postgres".
-
-Conftest already sets up an SQLite-backed engine; we don't fight it.
+The assertions that need real row security use the ``strict_pg`` fixture: a
+database built by the migrations, with the two kinds of login production has.
+They run when ``SELVA_RLS_TEST_DATABASE_URL`` is set, as in CI's
+test-nexus-api job. The rest run on conftest's in-memory SQLite.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import uuid
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -35,26 +33,63 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-
-# Resolve the SQLite test engine once so the postgres-only marker works.
-from nexus_api.database import async_session_factory
-
-
-def _running_on_postgres() -> bool:
-    """Return True iff the test database is real Postgres.
-
-    Conftest pins SQLite for unit tests; this returns False there. CI
-    jobs that point ``DATABASE_URL`` at Postgres will flip it to True
-    and the strict-mode assertions run for real.
-    """
-    bind = async_session_factory.kw["bind"]  # type: ignore[attr-defined]
-    return bool(getattr(bind, "dialect", None) and bind.dialect.name == "postgresql")
-
-
-postgres_only = pytest.mark.skipif(
-    not _running_on_postgres(),
-    reason="Strict RLS assertions require a real Postgres test database",
+import sqlalchemy as sa
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
 )
+from sqlalchemy.pool import NullPool
+
+from nexus_api import database
+from nexus_api.database import admin_session, get_db, tenant_session
+from nexus_api.main import app as fastapi_app
+from nexus_api.models import SwarmTask
+
+
+@pytest.fixture
+async def strict_pg(
+    migrated_postgres: URL, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> AsyncGenerator[AsyncEngine, None]:
+    """The app on the migrated database; yields an engine that owns the tables.
+
+    ``get_db`` and ``tenant_session`` connect as a plain role that row security
+    applies to, ``admin_session`` as one with BYPASSRLS and the table rights
+    migration 0028 gave ``app_admin``.
+    """
+    suffix, password = uuid.uuid4().hex[:12], uuid.uuid4().hex
+    plain, admin = f"strictrls_{suffix}", f"strictrls_admin_{suffix}"
+    owner = create_async_engine(migrated_postgres, poolclass=NullPool)
+    engines = {
+        role: create_async_engine(
+            migrated_postgres.set(username=role, password=password), poolclass=NullPool
+        )
+        for role in (plain, admin)
+    }
+    try:
+        async with owner.begin() as conn:
+            for statement in (
+                f"CREATE ROLE {plain} LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS",
+                f"GRANT USAGE ON SCHEMA public TO {plain}",
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {plain}",
+                f"CREATE ROLE {admin} LOGIN PASSWORD '{password}' BYPASSRLS IN ROLE app_admin",
+            ):
+                await conn.execute(sa.text(statement))
+        for name, role in (("get_session_factory", plain), ("get_admin_session_factory", admin)):
+            factory = async_sessionmaker(engines[role], class_=AsyncSession, expire_on_commit=False)
+            monkeypatch.setattr(database, name, lambda factory=factory: factory)
+        fastapi_app.dependency_overrides.pop(get_db, None)
+        yield owner
+    finally:
+        for engine in engines.values():
+            await engine.dispose()
+        async with owner.begin() as conn:
+            for role in engines:
+                await conn.execute(sa.text(f"DROP OWNED BY {role}"))
+                await conn.execute(sa.text(f"DROP ROLE {role}"))
+        await owner.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -270,130 +305,96 @@ class TestRlsStatusEndpoint:
         assert body["app_admin_role_present"] is False
         assert body["dialect"] == "not_postgres"
 
-    @postgres_only
-    async def test_returns_503_when_strict_mode_off(
-        self, client: httpx.AsyncClient
+    async def test_returns_200_on_a_migrated_database(
+        self, client: httpx.AsyncClient, strict_pg: AsyncEngine
     ) -> None:
-        """Postgres + permissive policies (Phase 1) -> 503.
-
-        Pre-migration-0028 the policies still carry the IS NULL leg;
-        the endpoint surfaces this as degraded so a CI gate can refuse
-        to promote a build that points at a non-strict cluster.
-        """
         resp = await client.get("/api/v1/health/rls-status")
-        # Either 200 (strict is on) or 503 (strict is off). Both are
-        # documented; the test pins that the endpoint never crashes.
-        assert resp.status_code in (200, 503)
+
+        assert resp.status_code == 200, resp.text
         body = resp.json()
-        if resp.status_code == 503:
-            assert body["strict_mode_enabled"] is False
+        assert body["strict_mode_enabled"] is True
+        assert body["app_admin_role_present"] is True
+        assert "swarm_tasks" in body["force_rls_tables"]
+        assert "swarm_tasks" in {policy["table"] for policy in body["policies"]}
+
+    async def test_returns_503_when_strict_mode_off(
+        self, client: httpx.AsyncClient, strict_pg: AsyncEngine
+    ) -> None:
+        """One table that no longer forces row security is enough to degrade it."""
+        async with strict_pg.begin() as conn:
+            await conn.execute(sa.text("ALTER TABLE maps NO FORCE ROW LEVEL SECURITY"))
+        try:
+            resp = await client.get("/api/v1/health/rls-status")
+        finally:
+            async with strict_pg.begin() as conn:
+                await conn.execute(sa.text("ALTER TABLE maps FORCE ROW LEVEL SECURITY"))
+
+        assert resp.status_code == 503
+        assert resp.json()["strict_mode_enabled"] is False
 
 
 # ---------------------------------------------------------------------------
-# 4. Strict-mode behavioural assertions (Postgres-only -- skipped on SQLite)
-# ---------------------------------------------------------------------------
-#
-# Audit doc §5 calls these out as required for the implementation PR:
-#   - Anonymous (no session var) returns ZERO rows from tenant tables.
-#   - Cross-tenant SELECT returns zero rows.
-#   - Same-tenant SELECT works.
-#   - admin_session() returns rows from every tenant.
-#   - tenant_session("") raises a clear error from the policy.
-#
-# These tests run only when the test runner is pointed at Postgres. The
-# SQLite-on-by-default conftest skips them cleanly.
+# 4. Strict-mode behaviour on Postgres (audit doc §5)
 # ---------------------------------------------------------------------------
 
 
-@postgres_only
-@pytest.mark.asyncio
+async def _seed_task() -> SwarmTask:
+    """Save a task of a new organization, from a session of that organization."""
+    task = SwarmTask(
+        description="test",
+        graph_type="research",
+        payload={},
+        assigned_agent_ids=[],
+        status="queued",
+        org_id=f"org-{uuid.uuid4().hex[:8]}",
+    )
+    async with tenant_session(task.org_id) as db:
+        db.add(task)
+    return task
+
+
+async def _visible(db: AsyncSession, *tasks: SwarmTask) -> set[str]:
+    """The organizations whose ``tasks`` this session can read."""
+    ids = [task.id for task in tasks]
+    return set(await db.scalars(sa.select(SwarmTask.org_id).where(SwarmTask.id.in_(ids))))
+
+
 class TestStrictModeBehaviourPostgres:
-    """End-to-end RLS assertions on a real Postgres instance."""
+    """Who sees which rows on a real Postgres."""
 
-    async def test_anonymous_query_returns_zero_rows(self, db_session) -> None:  # type: ignore[no-untyped-def]
-        """No session var set -> strict policy returns zero rows.
+    async def test_anonymous_query_returns_zero_rows(self, strict_pg: AsyncEngine) -> None:
+        """A session with no organization sees nothing.
 
-        Pre-strict (Phase 1) the IS NULL leg made this return everything.
-        Strict mode collapses it to zero. This is the load-bearing
-        assertion that the migration actually flipped the policy.
+        Under the Phase 1 policies the ``IS NULL`` leg returned every row.
         """
-        from sqlalchemy import text as _text
+        await _seed_task()
+        async with database.get_session_factory()() as db:  # never sets the organization
+            assert await db.scalar(sa.select(sa.func.count(SwarmTask.id))) == 0
+        async with tenant_session("") as db:
+            assert await db.scalar(sa.select(sa.func.count(SwarmTask.id))) == 0
 
-        # Reset the session var first so we mimic an anonymous path.
-        await db_session.execute(_text("SELECT set_config('app.current_org_id', '', true)"))
-        result = await db_session.execute(_text("SELECT count(*) FROM swarm_tasks"))
-        assert result.scalar_one() == 0
+    async def test_same_tenant_query_returns_rows(self, strict_pg: AsyncEngine) -> None:
+        task = await _seed_task()
+        async with tenant_session(task.org_id) as db:
+            assert await _visible(db, task) == {task.org_id}
 
-    async def test_same_tenant_query_returns_rows(self, db_session) -> None:  # type: ignore[no-untyped-def]
-        """Session var matches a row's org_id -> the row is visible."""
-        from sqlalchemy import text as _text
+    async def test_cross_tenant_query_returns_zero_rows(self, strict_pg: AsyncEngine) -> None:
+        """Naming another organization's row by id does not make it visible."""
+        own, other = await _seed_task(), await _seed_task()
+        async with tenant_session(own.org_id) as db:
+            assert await _visible(db, own, other) == {own.org_id}
 
-        from nexus_api.models import SwarmTask
-
-        await db_session.execute(
-            _text("SELECT set_config('app.current_org_id', 'org-A', true)")
-        )
-        # Insert a row scoped to org-A.
-        task = SwarmTask(
-            description="test", graph_type="research", payload={},
-            assigned_agent_ids=[], status="queued", org_id="org-A",
-        )
-        db_session.add(task)
-        await db_session.flush()
-
-        result = await db_session.execute(
-            _text("SELECT org_id FROM swarm_tasks WHERE id = :id"),
-            {"id": str(task.id)},
-        )
-        assert result.scalar_one() == "org-A"
-
-    async def test_cross_tenant_query_returns_zero_rows(self, db_session) -> None:  # type: ignore[no-untyped-def]
-        """Session var = 'org-A', querying for an org-B row -> zero rows.
-
-        Even with the row's org_id explicit in the WHERE clause, the
-        policy filters first and the row is invisible.
-        """
-        from sqlalchemy import text as _text
-
-        from nexus_api.models import SwarmTask
-
-        # Seed an org-B row using the platform marker (allowed by policy).
-        await db_session.execute(
-            _text("SELECT set_config('app.current_org_id', 'platform', true)")
-        )
-        task = SwarmTask(
-            description="org-B", graph_type="research", payload={},
-            assigned_agent_ids=[], status="queued", org_id="org-B",
-        )
-        db_session.add(task)
-        await db_session.flush()
-        task_id = task.id
-
-        # Switch to org-A scope; the org-B row must be invisible.
-        await db_session.execute(
-            _text("SELECT set_config('app.current_org_id', 'org-A', true)")
-        )
-        result = await db_session.execute(
-            _text("SELECT count(*) FROM swarm_tasks WHERE id = :id"),
-            {"id": str(task_id)},
-        )
-        assert result.scalar_one() == 0
-
-    async def test_admin_session_sees_rows_from_every_tenant(self) -> None:
-        """``admin_session()`` (BYPASSRLS pool) returns rows for every tenant.
-
-        The whole point of the helper -- if the BYPASSRLS role is wired
-        correctly, a cross-tenant SELECT returns rows from N orgs in
-        one query.
-        """
-        from sqlalchemy import text as _text
-
-        from nexus_api.database import admin_session
-
+    async def test_admin_session_sees_rows_from_every_tenant(self, strict_pg: AsyncEngine) -> None:
+        """One query reads and changes the rows of several organizations."""
+        tasks = [await _seed_task(), await _seed_task()]
         async with admin_session() as db:
-            # Should not be filtered by any tenant scope.
-            result = await db.execute(_text("SELECT count(DISTINCT org_id) FROM swarm_tasks"))
-            distinct_orgs = result.scalar_one()
-            # If seed rows from prior tests exist, this will be >= 1.
-            # The point is "doesn't error out".
-            assert distinct_orgs >= 0
+            assert await _visible(db, *tasks) == {task.org_id for task in tasks}
+            await db.execute(
+                sa.update(SwarmTask)
+                .where(SwarmTask.id.in_([task.id for task in tasks]))
+                .values(status="failed")
+            )
+        for task in tasks:
+            async with tenant_session(task.org_id) as db:
+                saved = sa.select(SwarmTask.status).where(SwarmTask.id == task.id)
+                assert await db.scalar(saved) == "failed"
