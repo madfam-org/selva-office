@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from langchain_core.messages import AIMessage
+
+from selva_tools.base import ToolResult
 
 
 class TestCRMGraphStructure:
@@ -271,3 +274,73 @@ class TestCRMRegistration:
 
         assert "crm" in DEFAULT_TIMEOUTS
         assert DEFAULT_TIMEOUTS["crm"] == 120
+
+
+class TestSendTellsTheTruth:
+    """A task never says an email went out when it did not."""
+
+    @staticmethod
+    def _send(outcome) -> tuple[dict, MagicMock]:  # noqa: ANN001
+        from selva_permissions.types import PermissionLevel
+        from selva_workers.graphs.crm import send
+
+        tool = MagicMock()
+        tool.execute = AsyncMock(**outcome)
+        adapter = MagicMock()
+        adapter.create_activity = AsyncMock(return_value=MagicMock(id="activity-1"))
+        with (
+            patch(
+                "selva_workers.graphs.base.check_permission",
+                return_value=MagicMock(level=PermissionLevel.ALLOW),
+            ),
+            patch(
+                "selva_tools.builtins.marketing_tools.SendMarketingEmailTool", return_value=tool
+            ),
+            patch("madfam_inference.adapters.crm.PhyndCRMAdapter", return_value=adapter),
+            patch.dict("os.environ", {"PHYND_CRM_URL": "http://crm.test"}),
+        ):
+            result = send(
+                {
+                    "messages": [],
+                    "recipient": "persona@example.com",
+                    "contact_email": "persona@example.com",
+                    "contact_id": "contact-1",
+                    "crm_action": "email",
+                    "draft_content": "<p>Hola</p>",
+                    "status": "approved",
+                    "org_id": "org-1",
+                }
+            )
+        return result, adapter.create_activity
+
+    @pytest.mark.parametrize(
+        ("outcome", "reason"),
+        [
+            (
+                {
+                    "return_value": ToolResult(
+                        success=False, error="Not sent: this person opted out of marketing email."
+                    )
+                },
+                "opted out",
+            ),
+            ({"side_effect": RuntimeError("boom")}, "RuntimeError"),
+        ],
+        ids=["opted out", "crash"],
+    )
+    def test_an_email_that_was_not_sent(self, outcome: dict, reason: str) -> None:
+        result, create_activity = self._send(outcome)
+        assert result["status"] == "error"
+        assert result["result"]["delivered"] is False
+        assert result["result"]["email_sent"] is False
+        assert reason in result["result"]["error"]
+        assert "was not sent" in result["messages"][-1].content
+        create_activity.assert_not_called()
+
+    def test_an_email_that_was_sent_is_logged_in_the_crm(self) -> None:
+        result, create_activity = self._send(
+            {"return_value": ToolResult(success=True, data={"email_id": "email-1"})}
+        )
+        assert result["status"] == "completed"
+        assert result["result"]["phynd_activity_id"] == "activity-1"
+        create_activity.assert_called_once()

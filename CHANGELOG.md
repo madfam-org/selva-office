@@ -121,6 +121,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Opt-outs stop marketing email** — `send_marketing_email` asks PhyndCRM before
+  each send and does not send to a person who opted out, withdrew consent or has
+  not confirmed a sign-up, nor when PhyndCRM cannot be asked. An approval does
+  not override it. The unsubscribe link is now signed for its recipient. A CRM
+  task whose email was not sent ends as failed with the reason, instead of
+  reporting it sent and logging it in PhyndCRM.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
