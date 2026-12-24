@@ -4,6 +4,9 @@ import type {
   CampaignSocialScheduleRequest,
   CrmCampaignHandoffRequest,
   CrmCampaignHandoffResponse,
+  HitlDecision,
+  Schedule,
+  ScheduleCreate,
   ScheduledActionBatchResponse,
   ScheduledActionRow,
   TulanaFeedbackRequest,
@@ -12,21 +15,42 @@ import type {
   TulanaImportResponse,
 } from './types';
 
-async function parseOrThrow<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    let detail = `${response.status} ${response.statusText}`;
-    try {
-      const body = (await response.json()) as { detail?: string | { message?: string } };
-      if (typeof body?.detail === 'string') {
-        detail = body.detail;
-      } else if (body?.detail && typeof body.detail === 'object' && body.detail.message) {
-        detail = body.detail.message;
-      }
-    } catch {
-      // fall back to status line
-    }
-    throw new Error(detail);
+/** A refused request. `status` tells "not allowed" (403) from "went wrong". */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
   }
+}
+
+/** The reason in an error body: text, `{ message }`, or a list of field errors (422). */
+function errorDetail(body: unknown): string | null {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item: { msg?: unknown }) => item?.msg)
+      .filter((msg): msg is string => typeof msg === 'string')
+      .map((msg) => msg.replace(/^Value error, /, ''));
+    return messages.join('; ') || null;
+  }
+  const message = (detail as { message?: unknown } | null | undefined)?.message;
+  return typeof message === 'string' ? message : null;
+}
+
+async function throwIfRefused(response: Response): Promise<void> {
+  if (response.ok) return;
+  const body: unknown = await response.json().catch(() => null);
+  throw new ApiError(
+    errorDetail(body) ?? `${response.status} ${response.statusText}`.trim(),
+    response.status,
+  );
+}
+
+async function parseOrThrow<T>(response: Response): Promise<T> {
+  await throwIfRefused(response);
   return (await response.json()) as T;
 }
 
@@ -96,13 +120,38 @@ export async function listScheduledActions(status?: string): Promise<ScheduledAc
 
 export async function updateScheduledActionHitl(
   actionId: string,
-  decision: 'approved' | 'denied',
+  decision: HitlDecision,
 ): Promise<ScheduledActionRow> {
   const r = await apiFetch(`/api/v1/scheduled-actions/${actionId}/hitl`, {
     method: 'PATCH',
     body: JSON.stringify({ decision }),
   });
   return parseOrThrow<ScheduledActionRow>(r);
+}
+
+// -- Recurring schedules (administrators of the organization) -----------------
+
+export async function listSchedules(): Promise<Schedule[]> {
+  return parseOrThrow<Schedule[]>(await apiFetch('/api/v1/schedules'));
+}
+
+export async function createSchedule(body: ScheduleCreate): Promise<Schedule> {
+  const r = await apiFetch('/api/v1/schedules', { method: 'POST', body: JSON.stringify(body) });
+  return parseOrThrow<Schedule>(r);
+}
+
+export async function decideSchedule(id: string, decision: HitlDecision): Promise<Schedule> {
+  const r = await apiFetch(`/api/v1/schedules/${encodeURIComponent(id)}/hitl`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision }),
+  });
+  return parseOrThrow<Schedule>(r);
+}
+
+export async function cancelSchedule(id: string): Promise<void> {
+  await throwIfRefused(
+    await apiFetch(`/api/v1/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  );
 }
 
 // -- PhyndCRM campaign authorizations (owner money-gate) ----------------------

@@ -6,33 +6,33 @@ import {
   listScheduledActions,
   updateScheduledActionHitl,
 } from '@/components/campaigns/api';
-import type { ScheduledActionRow } from '@/components/campaigns/types';
+import type { HitlDecision, ScheduledActionRow } from '@/components/campaigns/types';
 import { isDemo } from '@/lib/api';
 
 const POLL_INTERVAL_MS = 15000;
 
 interface ScheduledActionsState {
   actions: ScheduledActionRow[];
+  /** True until the first answer, so a later refresh does not move the list. */
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  approve: (actionId: string) => Promise<boolean>;
-  deny: (actionId: string) => Promise<boolean>;
+  /** Approves or denies a queued post. Throws the reason when it is refused. */
+  decide: (actionId: string, decision: HitlDecision) => Promise<void>;
 }
 
 export function useScheduledActions(statusFilter?: string): ScheduledActionsState {
   const [actions, setActions] = useState<ScheduledActionRow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !isDemo());
   const [error, setError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const refresh = useCallback(async () => {
     if (isDemo()) return;
-    setLoading(true);
-    setError(null);
     try {
       const rows = await listScheduledActions(statusFilter);
       setActions(rows);
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load scheduled actions');
     } finally {
@@ -51,31 +51,16 @@ export function useScheduledActions(statusFilter?: string): ScheduledActionsStat
     };
   }, [refresh]);
 
-  const approve = useCallback(
-    async (actionId: string) => {
+  const decide = useCallback(
+    async (actionId: string, decision: HitlDecision) => {
       try {
-        await updateScheduledActionHitl(actionId, 'approved');
+        await updateScheduledActionHitl(actionId, decision);
+      } finally {
         await refresh();
-        return true;
-      } catch {
-        return false;
       }
     },
     [refresh],
   );
 
-  const deny = useCallback(
-    async (actionId: string) => {
-      try {
-        await updateScheduledActionHitl(actionId, 'denied');
-        await refresh();
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [refresh],
-  );
-
-  return { actions, loading, error, refresh, approve, deny };
+  return { actions, loading, error, refresh, decide };
 }

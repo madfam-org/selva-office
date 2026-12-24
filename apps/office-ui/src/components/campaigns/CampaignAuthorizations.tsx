@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FC } from 'react';
 
 import {
+  ApiError,
   decideAuthorization,
   getAuthorizationPreview,
   listPendingAuthorizations,
@@ -95,8 +96,13 @@ export const CampaignAuthorizations: FC = () => {
     try {
       setPending(await listPendingAuthorizations());
     } catch (err) {
-      setPending([]);
-      setLoadError(err instanceof Error ? err.message : 'Failed to load pending authorizations');
+      // The queue stays unread, not empty.
+      setPending(null);
+      if (err instanceof ApiError && err.status === 403) {
+        setLoadError('Only Selva platform administrators can review and authorize campaign emails.');
+      } else {
+        setLoadError(err instanceof Error ? err.message : 'Failed to load pending authorizations');
+      }
     }
   }, []);
 
@@ -302,17 +308,21 @@ export const CampaignAuthorizations: FC = () => {
                   </span>
                 ))}
               </div>
-              <p className="font-mono text-[9px] text-slate-200">
-                <span className="text-slate-500">Subject: </span>
+              <p className="text-sm leading-6 text-ink">
+                <span className="text-slate-300">Subject: </span>
                 {variant.subject ?? '—'}
               </p>
               {variant.preheader && (
-                <p className="font-mono text-[8px] text-slate-400">
-                  <span className="text-slate-500">Preheader: </span>
+                <p className="text-sm leading-6 text-ink">
+                  <span className="text-slate-300">Preheader: </span>
                   {variant.preheader}
                 </p>
               )}
-              <pre className="whitespace-pre-wrap font-mono text-[8px] leading-relaxed text-slate-300 max-h-64 overflow-y-auto rounded bg-slate-900/60 p-2">
+              <pre
+                tabIndex={0}
+                aria-label="Email text"
+                className="max-h-96 overflow-y-auto whitespace-pre-wrap bg-slate-900 px-3 py-2.5 font-sans text-sm leading-6 text-ink [overflow-wrap:anywhere]"
+              >
                 {variant.body}
               </pre>
               {variant.cta && (
@@ -382,13 +392,15 @@ export const CampaignAuthorizations: FC = () => {
       </p>
 
       {loadError && (
-        <p className="rounded border border-red-800 bg-red-950/40 px-3 py-2 font-mono text-[9px] text-red-300">
+        <p className="bg-slate-800 px-3 py-2.5 text-sm leading-6 text-ink">
           {loadError}
         </p>
       )}
 
       {pending === null ? (
-        <p className="font-mono text-[9px] text-slate-500">Loading pending authorizations…</p>
+        !loadError && (
+          <p className="font-mono text-[9px] text-slate-500">Loading pending authorizations…</p>
+        )
       ) : pending.length === 0 ? (
         <p className="font-mono text-[9px] text-slate-500 italic">
           No campaigns are waiting for authorization.
