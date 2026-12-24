@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 from selva_workers.graphs.campaign import (
     build_campaign_graph,
     draft_copy,
@@ -140,13 +142,19 @@ class TestCampaignNodes:
         assert body["platform"] == "reddit"
         assert len(body["posts"]) == 3
 
-    def test_schedule_social_email_requires_recipient(self) -> None:
+    def test_schedule_social_refuses_email(self, monkeypatch) -> None:
+        """Refused, not turned into Reddit posts like an unknown platform is."""
+        http_client = MagicMock()
+        monkeypatch.setattr("httpx.AsyncClient", http_client)
         state = {
             "messages": [],
             "status": "draft_ready",
             "org_id": "org-test",
             "task_id": "task-1",
-            "payload": {"auto_schedule_platform": "email"},
+            "payload": {
+                "auto_schedule_platform": "email",
+                "email_recipient": "someone@example.com",
+            },
             "tulana_pack": {
                 "sku_key": "avala__issuer",
                 "audience": "issuers",
@@ -159,4 +167,5 @@ class TestCampaignNodes:
         result = schedule_social(state)
 
         assert result["status"] == "schedule_skipped_invalid_payload"
-        assert "email_recipient is required" in result["messages"][-1].content
+        assert "does not send email" in result["messages"][-1].content
+        http_client.assert_not_called()

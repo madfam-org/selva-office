@@ -103,7 +103,7 @@ async def stripe_webhook(request: Request) -> dict[str, str]:
             sig_header=sig_header,
             secret=settings.stripe_webhook_secret,
             tolerance=_SIGNATURE_TOLERANCE_SECONDS,
-        )
+        ).to_dict()  # the handlers read plain dicts, which a StripeObject is not
     except ValueError as exc:
         # Malformed JSON — Stripe should never send this, but harden anyway.
         logger.warning("Stripe webhook payload parse failed", exc_info=True)
@@ -382,8 +382,8 @@ async def _handle_invoice_paid(event: Any) -> None:
         # subscription.updated, but order is not guaranteed -- be tolerant.
         if tenant.subscription_status == "past_due":
             tenant.subscription_status = "active"
-            await db.commit()
 
+        # One commit for the status and its event, see ``emit_event_db``.
         # Late import to avoid the events router → stripe_webhooks circular
         # risk (events imports nothing from us, but mirrors the pattern in
         # approvals.py / swarms.py / onboarding.py).
@@ -440,8 +440,8 @@ async def _handle_invoice_payment_failed(event: Any) -> None:
             return
 
         tenant.subscription_status = "past_due"
-        await db.commit()
 
+        # One commit for the status and its event, see ``emit_event_db``.
         from .events import emit_event_db
 
         await emit_event_db(

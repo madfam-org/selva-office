@@ -66,7 +66,7 @@ export interface CrmCampaignHandoffResponse {
   message: string;
 }
 
-export type SocialPlatform = 'mastodon' | 'bluesky' | 'reddit' | 'email';
+export type SocialPlatform = 'mastodon' | 'bluesky' | 'reddit';
 
 export interface CampaignSocialPostItem {
   scheduled_for: string;
