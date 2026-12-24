@@ -62,10 +62,9 @@ async function fetchWithRetry(
  * authenticated caller. This prevents Colyseus (or anything else holding
  * the worker token) from writing chat into a different tenant's history.
  *
- * If `auth.serviceToken` is empty (no `COLYSEUS_SERVICE_TOKEN` configured
- * and `DEV_AUTH_BYPASS` is not enabled) the call is skipped — better
- * visible breakage of chat persistence than a silent fallback that hits
- * the API unauthenticated and returns 401.
+ * Without `auth` the call is skipped: `CHAT_HISTORY_ENABLED` is not "true",
+ * the office belongs to no organization, or there is no `WORKER_API_TOKEN`
+ * (nor `DEV_AUTH_BYPASS`) to sign in with.
  *
  * Failures are logged in dev, never raised.
  */
@@ -80,7 +79,7 @@ function persistMessage(
   if (!auth || !auth.serviceToken) {
     if (process.env.NODE_ENV !== "production") {
       console.warn(
-        "Skipping chat persistence: missing service token or auth context (set COLYSEUS_SERVICE_TOKEN or DEV_AUTH_BYPASS)"
+        "Chat stays in the room (to save it, set CHAT_HISTORY_ENABLED=true and WORKER_API_TOKEN or DEV_AUTH_BYPASS)"
       );
     }
     return;

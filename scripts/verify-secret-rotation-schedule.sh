@@ -30,7 +30,6 @@ grep -Fq "| Rotation window |" "$SCHEDULE_FILE" || fail "schedule missing rotati
 grep -Fq "America/Mexico_City" "$SCHEDULE_FILE" || fail "schedule missing Mexico City timezone"
 grep -Fq "worker-api-token" "$SCHEDULE_FILE" || fail "schedule missing worker-api-token target"
 grep -Fq "consent-ledger-signing" "$SCHEDULE_FILE" || fail "schedule missing consent-ledger-signing target"
-grep -Fq "colyseus-service" "$SCHEDULE_FILE" || fail "schedule missing colyseus-service target"
 grep -Fq "./scripts/rotate-secret.sh --all --namespace=selva --dry-run" "$SCHEDULE_FILE" || fail "schedule missing dry-run command"
 grep -Fq "./scripts/rotate-secret.sh --all --namespace=selva" "$SCHEDULE_FILE" || fail "schedule missing execute command"
 

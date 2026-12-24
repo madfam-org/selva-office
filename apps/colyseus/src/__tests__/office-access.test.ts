@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { getMessageBytes, matchMaker, Protocol, type Server } from "@colyseus/core";
+import type { api } from "@selva/shared-types";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OfficeStateSchema } from "../schema/OfficeState";
@@ -43,6 +44,23 @@ interface Seat {
   sessionId: string;
 }
 
+const NOW = "2026-01-01T00:00:00Z";
+const department = (id: string, slug: string, name: string, x = 0, y = 0) => ({
+  id, slug, name, description: "", max_agents: 6, position_x: x, position_y: y,
+  created_at: NOW, updated_at: NOW,
+});
+/** What `GET /api/v1/departments/` answers, typed by the API's own schema. */
+const departmentPage: api.components["schemas"]["DepartmentListResponse"] = {
+  items: [
+    department("d1", "engineering", "Engineering"),
+    department("d2", "executive", "Executive", 250, 100),
+    department("d3", "gone", "Closed since the list was read"),
+  ],
+  total: 3,
+  limit: 50,
+  offset: 0,
+};
+
 let services: HttpServer;
 let rooms: Server;
 let base: string;
@@ -65,9 +83,14 @@ beforeAll(async () => {
       return;
     }
     const org = String(req.headers["x-selva-tenant-org"]);
+    // Only the worker token names the organization it acts for.
+    if (req.headers.authorization !== "Bearer service") {
+      res.writeHead(401).end("{}");
+      return;
+    }
     if (req.url === "/api/v1/departments/") {
       agentReads.push(org);
-      res.end(JSON.stringify([{ id: "d1", slug: "engineering" }]));
+      res.end(JSON.stringify(departmentPage));
       return;
     }
     if (req.url === "/api/v1/chat/messages") {
@@ -75,7 +98,17 @@ beforeAll(async () => {
       res.end("{}");
       return;
     }
-    res.end(JSON.stringify({ agents: [{ id: `agent-${org}`, name: org, role: "coder" }] }));
+    if (req.url === "/api/v1/departments/d1") {
+      res.end(JSON.stringify({ agents: [{ id: `agent-${org}`, name: org, role: "coder" }] }));
+      return;
+    }
+    if (req.url === "/api/v1/departments/d2") {
+      const chief = { id: `chief-${org}`, name: "Chief", role: "planner", status: "working" };
+      const work = { level: 9, current_task_id: "t1", effective_skills: ["research", "coding"] };
+      res.end(JSON.stringify({ agents: [{ ...chief, ...work }] }));
+      return;
+    }
+    res.writeHead(404).end("{}");
   }).listen(0, "127.0.0.1");
   await once(services, "listening");
   const servicesUrl = `http://127.0.0.1:${(services.address() as AddressInfo).port}`;
@@ -90,7 +123,7 @@ beforeAll(async () => {
   vi.stubEnv("DEV_AUTH_BYPASS", "false");
   vi.stubEnv("JANUA_ISSUER_URL", servicesUrl);
   vi.stubEnv("NEXUS_API_URL", servicesUrl);
-  vi.stubEnv("COLYSEUS_SERVICE_TOKEN", "service");
+  vi.stubEnv("WORKER_API_TOKEN", "service");
   // The platform's own organization must not leak into anyone else's office.
   vi.stubEnv("PLATFORM_ORG_ID", "platform");
 
@@ -113,6 +146,7 @@ beforeEach(async () => {
   agentReads.length = 0;
   chatSaves.length = 0;
   redis.down = false;
+  vi.stubEnv("CHAT_HISTORY_ENABLED", "true");
 });
 
 let issued = 0;
@@ -225,6 +259,21 @@ describe("which office a person enters", () => {
   });
 });
 
+describe("chat of an office", () => {
+  it.each([undefined, "false", "yes"])("stays in the room when saving it is %s", async (value) => {
+    vi.stubEnv("CHAT_HISTORY_ENABLED", value);
+    const ada = await join({ ticket: ticket("org-a", "u1") });
+    // The room reads its agents, so it can reach the API: chat is held back by choice.
+    await vi.waitFor(() => expect(agentReads).toEqual(["org-a"]));
+    sockets.at(-1)!.send(getMessageBytes.raw(Protocol.ROOM_DATA, "chat", { content: "Hola" }));
+    await vi.waitFor(() => {
+      expect(stateOf(ada).chatMessages.map((m) => m.content)).toEqual(["Ada joined", "Hola"]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(chatSaves).toEqual([]);
+  });
+});
+
 describe("the ticket", () => {
   it("opens the office once", async () => {
     const value = ticket("org-a");
@@ -313,6 +362,22 @@ describe("agents of an office", () => {
       listener(JSON.stringify({ agent_id: "agent-org-a", status: "working" }));
     }
     expect(agent(ada)!.status).toBe("working");
+  });
+
+  it("include those of a department the organization made itself", async () => {
+    const ada = await join({ ticket: ticket("org-a", "u1") });
+    const own = () => stateOf(ada).departments.get("dept-executive");
+    await vi.waitFor(() => expect(own()?.agents.length).toBe(1));
+    expect(own()).toMatchObject({ slug: "executive", name: "Executive", maxAgents: 6, x: 250, y: 100 });
+    const chief = own()!.agents.at(0)!;
+    expect(chief).toMatchObject({
+      id: "chief-org-a", name: "Chief", role: "planner", status: "working", level: 9,
+      currentTaskId: "t1", currentTaskDescription: "", departmentId: "dept-executive", x: 298, y: 148,
+    });
+    expect([...chief.skills]).toEqual(["research", "coding"]);
+    // One department that cannot be read leaves the others in place.
+    await vi.waitFor(() => expect(stateOf(ada).departments.get("dept-gone")?.agents.length).toBe(0));
+    expect(agent(ada)?.id).toBe("agent-org-a");
   });
 });
 

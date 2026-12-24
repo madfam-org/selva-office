@@ -80,6 +80,15 @@ spec:
                 secretKeyRef:
                   name: selva-secrets
                   key: secret-key
+            # Reads the agents of each organization from nexus-api.
+            - name: WORKER_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: selva-secrets
+                  key: WORKER_API_TOKEN
+            # "true" also saves what people write in an organization's office.
+            - name: CHAT_HISTORY_ENABLED
+              value: "false"
           volumeMounts:
             - name: tmp
               mountPath: /tmp

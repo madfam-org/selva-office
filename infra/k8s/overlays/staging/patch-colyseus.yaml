@@ -13,6 +13,8 @@ spec:
               value: staging
             - name: SENTRY_ENVIRONMENT
               value: staging
+            - name: NEXUS_API_URL
+              value: "http://nexus-api.selva-staging.svc.cluster.local"
             - name: REDIS_URL
               valueFrom:
                 secretKeyRef:
@@ -23,3 +25,8 @@ spec:
                 secretKeyRef:
                   name: selva-staging-secrets
                   key: secret-key
+            - name: WORKER_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: selva-staging-secrets
+                  key: WORKER_API_TOKEN
