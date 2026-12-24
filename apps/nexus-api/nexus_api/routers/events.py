@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user, verify_jwt
+from ..auth import check_machine_scopes, get_current_user, verify_jwt
 from ..config import get_settings
 from ..database import get_db, tenant_session
 from ..models import TaskEvent
@@ -340,6 +340,7 @@ async def events_websocket(
             sub = "dev-user-00000000"
         else:
             payload = await verify_jwt(token or "", settings)
+            check_machine_scopes(payload)
             org_id = payload.get("org_id") or "default"
             sub = payload.get("sub") or "anonymous"
     except HTTPException:

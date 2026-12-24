@@ -22,12 +22,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Security
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import SELVA_READ_SCOPE, get_current_user
 from ..database import get_db
 from ..models import ComputeTokenLedger, SwarmTask
 
@@ -60,7 +60,7 @@ async def list_ai_tasks(
     period_start: str = Query(..., description="ISO datetime, inclusive lower bound"),
     period_end: str = Query(..., description="ISO datetime, exclusive upper bound"),
     db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(get_current_user),
+    _user: dict = Security(get_current_user, scopes=[SELVA_READ_SCOPE]),
 ) -> list[ConvergenceAiTask]:
     """AI-task metrics for the executive convergence dashboard (converge-dash)."""
     try:
