@@ -124,6 +124,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   from `/api/v1/schedules/` and similar routes, and the browser cannot follow
   the redirect that comes back. The proxy now asks again with the slash, always
   at its own fixed address.
+- **A deploy no longer depends on the migration job's retries to reach the
+  database** — the database can refuse a new pod for its first seconds, and
+  the `nexus-api-migrate` job connected right away, so its first attempt could
+  fail and use up one of its two retries. `alembic` now retries the connection
+  inside the pod for up to `MIGRATION_DB_WAIT_SECONDS` (120 in the job, 0
+  elsewhere). A wrong password or a missing database still fails at once.
 - **Deleting an artifact, creating a tenant identity and invoice webhooks keep
   their activity event** — the event was written after the change had been
   committed, when row-level security no longer knows the organization, so it was

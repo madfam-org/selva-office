@@ -529,6 +529,12 @@ the codebase, run migrations:
 uv run --directory apps/nexus-api alembic upgrade head
 ```
 
+In production the `nexus-api-migrate` PreSync job runs them, and a failure
+blocks the deploy. The database can refuse a new pod for its first seconds, so the
+job retries the connection for up to `MIGRATION_DB_WAIT_SECONDS` (120) in each
+of its three attempts. If its log ends in a connection error after that wait,
+check PgBouncer and the network policies, then sync again.
+
 ### Recovery Procedure
 
 See [DISASTER_RECOVERY.md](./DISASTER_RECOVERY.md) for full database loss scenarios.
