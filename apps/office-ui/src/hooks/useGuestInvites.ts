@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   GUEST_INVITES_PATH,
   type CreatedGuestInvite,
@@ -49,12 +49,15 @@ export interface GuestInvites {
 export function useGuestInvites(enabled: boolean): GuestInvites {
   const [invites, setInvites] = useState<GuestInvite[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** How many links were made or revoked here. A list asked for before the last one is out of date. */
+  const changes = useRef(0);
 
   const refresh = useCallback(async () => {
+    const before = changes.current;
     try {
       const response = await send(GUEST_INVITES_PATH);
       const body = (await response.json()) as { invites: GuestInvite[] };
-      setInvites(body.invites);
+      if (changes.current === before) setInvites(body.invites);
       setProblem(null);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : UNAVAILABLE);
@@ -72,12 +75,14 @@ export function useGuestInvites(enabled: boolean): GuestInvites {
       body: JSON.stringify(wanted),
     });
     const { code, ...invite } = (await response.json()) as CreatedGuestInvite;
+    changes.current += 1;
     setInvites((current) => [invite, ...(current ?? [])]);
     return { ...invite, code };
   }, []);
 
   const revoke = useCallback(async (id: string) => {
     await send(`${GUEST_INVITES_PATH}/${id}`, { method: 'DELETE' });
+    changes.current += 1;
     setInvites(
       (current) =>
         current?.map((invite) => (invite.id === id ? { ...invite, revoked: true } : invite)) ?? null,

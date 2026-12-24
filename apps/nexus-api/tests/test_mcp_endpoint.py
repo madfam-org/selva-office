@@ -12,6 +12,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -388,6 +389,8 @@ class TestAuditAndRateLimit:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         monkeypatch.setattr(get_settings(), "selva_mcp_rate_per_minute", 2)
+        # The limit counts clock minutes; without this the calls can fall in two of them.
+        monkeypatch.setattr(rate_limiter, "allow", partial(rate_limiter.allow, now=0))
         caplog.set_level(logging.INFO, logger="selva.mcp.audit")
         statuses = [(await _post(client, _rpc("ping"), _token())).status_code for _ in range(3)]
         assert statuses == [200, 200, 429]

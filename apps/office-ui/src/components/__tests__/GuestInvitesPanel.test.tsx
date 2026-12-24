@@ -148,6 +148,47 @@ describe('GuestInvitesPanel', () => {
     expect(screen.getByRole('heading', { name: 'Open invitations' })).toHaveFocus();
   });
 
+  describe('when the list read on opening answers after a change', () => {
+    /** Holds that answer, made before the change, until the test lets it arrive. */
+    const holdSecondList = () => {
+      const answer = fetchMock.getMockImplementation()!;
+      let arrive = () => {};
+      let reads = 0;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        const response = await answer(url, init);
+        if (!init?.method && ++reads === 2) await new Promise<void>((resolve) => (arrive = resolve));
+        return response;
+      });
+      return async () => {
+        expect(reads).toBe(2);
+        await act(async () => arrive());
+      };
+    };
+
+    it('keeps a revoked link among the ended ones', async () => {
+      const listArrives = holdSecondList();
+      render(<Office />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Revoke Board visit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke link' }));
+      expect(await screen.findByText('Ended (1)')).toBeInTheDocument();
+
+      await listArrives();
+      expect(within(openList()).getByText(/No open invitations/)).toBeInTheDocument();
+      expect(screen.getByText('Ended (1)')).toBeInTheDocument();
+    });
+
+    it('keeps a new link among the open ones', async () => {
+      const listArrives = holdSecondList();
+      render(<Office />);
+      fireEvent.change(await screen.findByLabelText('Who is it for?'), { target: { value: 'Ana' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create invitation' }));
+      expect(await within(openList()).findByText('Ana')).toBeInTheDocument();
+
+      await listArrives();
+      expect(within(openList()).getByText('Ana')).toBeInTheDocument();
+    });
+  });
+
   it('separates the links that work from the ones that ended', async () => {
     stored = [
       invite({ id: 'a', label: '', useCount: 0 }),

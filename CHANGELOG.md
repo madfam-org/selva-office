@@ -155,6 +155,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **A revoked invitation stays revoked in the list** — a list read before the
+  change and answered after it no longer replaces the newer one, which showed the
+  link as open again. The same goes for a link just created.
 - **Forge Sight and Cotiza open again from the Atrium** — their buttons pointed
   at domains that no longer resolve (`forgesight.quest`, `cotiza.mx`). They now
   use `forgesight.app` and `cotiza.studio`, and a test keeps the old domains out
