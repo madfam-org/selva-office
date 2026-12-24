@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Invite guests from the office** — an organization's owner or administrator
+  opens "Invite guests" in the office, the ⌘K palette or the simplified view to
+  create an invitation link, copy it, see which ones still work and revoke one.
+  A link has an end date, a number of guests and a length of visit. The entry
+  points show only to people Janua lets manage invitations.
+- **A guest page that says what is wrong** — `/guest` asks for an invitation
+  when there is none, says when a link has ended, offers to try again when it
+  could not be checked, lets a guest back in while their visit is open, and does
+  not spend an invitation on someone who is already signed in. A guest's session
+  now lasts as long as the visit instead of always four hours.
 - **Fleet census on the MCP, off by default** — the read-only tool `fleet_census`
   on `POST /mcp` answers how many agents and skills the platform operator's own
   fleet has registered: counts by state, tier and audience, and one date, never a
