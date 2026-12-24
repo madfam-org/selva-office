@@ -18,7 +18,7 @@
  *
  * The `adminOnly` flag hides the entry from non-admin operators; gating
  * also happens in `useIsMadfamAdmin()` (default-deny). Admin-only URL
- * VARIANTS (entry.adminUrl) are filtered at launch time, not here.
+ * links (entry.adminUrl) are filtered by the launchers, not here.
  */
 
 export type PlatformTier = 'self-serve' | 'platform' | 'ecosystem-service';
@@ -31,7 +31,12 @@ export interface AtriumPlatform {
   tier: PlatformTier;
   /** Tenant-facing app surface — primary embed target. */
   appUrl?: string;
-  /** Admin-only console; gated behind useIsMadfamAdmin(). */
+  /**
+   * Admin-only console; the link shows behind useIsMadfamAdmin() and the
+   * console checks the role itself. It opens in a new tab, never in an Atrium
+   * window: the consoles keep SameSite=Lax sessions and Janua's sign-in page
+   * refuses to be framed, so nobody could sign in to one from a window.
+   */
   adminUrl?: string;
   /** Marketing / public-facing landing. */
   publicUrl?: string;
@@ -95,7 +100,7 @@ export const ATRIUM_CATALOG: readonly AtriumPlatform[] = [
     tagline: 'Global digital fabrication pricing intelligence',
     tier: 'self-serve',
     appUrl: 'https://app.forgesight.quest',
-    adminUrl: 'https://admin.forgesight.quest',
+    // adminUrl omitted: admin.forgesight.quest did not resolve on 2026-12-23.
     publicUrl: 'https://www.forgesight.quest',
     apiUrl: 'https://api.forgesight.quest',
     // healthPath omitted: api returned 503 during audit (degraded but
@@ -208,9 +213,8 @@ export function getPlatformBySlug(slug: string): AtriumPlatform | undefined {
  * Pick the best embeddable URL for a platform.
  *
  * For non-admins this is always `appUrl` (or `publicUrl` fallback).
- * Admins get `adminUrl` when the catalog entry has one AND the caller
- * asks for admin variant — the launcher (sidebar/launchpad) decides
- * which variant to open by passing `variant`.
+ * The admin variant resolves to `adminUrl` when the catalog entry has one;
+ * the launchers link to that console directly instead of opening a window.
  *
  * Returns undefined when no URL is available — callers MUST treat
  * this as "not launchable" and disable the CTA. Never construct a
@@ -232,9 +236,8 @@ export function resolveLaunchUrl(
  * Default-deny: when `isAdmin` is unknown / false, any entry with
  * `adminOnly: true` is hidden. Admin-only ENTRIES are reserved — at
  * the time of writing none of the 14 platforms set this flag, but the
- * mechanism is in place for future internal-only consoles. Admin-only
- * URL VARIANTS (entry.adminUrl) are filtered at launch time inside
- * `resolveLaunchUrl`.
+ * mechanism is in place for future internal-only consoles. Links to admin
+ * consoles (entry.adminUrl) are filtered by the launchers.
  */
 export function visibleCatalog(isAdmin: boolean): readonly AtriumPlatform[] {
   if (isAdmin) return ATRIUM_CATALOG;

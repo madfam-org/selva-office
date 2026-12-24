@@ -121,6 +121,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Administrators see the admin controls** — the Atrium launchpad and
+  dock looked for the administrator flag in a cookie that a real sign-in keeps
+  from scripts, so no signed-in administrator ever saw a link to an admin
+  console, and the Dragon Eggs page refused everyone. The browser now asks the
+  server (`GET /api/session`), and Dragon Eggs follows its own API's answer.
+  Nothing shows while the answer is pending or when it fails. Admin consoles
+  open in a new tab, because their sign-in cannot run inside an Atrium window,
+  and the dock's label stays open while the pointer crosses to its admin link.
+- **The Atrium offers its platforms** — when the plan lookup was refused,
+  the page repeated it without end and never showed its buttons. It now asks
+  once.
 - **A saved day or night theme is kept** — the office opened on the clock's theme
   whatever the operator had chosen: a saved `day` turned to night in the evening
   and a saved `night` turned to day in the morning. `ThemeProvider` now works out

@@ -9,8 +9,8 @@
  * visible inside the office shell.
  *
  * Admin-only entries are filtered via useIsMadfamAdmin (default-deny).
- * Admin URL variants are surfaced when the operator is an admin and
- * the catalog entry has an adminUrl.
+ * A link to a platform's admin console, in a new tab, shows when the
+ * operator is an admin and the catalog entry has an adminUrl.
  */
 
 import { useCallback } from 'react';
@@ -61,10 +61,10 @@ export function AtriumLaunchpad() {
   const visible = visibleCatalog(isAdmin);
 
   const handleLaunch = useCallback(
-    (entry: AtriumPlatform, variant: 'app' | 'admin' | 'public') => {
-      const url = resolveLaunchUrl(entry, variant);
+    (entry: AtriumPlatform) => {
+      const url = resolveLaunchUrl(entry, 'app');
       if (!url) return;
-      open({ slug: entry.slug, url, title: entry.displayName, variant });
+      open({ slug: entry.slug, url, title: entry.displayName, variant: 'app' });
       // Per spec: clicking a tile opens the window AND navigates back
       // to the office canvas so the operator immediately sees it.
       router.push('/office');
@@ -184,7 +184,7 @@ export function AtriumLaunchpad() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleLaunch(entry, 'app')}
+                            onClick={() => handleLaunch(entry)}
                             disabled={urlMissing}
                             data-testid={`atrium-launchpad-tile-${entry.slug}-open`}
                             aria-label={
@@ -202,15 +202,16 @@ export function AtriumLaunchpad() {
                           </button>
                         )}
                         {adminTileVisible && (
-                          <button
-                            type="button"
-                            onClick={() => handleLaunch(entry, 'admin')}
+                          <a
+                            href={entry.adminUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             data-testid={`atrium-launchpad-tile-${entry.slug}-admin`}
-                            className="rounded bg-amber-500/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-amber-300 hover:bg-amber-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                            aria-label={`Open ${entry.displayName} admin console in Atrium`}
+                            className="rounded bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                            aria-label={`Open ${entry.displayName} admin console in a new tab`}
                           >
-                            Admin
-                          </button>
+                            Admin ↗
+                          </a>
                         )}
                         {entry.publicUrl && (
                           <a
