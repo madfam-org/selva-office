@@ -25,10 +25,12 @@ async def test_dlq_stats_endpoint():
     mock_pool.client = AsyncMock(return_value=mock_client)
 
     with patch("nexus_api.routers.health.get_redis_pool", return_value=mock_pool):
-        result = await dlq_stats()
+        result = await dlq_stats(show_entries=True)
+        without_token = await dlq_stats(show_entries=False)
 
     assert result["depth"] == 3
     assert len(result["recent"]) == 2
+    assert without_token == {"depth": 3}
 
 
 @pytest.mark.asyncio
@@ -40,6 +42,6 @@ async def test_dlq_stats_handles_redis_error():
     mock_pool.client = AsyncMock(side_effect=ConnectionError("no redis"))
 
     with patch("nexus_api.routers.health.get_redis_pool", return_value=mock_pool):
-        result = await dlq_stats()
+        result = await dlq_stats(show_entries=True)
 
     assert "error" in result

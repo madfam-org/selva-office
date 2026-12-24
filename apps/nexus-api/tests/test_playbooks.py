@@ -8,11 +8,31 @@ Covers:
 - PATCH /api/v1/playbooks/{id} (update)
 - DELETE /api/v1/playbooks/{id} (delete)
 - Edge cases: 404s, validation, match miss
+- Platform administrators only, reads included
 """
 
 from __future__ import annotations
 
 import httpx
+import pytest
+
+from nexus_api.auth import get_current_user
+from nexus_api.main import app
+
+
+@pytest.fixture()
+def anonymous(client: httpx.AsyncClient) -> httpx.AsyncClient:
+    """The shared client before this file signs it in."""
+    client.headers.pop("Authorization", None)
+    return client
+
+
+@pytest.fixture()
+def client(client: httpx.AsyncClient, auth_headers: dict[str, str]) -> httpx.AsyncClient:
+    """The shared client, signed in as a platform administrator."""
+    client.headers.update(auth_headers)
+    return client
+
 
 # ---------------------------------------------------------------------------
 # Seed data verification
@@ -335,3 +355,45 @@ class TestDeletePlaybook:
         list_resp = await client.get("/api/v1/playbooks")
         ids = {pb["id"] for pb in list_resp.json()}
         assert pb_id not in ids
+
+
+# ---------------------------------------------------------------------------
+# Who may use these routes
+# ---------------------------------------------------------------------------
+
+_ROUTES = [
+    ("GET", "/api/v1/playbooks"),
+    ("POST", "/api/v1/playbooks"),
+    ("GET", "/api/v1/playbooks/match?event=crm:hot_lead"),
+    ("GET", "/api/v1/playbooks/any-id"),
+    ("PATCH", "/api/v1/playbooks/any-id"),
+    ("DELETE", "/api/v1/playbooks/any-id"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), _ROUTES)
+class TestPlaybookAccess:
+    """Playbooks decide what skips approval in every organization."""
+
+    async def test_anonymous_is_refused(
+        self, anonymous: httpx.AsyncClient, method: str, path: str
+    ) -> None:
+        resp = await anonymous.request(method, path, json={})
+        assert resp.status_code in {401, 403}
+
+    async def test_organization_administrator_is_refused(
+        self, client: httpx.AsyncClient, method: str, path: str
+    ) -> None:
+        """Running one organization does not give a say over everyone's approvals."""
+        app.dependency_overrides[get_current_user] = lambda: {
+            "sub": "u-1",
+            "org_id": "some-org",
+            "roles": ["tactician"],
+            "org_roles": ["admin"],
+            "is_admin": False,
+        }
+        try:
+            resp = await client.request(method, path, json={})
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+        assert resp.status_code == 403

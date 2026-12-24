@@ -144,6 +144,16 @@ _HANDLERS: list[tuple[str, str, dict[str, Any]]] = [
             "body": b"{}",
         },
     ),
+    (
+        "signal",
+        "/api/v1/gateway/signal/webhook",
+        {
+            "secret_attr": "signal_webhook_secret",
+            "env_name": "SIGNAL_WEBHOOK_SECRET",
+            "headers": {"Authorization": "Bearer anything"},
+            "body": b'{"envelope": {"source": "+15550001", "dataMessage": {"message": "help"}}}',
+        },
+    ),
 ]
 
 

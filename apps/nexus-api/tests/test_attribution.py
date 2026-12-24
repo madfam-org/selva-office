@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -22,6 +24,8 @@ from nexus_api.attribution import (
     emit_lead_qualified,
     extract_lead_id,
 )
+
+SignEvent = Callable[..., dict[str, Any]]
 
 # ---------------------------------------------------------------------------
 # extract_lead_id
@@ -120,7 +124,7 @@ class TestWebhookLeadIdPropagation:
     """Verify the CRM webhook preserves lead_id into the dispatched task."""
 
     async def test_explicit_lead_id_preserved_to_task_payload(
-        self, client: httpx.AsyncClient
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
     ) -> None:
         mock_playbook = {
             "id": "pb-t32-1",
@@ -150,7 +154,7 @@ class TestWebhookLeadIdPropagation:
                 {"pb-t32-1": mock_playbook},
             ),
             patch(
-                "selva_redis_pool.get_redis_pool",
+                "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
             ),
             patch("nexus_api.attribution.track") as mock_track,
@@ -166,8 +170,7 @@ class TestWebhookLeadIdPropagation:
             }
             resp = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             assert resp.status_code == 200, resp.text
             body = resp.json()
@@ -192,7 +195,7 @@ class TestWebhookLeadIdPropagation:
             assert props["recipient_domain"] == "acme.mx"
 
     async def test_missing_lead_id_derives_deterministic_fallback(
-        self, client: httpx.AsyncClient
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
     ) -> None:
         """Webhook retries with same contact+activity must produce same lead_id."""
         mock_playbook = {
@@ -232,20 +235,18 @@ class TestWebhookLeadIdPropagation:
                 {"pb-t32-2": mock_playbook},
             ),
             patch(
-                "selva_redis_pool.get_redis_pool",
+                "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
             ),
             patch("nexus_api.attribution.track"),
         ):
             resp1 = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             resp2 = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             assert resp1.status_code == 200
             assert resp2.status_code == 200

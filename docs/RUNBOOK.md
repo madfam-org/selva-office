@@ -961,7 +961,13 @@ curl -sf http://nexus-api:4300/api/v1/health/dlq-stats | jq .
 ```
 
 A non-zero `depth` indicates tasks that failed after 3 retries. Investigate the
-`recent` entries to determine root cause before re-dispatching.
+`recent` entries to determine root cause before re-dispatching. They hold task
+payloads, so they are returned only with the worker token:
+
+```bash
+curl -sf -H "Authorization: Bearer $WORKER_API_TOKEN" \
+  http://nexus-api:4300/api/v1/health/dlq-stats | jq .recent
+```
 
 ---
 

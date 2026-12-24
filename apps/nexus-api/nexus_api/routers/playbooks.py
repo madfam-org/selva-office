@@ -3,6 +3,9 @@
 Playbooks define pre-approved action sequences that agents can execute
 without HITL approval, within strict token + dollar boundaries.
 See docs/SWARM_MANIFESTO.md Axiom IV.
+
+Playbooks apply to every organization and decide which tasks skip approval, so
+every route here, reads included, is for platform administrators only.
 """
 
 from __future__ import annotations
@@ -12,11 +15,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ..auth import require_platform_admin
+
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/playbooks", tags=["playbooks"])
+router = APIRouter(
+    prefix="/playbooks",
+    tags=["playbooks"],
+    dependencies=[Depends(require_platform_admin)],
+)
 
 
 # ── Schemas ──────────────────────────────────────────────────────────
@@ -164,8 +173,8 @@ async def create_playbook(body: PlaybookCreate):
 async def match_playbook(event: str):
     """Find a matching enabled playbook for a trigger event.
 
-    Used by HeartbeatService and webhook handlers to resolve which
-    playbook (if any) should gate an auto-dispatched task.
+    Shows an administrator which playbook an event would run. Dispatch code
+    reads the same store in process and does not call this route.
     """
     for pb in _playbooks.values():
         if pb["trigger_event"] == event and pb["enabled"] and not pb["require_approval"]:

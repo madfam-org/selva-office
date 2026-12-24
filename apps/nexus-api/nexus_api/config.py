@@ -198,6 +198,7 @@ class Settings(BaseSettings):
     # Signal (via signal-cli REST)
     signal_cli_url: str = ""  # URL of running signal-cli REST API
     signal_allowed_numbers: str = ""  # Comma-separated E.164 source numbers
+    signal_webhook_secret: str = ""  # Signal bridge HMAC/Bearer relay secret
 
     # -- Gateway Wave 3 (Phase 1 hardening) -----------------------------------
     # These were previously read via getattr(settings, "...", None) — moving

@@ -138,6 +138,9 @@ Actions within a playbook's `allowed_actions` execute autonomously if:
 5. The default permission matrix does not DENY the action category
 
 ### Playbook CRUD API
+Platform administrators only, reads included: a playbook decides which tasks of
+any organization skip approval.
+
 - `GET /api/v1/playbooks` -- list all playbooks (6 seeded defaults)
 - `POST /api/v1/playbooks` -- create a new playbook
 - `GET /api/v1/playbooks/match?event=<key>` -- find matching enabled playbook for a trigger event
@@ -158,7 +161,7 @@ Actions within a playbook's `allowed_actions` execute autonomously if:
 
 ### CRM Webhook Auto-Dispatch
 - `POST /api/v1/gateway/phynd-crm` -- receives PhyndCRM webhook events
-- HMAC-SHA256 signature verification via `X-PhyndCRM-Signature` header
+- HMAC-SHA256 signature verification via `X-PhyndCRM-Signature` header, with `PHYND_CRM_WEBHOOK_SECRET`. While that secret is unset the route answers 503 and accepts nothing
 - Maps CRM events to internal event keys: `lead.hot` -> `crm:hot_lead`, `lead.created` -> `crm:lead_created`, `activity.overdue` -> `crm:support_ticket`, `opportunity.created` -> `crm:opportunity_created`
 - Automatically dispatches SwarmTasks when a matching enabled playbook exists
 - Source: `apps/nexus-api/nexus_api/routers/crm_webhooks.py`

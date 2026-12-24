@@ -50,6 +50,17 @@ def _require_worker_token(
         )
 
 
+def _presents_worker_token(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> bool:
+    """Whether the caller holds the worker token, for routes that also answer others."""
+    try:
+        _require_worker_token(authorization)
+    except HTTPException:
+        return False
+    return True
+
+
 @router.post("/sentry-probe")
 async def sentry_probe(
     _: None = Depends(_require_worker_token),
@@ -283,8 +294,14 @@ async def queue_stats() -> dict[str, object]:
 
 
 @router.get("/dlq-stats")
-async def dlq_stats() -> dict[str, object]:
-    """Return dead-letter queue statistics and recent entries."""
+async def dlq_stats(
+    show_entries: bool = Depends(_presents_worker_token),  # noqa: B008
+) -> dict[str, object]:
+    """Return how many tasks are in the dead-letter queue.
+
+    Recent entries hold whole task payloads of any organization, so only a
+    caller with the worker token gets them.
+    """
     pool = get_redis_pool(url=_settings.redis_url)
     result: dict[str, object] = {}
 
@@ -296,6 +313,9 @@ async def dlq_stats() -> dict[str, object]:
         except Exception:
             logger.debug("Failed to fetch DLQ depth", exc_info=True)
             result["depth"] = 0
+
+        if not show_entries:
+            return result
 
         # Return the N most recent DLQ entries (Settings.dlq_recent_limit).
         try:

@@ -9,8 +9,11 @@ creates its engine at import time with PostgreSQL-specific pool arguments.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import json
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -232,3 +235,26 @@ def auth_headers() -> dict[str, str]:
 def sample_agent_id() -> str:
     """Return a stable UUID string for use as an agent_id in tests."""
     return str(uuid.uuid4())
+
+
+@pytest.fixture()
+def signed_crm_event(monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict[str, Any]]:
+    """Configure the PhyndCRM webhook secret and sign events with it.
+
+    Returns a function giving the httpx arguments of one signed event.
+    """
+    configured = "crm-webhook-secret-for-tests"
+    monkeypatch.setenv("PHYND_CRM_WEBHOOK_SECRET", configured)
+
+    def sign(payload: Any, secret: str = configured) -> dict[str, Any]:
+        body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        signature = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+        return {
+            "content": body,
+            "headers": {
+                "Content-Type": "application/json",
+                "X-PhyndCRM-Signature": f"sha256={signature}",
+            },
+        }
+
+    return sign

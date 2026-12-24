@@ -120,6 +120,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the approval dashboards, which only platform administrators may open, so every
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
+### Security
+- **One rule for who may call a nexus-api route.** A webhook whose secret is unset
+  answers 503, including the PhyndCRM events (`PHYND_CRM_WEBHOOK_SECRET`), the
+  Signal channel (`SIGNAL_WEBHOOK_SECRET` plus `SIGNAL_ALLOWED_NUMBERS`) and the
+  WhatsApp handshake. `/playbooks` and `POST /gateway/api/complete` are for
+  platform administrators. `GET /health/dlq-stats` gives the count to anyone and
+  the entries to the worker token. `tests/test_open_routes.py` fails when a route
+  is added without a sign-in check, and CI runs the tests of these routes.
+
 ### Fixed
 - **A saved day or night theme is kept** — the office opened on the clock's theme
   whatever the operator had chosen: a saved `day` turned to night in the evening
