@@ -170,13 +170,8 @@ async def create_tenant_identity(payload: TenantIdentityCreate) -> TenantIdentit
             meta=payload.metadata,
         )
         session.add(row)
-        await session.commit()
+        await session.flush()
         await session.refresh(row)
-        logger.info(
-            "tenant_identities created canonical_id=%s id=%s",
-            row.canonical_id,
-            row.id,
-        )
 
         # Audit trail: emit an event when the cross-service identity
         # map row is created. Mirrors the existing
@@ -185,8 +180,9 @@ async def create_tenant_identity(payload: TenantIdentityCreate) -> TenantIdentit
         # activity feed surfaces every identity-row mutation under one
         # event_type. Payload records IDs + which per-service IDs are
         # populated (NOT the legal_name / primary_contact_email — those
-        # are PII and remain in the row, not the audit log). Late
-        # import to avoid circular import with the events router.
+        # are PII and remain in the row, not the audit log). Before the
+        # commit, see ``emit_event_db``. Late import to avoid circular
+        # import with the events router.
         from .events import emit_event_db
 
         populated_services = sorted(
@@ -212,6 +208,11 @@ async def create_tenant_identity(payload: TenantIdentityCreate) -> TenantIdentit
             },
         )
         await session.commit()
+        logger.info(
+            "tenant_identities created canonical_id=%s id=%s",
+            row.canonical_id,
+            row.id,
+        )
 
         return _to_response(row)
 

@@ -110,6 +110,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every waiting post an approval state.
 
 ### Fixed
+- **Deleting an artifact, creating a tenant identity and invoice webhooks keep
+  their activity event** — the event was written after the change had been
+  committed, when row-level security no longer knows the organization, so it was
+  refused and the request answered 500 although the change was saved. A webhook
+  sender then retried a delivery that could not succeed. The change and its event
+  are now one commit, in the artifact and tenant-identity routes and in the
+  Dhanam and direct Stripe webhooks.
+- **The direct Stripe webhook accepts the events it handles** — the installed
+  `stripe` library no longer returns dicts, so every handled event answered 500.
+  This path is off while `BILLING_VIA_DHANAM` is true.
 - **One bad schedule no longer stops the others** — the worker handles each
   schedule in its own savepoint, and logs and skips one it cannot read or queue.
 - **Approving or denying a command, and posting a decision, save under row-level

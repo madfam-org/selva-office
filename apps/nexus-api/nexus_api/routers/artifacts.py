@@ -183,14 +183,14 @@ async def delete_artifact(
 
     await _storage.delete(artifact.storage_path)
     await db.delete(artifact)
-    await db.commit()
 
     # Audit trail: emit an event so the office UI activity feed surfaces
     # artifact deletions (this is the only artifact mutation that loses
-    # data — list/download/get are read-only). Late import to avoid
-    # circular import with the events router. ``org_id`` comes from the
-    # JWT-derived tenant context. Payload records IDs + content hash +
-    # size, NOT the artifact name (could be tenant content).
+    # data — list/download/get are read-only). Before the commit, see
+    # ``emit_event_db``. Late import to avoid circular import with the
+    # events router. ``org_id`` comes from the JWT-derived tenant context.
+    # Payload records IDs + content hash + size, NOT the artifact name
+    # (could be tenant content).
     from .events import emit_event_db
 
     await emit_event_db(
