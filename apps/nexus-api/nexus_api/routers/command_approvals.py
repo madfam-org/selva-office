@@ -28,13 +28,16 @@ from selva_permissions import (
 )
 
 from ..auth import CurrentUser, require_platform_admin
-from ..database import get_db
+from ..database import get_db, tenant_session
 from ..models import ApprovalStatus
 from ..models import CommandApprovalRequest as ApprovalRequest
 from .hitl_confidence import _load_bucket_state, _persist_decision_and_bucket
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/command-approvals", tags=["Command Approvals"])
+
+# A command approval carries no organization, so its decision is filed under this.
+_NO_ORG = "*"
 
 
 # ---------------------------------------------------------------------------
@@ -117,22 +120,6 @@ async def _resolve(
     req.resolved_at = decided_at
     req.resolved_by = user_sub
 
-    # Record a HITL-confidence decision alongside the approval row. Best
-    # effort: if anything below fails, the approval itself still resolves.
-    # Sprint 1 is observe-only, so this write never feeds back into the
-    # command-gate itself. Run inside the same commit so the decision + the
-    # approval land atomically.
-    try:
-        await _record_confidence_decision(
-            db=db,
-            request=req,
-            approved=approved,
-            decided_at=decided_at,
-            approver_id=user_sub,
-        )
-    except Exception:
-        logger.exception("HITL confidence recording failed (observe-only, non-fatal)")
-
     await db.commit()
     await db.refresh(req)
 
@@ -140,6 +127,23 @@ async def _resolve(
     from selva_tools.approval import resolve_approval
 
     resolve_approval(request_id, approved, resolved_by=user_sub)
+
+    # The decision and the event below are best effort and belong to other
+    # organizations than the caller's. Each gets its own session: row-level
+    # security refuses them on this one, and a refused write would undo the
+    # approval with it.
+
+    # Record a HITL-confidence decision. Sprint 1 is observe-only, so this
+    # write never feeds back into the command-gate itself.
+    try:
+        await _record_confidence_decision(
+            request=req,
+            approved=approved,
+            decided_at=decided_at,
+            approver_id=user_sub,
+        )
+    except Exception:
+        logger.exception("HITL confidence recording failed (observe-only, non-fatal)")
 
     # Audit trail: emit an event so the office UI activity feed surfaces
     # command-approval decisions (separate from the regular agent
@@ -153,20 +157,20 @@ async def _resolve(
     try:
         from .events import emit_event_db
 
-        await emit_event_db(
-            db,
-            event_type=(
-                "command_approval.approved" if approved else "command_approval.denied"
-            ),
-            event_category="approval",
-            org_id="platform",
-            payload={
-                "request_id": request_id,
-                "run_id": req.run_id,
-                "approver_sub": user_sub,
-            },
-        )
-        await db.commit()
+        async with tenant_session("platform") as event_db:
+            await emit_event_db(
+                event_db,
+                event_type=(
+                    "command_approval.approved" if approved else "command_approval.denied"
+                ),
+                event_category="approval",
+                org_id="platform",
+                payload={
+                    "request_id": request_id,
+                    "run_id": req.run_id,
+                    "approver_sub": user_sub,
+                },
+            )
     except Exception:
         logger.debug("Failed to emit command_approval event", exc_info=True)
 
@@ -176,7 +180,6 @@ async def _resolve(
 
 async def _record_confidence_decision(
     *,
-    db: AsyncSession,
     request: ApprovalRequest,
     approved: bool,
     decided_at: datetime,
@@ -210,29 +213,30 @@ async def _record_confidence_decision(
     bucket_key = compute_bucket_key(
         agent_id=request.run_id,
         action_category=action_category,
-        org_id="*",
+        org_id=_NO_ORG,
         context_signature=signature,
     )
-    _, state = await _load_bucket_state(db, bucket_key)
     outcome = DecisionOutcome.APPROVED_CLEAN if approved else DecisionOutcome.REJECTED
-    next_state = apply_decision(state, outcome)
     payload_hash = hashlib.sha256((request.command or "").encode("utf-8")).hexdigest()
-    await _persist_decision_and_bucket(
-        db,
-        agent_id=request.run_id,
-        action_category=action_category,
-        org_id="*",
-        context_signature=signature,
-        bucket_key=bucket_key,
-        next_state=next_state,
-        outcome=outcome,
-        approver_id=approver_id,
-        latency_ms=latency_ms,
-        payload_hash=payload_hash,
-        diff_hash=None,
-        parent_decision_id=None,
-        notes=None,
-    )
+    async with tenant_session(_NO_ORG) as db:
+        _, state = await _load_bucket_state(db, bucket_key)
+        next_state = apply_decision(state, outcome)
+        await _persist_decision_and_bucket(
+            db,
+            agent_id=request.run_id,
+            action_category=action_category,
+            org_id=_NO_ORG,
+            context_signature=signature,
+            bucket_key=bucket_key,
+            next_state=next_state,
+            outcome=outcome,
+            approver_id=approver_id,
+            latency_ms=latency_ms,
+            payload_hash=payload_hash,
+            diff_hash=None,
+            parent_decision_id=None,
+            notes=None,
+        )
 
 
 def _to_schema(r: ApprovalRequest) -> ApprovalRequestResponse:
