@@ -62,6 +62,31 @@ describe('ATRIUM_CATALOG shape', () => {
   });
 });
 
+describe('addresses that moved', () => {
+  const urlsOf = (entry: AtriumPlatform) =>
+    [entry.appUrl, entry.adminUrl, entry.publicUrl, entry.apiUrl].filter(
+      (url): url is string => url !== undefined,
+    );
+
+  it('opens Forge Sight and Cotiza where they live today', () => {
+    expect(resolveLaunchUrl(getPlatformBySlug('forgesight')!)).toBe(
+      'https://app.forgesight.app',
+    );
+    expect(resolveLaunchUrl(getPlatformBySlug('cotiza')!)).toBe(
+      'https://cotiza.studio',
+    );
+  });
+
+  it('sends nobody to a domain that no longer resolves', () => {
+    const hosts = ATRIUM_CATALOG.flatMap(urlsOf).map(
+      (url) => new URL(url).hostname,
+    );
+    for (const host of hosts) {
+      expect(host).not.toMatch(/(^|\.)(forgesight\.quest|cotiza\.mx)$/);
+    }
+  });
+});
+
 describe('getPlatformBySlug', () => {
   it('returns the matching entry', () => {
     const entry = getPlatformBySlug('karafiel');
