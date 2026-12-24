@@ -298,12 +298,26 @@ def approval_gate(state: CRMState) -> CRMState:
     }
 
 
+def _not_sent(state: CRMState, send_result: dict, reason: str) -> CRMState:
+    """End the task as failed, saying why the email did not go out."""
+    return {
+        **state,
+        "messages": [
+            *state.get("messages", []),
+            AIMessage(content=f"CRM email to {send_result['recipient']} was not sent. {reason}"),
+        ],
+        "status": "error",
+        "result": {**send_result, "delivered": False, "email_sent": False, "error": reason},
+    }
+
+
 @instrumented_node
 def send(state: CRMState) -> CRMState:
     """Execute the approved outbound CRM action.
 
-    Logs the drafted communication in Phynd-CRM as an activity when
-    configured, otherwise uses a placeholder result.
+    Sends the drafted email, then logs it in Phynd-CRM as an activity when
+    configured. An email that was refused or failed is not logged there, and the
+    task ends as failed with the reason.
     """
     messages = state.get("messages", [])
     recipient: str = state.get("recipient") or "unknown"
@@ -333,37 +347,6 @@ def send(state: CRMState) -> CRMState:
         "delivered": True,
         "message_id": f"msg-{state.get('task_id', 'unknown')}",
     }
-
-    # Log the activity in Phynd-CRM if available.
-    try:
-        import os
-
-        phynd_url = os.environ.get("PHYND_CRM_URL")
-        phynd_token = os.environ.get("PHYND_CRM_TOKEN", "")
-        contact_uuid = state.get("contact_id")
-        if phynd_url and contact_uuid:
-            from madfam_inference.adapters.crm import PhyndCRMAdapter
-
-            adapter = PhyndCRMAdapter(base_url=phynd_url, token=phynd_token)
-            draft = state.get("draft_content", "") or ""
-            activity = _run_async(
-                adapter.create_activity(
-                    type=crm_action,
-                    title=f"Selva: {crm_action} to {recipient}",
-                    description=draft[:500],
-                    entity_type="contact",
-                    entity_id=contact_uuid,
-                )
-            )
-            send_result["phynd_activity_id"] = activity.id
-        elif phynd_url and not contact_uuid:
-            logger.debug(
-                "Phynd-CRM activity logging skipped: no contact_id resolved for %s "
-                "(cold outreach or unresolved profile)",
-                recipient,
-            )
-    except Exception:
-        logger.debug("Phynd-CRM activity logging skipped (unavailable)")
 
     # Actually send the drafted email
     _email_re = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -434,9 +417,41 @@ def send(state: CRMState) -> CRMState:
                 )
             else:
                 logger.warning("Email send failed: %s", email_result.error)
+                return _not_sent(state, send_result, email_result.error or "email send failed")
         except Exception as e:
-            logger.warning("Email send failed (non-fatal): %s", e)
-            send_result["email_sent"] = False
+            logger.warning("Email send failed: %s", e)
+            return _not_sent(state, send_result, f"email send failed ({type(e).__name__})")
+
+    # Log the activity in Phynd-CRM if available, now that it has happened.
+    try:
+        import os
+
+        phynd_url = os.environ.get("PHYND_CRM_URL")
+        phynd_token = os.environ.get("PHYND_CRM_TOKEN", "")
+        contact_uuid = state.get("contact_id")
+        if phynd_url and contact_uuid:
+            from madfam_inference.adapters.crm import PhyndCRMAdapter
+
+            adapter = PhyndCRMAdapter(base_url=phynd_url, token=phynd_token)
+            draft = state.get("draft_content", "") or ""
+            activity = _run_async(
+                adapter.create_activity(
+                    type=crm_action,
+                    title=f"Selva: {crm_action} to {recipient}",
+                    description=draft[:500],
+                    entity_type="contact",
+                    entity_id=contact_uuid,
+                )
+            )
+            send_result["phynd_activity_id"] = activity.id
+        elif phynd_url and not contact_uuid:
+            logger.debug(
+                "Phynd-CRM activity logging skipped: no contact_id resolved for %s "
+                "(cold outreach or unresolved profile)",
+                recipient,
+            )
+    except Exception:
+        logger.debug("Phynd-CRM activity logging skipped (unavailable)")
 
     send_message = AIMessage(
         content=f"CRM {crm_action} sent to {recipient} successfully.",

@@ -121,6 +121,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
+- **Opt-outs stop marketing email** — `send_marketing_email` asks PhyndCRM before
+  each send and does not send to a person who opted out, withdrew consent or has
+  not confirmed a sign-up, nor when PhyndCRM cannot be asked. An approval does
+  not override it. The unsubscribe link is now signed for its recipient. A CRM
+  task whose email was not sent ends as failed with the reason, instead of
+  reporting it sent and logging it in PhyndCRM.
 - **A change always rebuilds the services that ship it** — the production build
   looked at four of the fourteen Python packages, missed two of the Node ones,
   and ignored `pnpm-lock.yaml` and the other root files of the Node images, so a

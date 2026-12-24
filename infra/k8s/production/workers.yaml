@@ -97,6 +97,14 @@ spec:
                   key: secret-key
             - name: PHYND_CRM_URL
               value: http://phynd-crm-web.phynd-crm.svc.cluster.local
+            # Signs the opt-out links and the opt-out check before each marketing
+            # email (phynd-consent-external-secret.yaml). Without it none is sent.
+            - name: PHYND_CONSENT_EVENTS_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: selva-phynd-consent
+                  key: PHYND_CONSENT_EVENTS_SECRET
+                  optional: true
             - name: RESEND_API_KEY
               valueFrom:
                 secretKeyRef:

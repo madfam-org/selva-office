@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import os
 import re
+from email.utils import parseaddr
 from typing import Any
-from urllib.parse import parse_qs, quote, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import httpx
 
 from ..base import BaseTool, ToolResult
+from ..email_opt_outs import UNSUBSCRIBE_PAGE, marketing_email_refusal, unsubscribe_url
 from ._email_signatures import build_identity
 from ._spf_check import check_alignment
 from .email_tools import _fetch_tenant_identity, _fetch_voice_mode, _resolve_agent_identity
@@ -194,7 +196,7 @@ def _build_madfam_email_html(
       <tr>
         <td style="padding:20px 24px;background-color:#f5f5f5;text-align:center;font-family:Arial,sans-serif">
           <p style="font-size:12px;color:#888888;margin:0">By Innovaciones MADFAM S.A.S. de C.V. · Cuernavaca, Morelos, Mexico · <a href="https://madfam.io" style="color:#888888">madfam.io</a></p>
-          <p style="font-size:11px;color:#aaaaaa;margin:8px 0 0"><a href="https://madfam.io/unsubscribe?email={quote(to_email, safe="@")}" style="color:#aaaaaa">Cancelar suscripción</a></p>
+          <p style="font-size:11px;color:#aaaaaa;margin:8px 0 0"><a href="{unsubscribe_url(to_email)}" style="color:#aaaaaa">Cancelar suscripción</a></p>
         </td>
       </tr>
     </table>
@@ -281,7 +283,9 @@ class SendMarketingEmailTool(BaseTool):
 
         if not to_email or not subject:
             return ToolResult(success=False, error="to_email and subject are required")
-        if not _EMAIL_RE.match(to_email):
+        # One bare address. ``Name<a@b.c>`` would be delivered but would not
+        # match that person's entry in the opt-out list.
+        if not _EMAIL_RE.match(to_email) or parseaddr(to_email)[1] != to_email:
             return ToolResult(success=False, error=f"Invalid email format: {to_email[:20]}...")
         if not org_id:
             return ToolResult(success=False, error="org_id is required for voice-mode gate")
@@ -366,6 +370,12 @@ class SendMarketingEmailTool(BaseTool):
                 error="RESEND_API_KEY not configured. Cannot send marketing email.",
             )
 
+        # -- Opt-out gate: the last check before the email is built and sent.
+        # An approval does not override it.
+        refusal = await marketing_email_refusal(to_email)
+        if refusal:
+            return ToolResult(success=False, error=refusal, data={"opt_out_gate": True})
+
         # Sanitize HTML content before template injection
         body_html = _sanitize_email_html(body_html)
         # Attach the voice-mode signature so the body reflects the chosen
@@ -389,7 +399,8 @@ class SendMarketingEmailTool(BaseTool):
 
         def _add_utm_to_link(match: re.Match) -> str:
             url = match.group(1)
-            if url.startswith("mailto:") or url.startswith("#"):
+            # The opt-out link is not a campaign link: it goes out as signed.
+            if url.startswith(("mailto:", "#", UNSUBSCRIBE_PAGE)):
                 return match.group(0)
             tracked_url = _inject_utm(url, campaign=utm_campaign)
             return f'href="{tracked_url}"'
@@ -408,7 +419,7 @@ class SendMarketingEmailTool(BaseTool):
                     payload["reply_to"] = reply_to
                 # CAN-SPAM / LFPDPPP: List-Unsubscribe header
                 payload["headers"] = {
-                    "List-Unsubscribe": f"<https://madfam.io/unsubscribe?email={quote(to_email, safe='@')}>",  # noqa: E501
+                    "List-Unsubscribe": f"<{unsubscribe_url(to_email)}>",
                 }
 
                 resp = await client.post(

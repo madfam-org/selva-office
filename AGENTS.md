@@ -238,6 +238,13 @@ boundary. Followups tracked in ROADMAP.md.
   consent, sanitization, and identity gates — never call `Resend` directly
   from a tool.
 
+- **Marketing opt-outs** (`selva_tools/email_opt_outs.py`): before each send,
+  `SendMarketingEmailTool` asks PhyndCRM (`POST /api/v1/consent/check`, signed
+  with `PHYND_CONSENT_EVENTS_SECRET`) and refuses when the person opted out,
+  withdrew consent or has not confirmed a sign-up. No answer means no send.
+  People with no consent record may be emailed. The opt-out link is signed for
+  one address and read by madfam-site; both repos test the same known answer.
+
 - **Webhook signature verification (fail-closed)**: `_verify_hmac` returns
   `False` on empty/missing secret. Each handler MUST check the result and
   return `503` when the secret env var is unset and `401` when the

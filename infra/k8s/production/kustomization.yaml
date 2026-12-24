@@ -60,6 +60,7 @@ resources:
 - keda-trigger-auth.yaml
 - selva-secret-writer-sa.yaml
 - phynd-external-secret.yaml
+- phynd-consent-external-secret.yaml
 - provider-grants-external-secret.yaml
 - anthropic-tenant-e6cb-external-secret.yaml
 - network-policies.yaml
