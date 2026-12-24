@@ -42,6 +42,26 @@ describe('/login', () => {
     expect(push).toHaveBeenCalledExactlyOnceWith(target);
   });
 
+  it.each([
+    ['access_denied', /was cancelled/],
+    ['session_refused', /Selva could not open your session/],
+    ['Call%20this%20number', /could not finish the sign-in/],
+    ['constructor', /could not finish the sign-in/],
+  ])('says why a sign-in came back with %s', async (code, message) => {
+    window.history.replaceState({}, '', `/login?sso_error=${code}`);
+    const LoginPage = await loadPage('https://auth.example.com');
+    render(<LoginPage />);
+    expect(screen.getByRole('alert').textContent).toMatch(message);
+    expect(screen.queryByText(/Call this/)).toBeNull();
+  });
+
+  it('shows no notice on a first visit', async () => {
+    window.history.replaceState({}, '', '/login?redirect=/office');
+    const LoginPage = await loadPage('https://auth.example.com');
+    render(<LoginPage />);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('passes the same address to the Janua sign-in', async () => {
     const LoginPage = await loadPage('https://auth.example.com');
     render(<LoginPage />);

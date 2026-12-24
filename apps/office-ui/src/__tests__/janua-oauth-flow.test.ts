@@ -1,6 +1,13 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+
+// The token itself is checked in session-verification.test.ts.
+vi.mock('../lib/verify-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/verify-session')>()),
+  verifySessionToken: async () => ({ status: 'ok', kind: 'user', claims: {}, roles: [] }),
+}));
+
 import { GET as login } from '../app/api/auth/login/route';
 import { GET as callback } from '../app/api/auth/callback/janua/route';
 import {
@@ -48,11 +55,13 @@ beforeEach(() => {
     }),
   );
   vi.stubGlobal('fetch', fetchMock);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('GET /api/auth/login', () => {
@@ -174,6 +183,15 @@ describe('GET /api/auth/callback/janua', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('does not repeat text from the address', async () => {
+    const res = await callback(
+      requestTo('/api/auth/callback/janua?error=server_error&error_description=Call%20this%20number'),
+    );
+    const location = new URL(res.headers.get('location')!);
+    expect(location.searchParams.get('sso_error')).toBe('provider_error');
+    expect(location.search).not.toContain('Call');
+  });
+
   it('sends the user back to /login when the token exchange fails', async () => {
     fetchMock.mockResolvedValueOnce(new Response('nope', { status: 400 }));
     const flow = makeFlow();
@@ -182,7 +200,9 @@ describe('GET /api/auth/callback/janua', () => {
         [OAUTH_FLOW_COOKIE]: encodeFlowState(flow),
       }),
     );
-    expect(new URL(res.headers.get('location')!).pathname).toBe('/login');
+    const location = new URL(res.headers.get('location')!);
+    expect(location.pathname).toBe('/login');
+    expect(location.searchParams.get('sso_error')).toBe('exchange_failed');
     expect(res.headers.get('set-cookie')).not.toMatch(/janua-session=/);
   });
 });

@@ -130,6 +130,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **Signing in to the office** — every real sign-in went back to the login page
+  without a word. The office used an older Janua client and required that client's
+  id as the token's audience, which is not what Janua puts there nor what nexus-api
+  accepts. It now signs in with the registered client, `autoswarm-office`, and
+  checks for the audience nexus-api requires (`selva-office`). The callback checks
+  a token before storing it, the login page says why a sign-in failed, and the
+  reason reaches the server log in production.
 - **The office is live for signed-in people** — the approval queue, the
   operations feed and the shared office asked for a session token that a real
   sign-in keeps from scripts, so they never connected. The browser now asks for a
