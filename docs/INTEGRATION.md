@@ -245,7 +245,18 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
 ### Office UI
 
 Open **Campaigns** from the HUD (left controls) or Dashboard panel. Tabs: Import,
-Campaign Tasks, Scheduled Posts (HITL), Handoff & Feedback.
+Campaign Tasks, Scheduled Posts, Recurring Posts, Handoff & Feedback, Authorize.
+
+- Both post tabs show the text, platform, account and destination before anyone
+  approves. `components/campaigns/post.ts` reads a payload with the rules of the
+  worker's `_build_tool_kwargs`: change both together.
+- `lib/cron.ts` puts a cron expression in words and lists its next runs. It reads
+  expressions with the rules of `selva_workflows.cron`: change both together.
+- Only organization administrators see Approve and Deny. The API decides: the
+  dashboard asks for the list of schedules, and a 403 means "not an
+  administrator".
+- **Authorize** is a different approval: campaign emails from PhyndCRM, for Selva
+  platform administrators.
 
 Implementation: `apps/nexus-api/nexus_api/routers/campaigns.py`,
 `routers/scheduled_actions.py`, `schemas/tulana_campaign.py`,
@@ -255,7 +266,9 @@ Implementation: `apps/nexus-api/nexus_api/routers/campaigns.py`,
 Tests: `apps/nexus-api/tests/test_tulana_campaign_import.py`,
 `test_scheduled_actions_router.py`, `test_schedules_api.py`,
 `test_schedules_worker_postgres.py`, `apps/workers/tests/test_campaign_graph.py`,
-`test_schedule_materializer.py`, `test_social_post_executor.py`.
+`test_schedule_materializer.py`, `test_social_post_executor.py`; in
+`apps/office-ui/src`, `components/__tests__/CampaignDashboard.schedules.test.tsx`,
+`components/__tests__/PostContent.test.tsx`, `lib/__tests__/cron.test.ts`.
 
 Tulana webhook outcomes (pricing apply) use existing `TULANA_API_URL` +
 `tulana_selva_webhook_secret` settings — see `services/pricing_apply.py`.

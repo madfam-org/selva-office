@@ -5,6 +5,8 @@ import { CloseButton } from '@selva/ui';
 import type { TaskBoardItem } from '@selva/shared-types';
 
 import { CampaignAuthorizations } from '@/components/campaigns/CampaignAuthorizations';
+import { RecurringSchedules } from '@/components/campaigns/RecurringSchedules';
+import { isWaiting, ScheduledPosts } from '@/components/campaigns/ScheduledPosts';
 import { TulanaReadinessBadge } from '@/components/campaigns/TulanaReadinessBadge';
 import type {
   SocialPlatform,
@@ -13,6 +15,7 @@ import type {
 import { gameEventBus } from '@/game/PhaserGame';
 import { useCampaigns, parseTulanaImportJson } from '@/hooks/useCampaigns';
 import { useScheduledActions } from '@/hooks/useScheduledActions';
+import { useSchedules } from '@/hooks/useSchedules';
 import { useTaskBoard } from '@/hooks/useTaskBoard';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useToast } from '@/hooks/useToast';
@@ -23,23 +26,16 @@ interface CampaignDashboardProps {
   onClose: () => void;
 }
 
-type TabId = 'import' | 'tasks' | 'scheduled' | 'actions' | 'authorize';
+type TabId = 'import' | 'tasks' | 'scheduled' | 'recurring' | 'actions' | 'authorize';
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'import', label: 'Import' },
   { id: 'tasks', label: 'Campaign Tasks' },
   { id: 'scheduled', label: 'Scheduled Posts' },
+  { id: 'recurring', label: 'Recurring Posts' },
   { id: 'actions', label: 'Handoff & Feedback' },
   { id: 'authorize', label: 'Authorize' },
 ];
-
-function formatWhen(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString();
-  } catch {
-    return iso;
-  }
-}
 
 function campaignTasksFromBoard(board: ReturnType<typeof useTaskBoard>['board']): TaskBoardItem[] {
   if (!board) return [];
@@ -79,14 +75,20 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   } = useCampaigns();
 
   const { board, refresh: refreshBoard } = useTaskBoard();
-  const { actions, loading: actionsLoading, approve, deny, refresh: refreshActions } =
-    useScheduledActions();
+  const {
+    actions,
+    loading: actionsLoading,
+    error: actionsError,
+    decide: decideAction,
+    refresh: refreshActions,
+  } = useScheduledActions();
+  const schedules = useSchedules(open);
 
   const campaignTasks = useMemo(() => campaignTasksFromBoard(board), [board]);
-  const pendingHitl = useMemo(
-    () => actions.filter((a) => a.hitl_status === 'pending' && a.status === 'pending'),
-    [actions],
-  );
+  const waiting: Partial<Record<TabId, number>> = {
+    scheduled: actions.filter(isWaiting).length,
+    recurring: schedules.schedules.filter((s) => s.hitl_status === 'pending').length,
+  };
 
   useEffect(() => {
     if (open) {
@@ -280,19 +282,20 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`whitespace-nowrap px-2 py-1 font-mono text-[8px] uppercase transition-colors ${
+              aria-current={tab === t.id ? 'page' : undefined}
+              className={`min-h-11 whitespace-nowrap px-3 font-mono text-xs transition-colors md:min-h-8 ${
                 tab === t.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-800 text-slate-400 hover:text-white'
+                  ? 'bg-accent text-accent-fg'
+                  : 'bg-slate-800 text-slate-300 hover:text-white'
               }`}
             >
               {t.label}
-              {t.id === 'scheduled' && pendingHitl.length > 0 ? ` (${pendingHitl.length})` : ''}
+              {waiting[t.id] ? ` (${waiting[t.id]})` : ''}
             </button>
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div key={tab} className="flex-1 overflow-y-auto px-4 py-4">
           {campaignError && (
             <p className="mb-3 rounded border border-red-800 bg-red-950/40 px-3 py-2 font-mono text-[9px] text-red-300">
               {campaignError}
@@ -404,73 +407,20 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
           )}
 
           {tab === 'scheduled' && (
-            <div className="space-y-2">
-              {actionsLoading && (
-                <p className="font-mono text-[8px] text-slate-500">Loading scheduled actions…</p>
-              )}
-              {actions.length === 0 && !actionsLoading ? (
-                <p className="font-mono text-[9px] text-slate-500 italic">
-                  No scheduled social posts yet.
-                </p>
-              ) : (
-                actions.map((action) => (
-                  <div
-                    key={action.id}
-                    className="retro-panel p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="font-mono text-[9px] text-slate-200">
-                          {(action.payload.platform as string) ?? action.action_type}
-                        </span>
-                        <span className="font-mono text-[7px] text-slate-500">
-                          {action.status}
-                          {action.hitl_status ? ` · HITL ${action.hitl_status}` : ''}
-                        </span>
-                      </div>
-                      <p className="font-mono text-[8px] text-slate-400">
-                        {formatWhen(action.scheduled_for)}
-                        {action.payload.sku_key ? ` · ${String(action.payload.sku_key)}` : ''}
-                      </p>
-                      {action.last_error && (
-                        <p className="font-mono text-[7px] text-red-400 mt-1">{action.last_error}</p>
-                      )}
-                    </div>
-                    {action.hitl_status === 'pending' && action.status === 'pending' && (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void approve(action.id).then((ok) =>
-                              ok
-                                ? addToast('Post approved for dispatch', 'success')
-                                : addToast('Approve failed', 'error'),
-                            )
-                          }
-                          className="rounded bg-emerald-700 px-3 py-1 font-mono text-[8px] text-white retro-btn"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void deny(action.id).then((ok) =>
-                              ok
-                                ? addToast('Post denied', 'warning')
-                                : addToast('Deny failed', 'error'),
-                            )
-                          }
-                          className="rounded bg-red-800 px-3 py-1 font-mono text-[8px] text-white retro-btn"
-                        >
-                          Deny
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+            <ScheduledPosts
+              actions={actions}
+              loading={actionsLoading}
+              error={actionsError}
+              access={schedules.access}
+              onDecide={decideAction}
+              onRetry={() => {
+                void refreshActions();
+                void schedules.refresh();
+              }}
+            />
           )}
+
+          {tab === 'recurring' && <RecurringSchedules {...schedules} />}
 
           {tab === 'actions' && (
             <div className="grid gap-4 lg:grid-cols-2 max-w-5xl">
