@@ -1,8 +1,9 @@
 """A change rebuilds every service whose image ships it.
 
 ``deploy.yml`` builds only the services whose files changed. A package or file
-missing from a service's rule merges green and never reaches production, so these
-run the workflow's own detection step with a stand-in ``git``.
+missing from a service's rule merges green and never reaches production, and so
+does a change whose deploy was cancelled, so these run the workflow's own
+detection step with a stand-in ``gh`` (and, for the rules, a stand-in ``git``).
 """
 
 from __future__ import annotations
@@ -71,23 +72,73 @@ def _shipped() -> dict[str, set[str]]:
     return shipped
 
 
-def _rebuilt(tmp_path: Path, *changed: str) -> set[str]:
-    """The services the detection step would rebuild for a commit's files."""
+def _detect(cwd: Path, commands: Path) -> set[str]:
+    """The services the detection step would rebuild, run in ``cwd``."""
     step = next(s for s in _JOBS["detect-changes"]["steps"] if s.get("id") == "changes")
-    fake_git = tmp_path / "git"
-    fake_git.write_text("#!/bin/sh\ncat <<'FILES'\n" + "\n".join(changed) + "\nFILES\n")
-    fake_git.chmod(0o755)
-    output = tmp_path / "output"
+    output = commands / "output"
+    output.unlink(missing_ok=True)
     subprocess.run(
         ["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "", step["run"])],
-        cwd=ROOT,
-        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_OUTPUT": str(output)},
+        cwd=cwd,
+        env={
+            "PATH": f"{commands}:/usr/bin:/bin",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_REPOSITORY": "example/repo",
+        },
         check=True,
         timeout=30,
     )
     answers = dict(line.split("=") for line in output.read_text().splitlines())
     assert set(answers) == _SERVICES
     return {service for service, answer in answers.items() if answer == "true"}
+
+
+def _command(folder: Path, name: str, script: str) -> None:
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text(f"#!/bin/sh\n{script}\n")
+    (folder / name).chmod(0o755)
+
+
+def _rebuilt(tmp_path: Path, *changed: str) -> set[str]:
+    """The services rebuilt when these files changed since the last deploy."""
+    files = "\n".join(changed)
+    _command(tmp_path, "gh", "echo deployed")
+    _command(tmp_path, "git", f"[ \"$1\" = log ] || exit 0\ncat <<'FILES'\n{files}\nFILES")
+    return _detect(ROOT, tmp_path)
+
+
+class _History:
+    """A small repository, and what GitHub lists as its finished deploys."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.repo = tmp_path / "repo"
+        self.commands = tmp_path / "commands"
+        self.repo.mkdir()
+        self._git("init", "-q")
+        self.commit("pyproject.toml", (ROOT / "pyproject.toml").read_text())
+
+    def _git(self, *args: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        command = ["git", *identity, "-c", "commit.gpgsign=false", *args]
+        done = subprocess.run(command, cwd=self.repo, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(self, path: str, content: str) -> str:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        self._git("add", path)
+        self._git("commit", "-q", "--no-verify", "-m", path)
+        return self._git("rev-parse", "HEAD")
+
+    def checkout(self, sha: str) -> None:
+        self._git("checkout", "-q", sha)
+
+    def rebuilt(self, *deployed: str) -> set[str]:
+        """The services rebuilt at HEAD, given the finished deploys, newest first."""
+        listed = "\n".join(f"echo {sha}" for sha in deployed)
+        _command(self.commands, "gh", listed or 'echo \'{"message": "error"}\'; exit 1')
+        return _detect(self.repo, self.commands)
 
 
 @pytest.mark.parametrize(("path", "services"), sorted(_shipped().items()))
@@ -101,3 +152,43 @@ def test_a_change_rebuilds_every_service_that_ships_it(
 def test_a_change_no_image_ships_rebuilds_nothing(tmp_path: Path) -> None:
     changed = ("docs/RUNBOOK.md", ".github/workflows/deploy.yml", "tests/unit/test_x.py")
     assert _rebuilt(tmp_path, *changed) == set()
+
+
+def test_a_cancelled_deploys_change_goes_out_with_the_next_one(tmp_path: Path) -> None:
+    history = _History(tmp_path)
+    deployed = history.commit("docs/a.md", "1")
+    history.commit("apps/admin/page.tsx", "cancelled in the queue")
+    history.commit("apps/gateway/index.ts", "1")
+    assert history.rebuilt(deployed) == {"admin", "gateway"}
+
+
+def test_a_change_reverted_after_a_failed_deploy_is_rebuilt(tmp_path: Path) -> None:
+    history = _History(tmp_path)
+    deployed = history.commit("apps/admin/page.tsx", "good")
+    history.commit("apps/admin/page.tsx", "bad, may be live from the run that failed")
+    history.commit("apps/admin/page.tsx", "good")
+    assert history.rebuilt(deployed) == {"admin"}
+
+
+def test_a_deployed_change_is_not_rebuilt(tmp_path: Path) -> None:
+    history = _History(tmp_path)
+    older = history.commit("docs/a.md", "1")
+    deployed = history.commit("apps/admin/page.tsx", "1")
+    assert history.rebuilt(deployed, older) == set()
+    history.commit("docs/a.md", "2")
+    assert history.rebuilt(deployed, older) == set()
+
+
+def test_an_older_commit_run_again_ignores_newer_deploys(tmp_path: Path) -> None:
+    history = _History(tmp_path)
+    older = history.commit("docs/a.md", "1")
+    again = history.commit("apps/admin/page.tsx", "1")
+    newer = history.commit("apps/gateway/index.ts", "1")
+    history.checkout(again)
+    assert history.rebuilt(newer, older) == {"admin"}
+
+
+def test_everything_is_rebuilt_when_the_last_deploy_is_unknown(tmp_path: Path) -> None:
+    history = _History(tmp_path)
+    history.commit("docs/a.md", "1")
+    assert history.rebuilt() == _SERVICES

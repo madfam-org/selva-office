@@ -128,6 +128,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   waited until something else rebuilt the service. The rules now cover them, and
   a test checks the workflow's own step against the Dockerfiles, the uv
   workspace and the `package.json` dependencies.
+- **A cancelled or failed deploy's changes go out with the next one** — each
+  production build compared with the previous commit only, so the changes of a
+  run cancelled in the queue were skipped. It now compares with the last deploy
+  that finished, and builds every service when it cannot find one.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses

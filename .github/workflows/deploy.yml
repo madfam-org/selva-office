@@ -36,6 +36,9 @@ jobs:
   detect-changes:
     name: Detect Changes
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       nexus-api: ${{ steps.changes.outputs.nexus-api }}
       office-ui: ${{ steps.changes.outputs.office-ui }}
@@ -47,12 +50,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Detect changed services
         id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.force_build }}" == "true" ]]; then
+          # Compare with the last deploy that finished, not with the previous commit:
+          # a run cancelled in the queue, or failed halfway, leaves its changes to
+          # the next one. Without that commit there is no safe answer, so build all.
+          base=""
+          while read -r sha; do
+            if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+              base=$sha
+              break
+            fi
+          done < <(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=100" --jq '.workflow_runs[].head_sha')
+          if [[ -z "$base" ]]; then
+            echo "::warning::No finished deploy found in this history; building every service."
+          fi
+
+          if [[ -z "$base" || ( "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.force_build }}" == "true" ) ]]; then
             echo "nexus-api=true" >> "$GITHUB_OUTPUT"
             echo "office-ui=true" >> "$GITHUB_OUTPUT"
             echo "colyseus=true" >> "$GITHUB_OUTPUT"
@@ -63,7 +82,11 @@ jobs:
             exit 0
           fi
 
-          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git diff --name-only HEAD)
+          # Every file touched since then, even if a later commit reverted it: a run
+          # that failed halfway may have deployed the first version.
+          CHANGED=$(git log --first-parent -m --no-renames --name-only --format= "$base..HEAD")
+          echo "Changed since ${base::7}:"
+          echo "$CHANGED"
 
           check_service() {
             local service=$1
