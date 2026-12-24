@@ -6,8 +6,6 @@ Only dispatches if a matching enabled playbook exists for the event.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -28,6 +26,7 @@ from ..attribution import (
 from ..config import get_settings
 from ..database import tenant_session
 from ..models import SwarmTask, SwarmTaskOutbox
+from .gateway import _require_secret, _verify_hmac
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/gateway/phynd-crm", tags=["gateway"])
@@ -39,14 +38,6 @@ EVENT_MAP = {
     "activity.overdue": "crm:support_ticket",
     "opportunity.created": "crm:opportunity_created",
 }
-
-
-def _verify_signature(payload: bytes, signature: str, secret: str) -> bool:
-    """Verify HMAC-SHA256 webhook signature from PhyndCRM."""
-    if not secret:
-        return True  # skip verification if no secret configured
-    expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)
 
 
 def _webhook_secret(settings: Any) -> str:
@@ -85,21 +76,23 @@ async def phynd_crm_webhook(request: Request):
     """Receive webhook events from PhyndCRM and auto-dispatch agent tasks.
 
     Flow:
-    1. Verify HMAC signature
+    1. Verify HMAC signature (503 while PHYND_CRM_WEBHOOK_SECRET is unset)
     2. Map CRM event to internal event key
-    3. Look up matching playbook via /api/v1/playbooks/match
+    3. Look up the matching playbook
     4. If playbook found and enabled → dispatch SwarmTask with playbook_id
     5. If no playbook → acknowledge but don't dispatch
     """
     settings = get_settings()
     body = await request.body()
 
-    # Verify signature
-    signature = request.headers.get("X-PhyndCRM-Signature", "")
+    # A matching event starts an agent task with no approval, in the
+    # organization the payload names. Unset secret means closed, never open.
     webhook_secret = _webhook_secret(settings)
-    if settings.environment == "production" and webhook_secret and not signature:
+    _require_secret("PHYND_CRM_WEBHOOK_SECRET", webhook_secret)
+    signature = request.headers.get("X-PhyndCRM-Signature", "")
+    if not signature:
         raise HTTPException(status_code=401, detail="Missing webhook signature")
-    if webhook_secret and not _verify_signature(body, signature, webhook_secret):
+    if not _verify_hmac(body, signature, webhook_secret):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
     try:

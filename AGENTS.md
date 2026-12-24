@@ -764,7 +764,11 @@ make dev-full    # Installs deps, starts Docker, migrates, seeds, boots all serv
 - **BashTool Sandbox**: Blocks `cd ..` when `allowed_cwd` is set.
 - **Approval Polling Jitter**: `poll_interval * (0.5 + random())` to avoid
   thundering herd.
-- **DLQ Monitoring**: `GET /api/v1/health/dlq-stats` returns depth and recent entries.
+- **DLQ Monitoring**: `GET /api/v1/health/dlq-stats` returns the depth; recent
+  entries (task payloads) need `Authorization: Bearer $WORKER_API_TOKEN`.
+- **Open routes**: every nexus-api route needs a sign-in dependency.
+  `tests/test_open_routes.py` lists the exceptions with the reason, and checks
+  that a webhook with no secret set refuses everyone.
 - **Stale Task Reaper**: `POST /api/v1/swarms/tasks/reap-stale` auto-fails
   queued/pending tasks older than 1 hour.
 - **Inference Retry + Fallback**: `ModelRouter.complete()` retries primary once (1s

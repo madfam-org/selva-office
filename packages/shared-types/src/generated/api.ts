@@ -162,7 +162,10 @@ export interface paths {
         };
         /**
          * Dlq Stats
-         * @description Return dead-letter queue statistics and recent entries.
+         * @description Return how many tasks are in the dead-letter queue.
+         *
+         *     Recent entries hold whole task payloads of any organization, so only a
+         *     caller with the worker token gets them.
          */
         get: operations["dlq_stats_api_v1_health_dlq_stats_get"];
         put?: never;
@@ -1552,7 +1555,11 @@ export interface paths {
         /**
          * Signal Inbound
          * @description Receive inbound Signal messages via signal-cli REST API envelope format.
-         *     Validates source number against the configured whitelist.
+         *
+         *     Requires both ``SIGNAL_WEBHOOK_SECRET`` and ``SIGNAL_ALLOWED_NUMBERS``;
+         *     either one unset means the endpoint is disabled (503), not open. The number
+         *     is only what the caller claims, so the allow-list alone proves nothing: the
+         *     bridge in front of signal-cli must also present the relay secret.
          */
         post: operations["signal_inbound_api_v1_gateway_signal_webhook_post"];
         delete?: never;
@@ -1838,6 +1845,8 @@ export interface paths {
         /**
          * Api Complete
          * @description Direct API completion — fire-and-forget ACP dispatch for Harness API mode.
+         *
+         *     Platform administrators only, like the other routes that start an ACP run.
          */
         post: operations["api_complete_api_v1_gateway_api_complete_post"];
         delete?: never;
@@ -3854,8 +3863,8 @@ export interface paths {
          * Match Playbook
          * @description Find a matching enabled playbook for a trigger event.
          *
-         *     Used by HeartbeatService and webhook handlers to resolve which
-         *     playbook (if any) should gate an auto-dispatched task.
+         *     Shows an administrator which playbook an event would run. Dispatch code
+         *     reads the same store in process and does not call this route.
          */
         get: operations["match_playbook_api_v1_playbooks_match_get"];
         put?: never;
@@ -3908,9 +3917,9 @@ export interface paths {
          * @description Receive webhook events from PhyndCRM and auto-dispatch agent tasks.
          *
          *     Flow:
-         *     1. Verify HMAC signature
+         *     1. Verify HMAC signature (503 while PHYND_CRM_WEBHOOK_SECRET is unset)
          *     2. Map CRM event to internal event key
-         *     3. Look up matching playbook via /api/v1/playbooks/match
+         *     3. Look up the matching playbook
          *     4. If playbook found and enabled → dispatch SwarmTask with playbook_id
          *     5. If no playbook → acknowledge but don't dispatch
          */
@@ -8641,7 +8650,9 @@ export interface operations {
     dlq_stats_api_v1_health_dlq_stats_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                Authorization?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8656,6 +8667,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -508,6 +508,23 @@ jobs:
         env:
           ENVIRONMENT: development
 
+      # Fails when a route is added without a sign-in check, and when a webhook
+      # with no secret set accepts a stranger.
+      - name: Open routes, webhooks and playbook access
+        run: |
+          cd apps/nexus-api
+          uv run pytest \
+            tests/test_open_routes.py \
+            tests/test_playbooks.py \
+            tests/test_crm_webhooks.py \
+            tests/test_attribution.py \
+            tests/test_dlq_stats.py \
+            tests/test_gateway_webhook_fail_closed.py \
+            tests/test_gateway_webhook_remaining_hardened.py \
+            -q
+        env:
+          ENVIRONMENT: development
+
       # /api/v1/evals: owner-only, org-isolated, blind until ruled,
       # append-only rulings. Runs on the suite's in-memory SQLite fixtures;
       # the platform-administrator case also runs against this job's

@@ -14,9 +14,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import pytest
+
+SignEvent = Callable[..., dict[str, Any]]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -44,7 +49,9 @@ def _make_crm_event(event: str, data: dict | None = None) -> dict:
 class TestCRMEventMapping:
     """Verify CRM events are correctly mapped to internal events."""
 
-    async def test_known_event_acknowledged(self, client: httpx.AsyncClient) -> None:
+    async def test_known_event_acknowledged(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         """A known CRM event with no matching playbook returns ok + no_playbook."""
         # Clear playbooks so no match occurs
         with patch(
@@ -54,33 +61,34 @@ class TestCRMEventMapping:
             payload = _make_crm_event("lead.hot", {"contact_name": "Test", "email": "t@t.com"})
             resp = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             assert resp.status_code == 200
             data = resp.json()
             assert data["status"] == "ok"
             assert data.get("no_playbook") is True
 
-    async def test_unknown_event_ignored(self, client: httpx.AsyncClient) -> None:
+    async def test_unknown_event_ignored(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         """An unknown CRM event type is acknowledged but marked as ignored."""
         payload = _make_crm_event("unknown.event", {"foo": "bar"})
         resp = await client.post(
             "/api/v1/gateway/phynd-crm",
-            content=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            **signed_crm_event(payload),
         )
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "ok"
         assert data.get("ignored") is True
 
-    async def test_empty_event_ignored(self, client: httpx.AsyncClient) -> None:
+    async def test_empty_event_ignored(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         payload = {"event": "", "data": {}}
         resp = await client.post(
             "/api/v1/gateway/phynd-crm",
-            content=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            **signed_crm_event(payload),
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -141,15 +149,39 @@ class TestCRMWebhookSignature:
             )
             assert resp.status_code == 200
 
-    async def test_no_secret_configured_skips_verification(self, client: httpx.AsyncClient) -> None:
-        """When no webhook secret is configured, signature check is skipped."""
-        payload = _make_crm_event("unknown.event")
+    async def test_unsigned_event_rejected(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
+        """An event with no signature never reaches the playbook lookup."""
+        resp = await client.post("/api/v1/gateway/phynd-crm", json=_make_crm_event("lead.hot"))
+        assert resp.status_code == 401
+
+    async def test_signature_covers_the_exact_body(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
+        """A signature copied from another event does not open this one."""
+        copied = signed_crm_event(_make_crm_event("unknown.event"))["headers"]
         resp = await client.post(
             "/api/v1/gateway/phynd-crm",
-            content=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            content=json.dumps(_make_crm_event("lead.hot")).encode(),
+            headers=copied,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 401
+
+    @pytest.mark.parametrize("signed", [False, True])
+    async def test_no_secret_configured_refuses_everything(
+        self,
+        client: httpx.AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        signed: bool,
+        signed_crm_event: SignEvent,
+    ) -> None:
+        """Without a secret the route is closed, even to an empty-key signature."""
+        monkeypatch.delenv("PHYND_CRM_WEBHOOK_SECRET")
+        event = _make_crm_event("lead.hot")
+        request = signed_crm_event(event, secret="") if signed else {"json": event}
+        resp = await client.post("/api/v1/gateway/phynd-crm", **request)
+        assert resp.status_code == 503
 
 
 # ---------------------------------------------------------------------------
@@ -160,20 +192,22 @@ class TestCRMWebhookSignature:
 class TestCRMWebhookValidation:
     """Input validation edge cases."""
 
-    async def test_invalid_json_returns_400(self, client: httpx.AsyncClient) -> None:
+    async def test_invalid_json_returns_400(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         resp = await client.post(
             "/api/v1/gateway/phynd-crm",
-            content=b"not valid json{{{",
-            headers={"Content-Type": "application/json"},
+            **signed_crm_event(b"not valid json{{{"),
         )
         assert resp.status_code == 400
 
-    async def test_missing_event_field_ignored(self, client: httpx.AsyncClient) -> None:
+    async def test_missing_event_field_ignored(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         """A payload without an 'event' key is treated as unknown and ignored."""
         resp = await client.post(
             "/api/v1/gateway/phynd-crm",
-            content=json.dumps({"data": {}}).encode(),
-            headers={"Content-Type": "application/json"},
+            **signed_crm_event({"data": {}}),
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -188,7 +222,9 @@ class TestCRMWebhookValidation:
 class TestCRMAutoDispatch:
     """Verify auto-dispatch creates a task when a matching playbook exists."""
 
-    async def test_dispatch_on_matching_playbook(self, client: httpx.AsyncClient) -> None:
+    async def test_dispatch_on_matching_playbook(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         """lead.hot event with a matching 'Lead Response' playbook dispatches a task."""
         mock_playbook = {
             "id": "pb-test-001",
@@ -212,7 +248,7 @@ class TestCRMAutoDispatch:
                 {"pb-test-001": mock_playbook},
             ),
             patch(
-                "selva_redis_pool.get_redis_pool",
+                "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
             ),
         ):
@@ -225,8 +261,7 @@ class TestCRMAutoDispatch:
             )
             resp = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             assert resp.status_code == 200
             data = resp.json()
@@ -241,7 +276,9 @@ class TestCRMAutoDispatch:
             assert call_args[0][0] == "xadd"
             assert call_args[0][1] == "selva:task-stream"
 
-    async def test_dispatch_includes_crm_data_in_task(self, client: httpx.AsyncClient) -> None:
+    async def test_dispatch_includes_crm_data_in_task(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         """The dispatched task message includes CRM event data for the agent."""
         mock_playbook = {
             "id": "pb-test-002",
@@ -271,7 +308,7 @@ class TestCRMAutoDispatch:
                 {"pb-test-002": mock_playbook},
             ),
             patch(
-                "selva_redis_pool.get_redis_pool",
+                "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
             ),
         ):
@@ -285,8 +322,7 @@ class TestCRMAutoDispatch:
             )
             resp = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             assert resp.status_code == 200
 
@@ -296,7 +332,9 @@ class TestCRMAutoDispatch:
             assert msg["playbook_id"] == "pb-test-002"
             assert msg["payload"]["crm_data"]["contact_name"] == "Maria"
 
-    async def test_graph_type_mapping(self, client: httpx.AsyncClient) -> None:
+    async def test_graph_type_mapping(
+        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    ) -> None:
         """Different CRM events map to the correct graph types."""
         mock_playbook = {
             "id": "pb-support-001",
@@ -320,15 +358,14 @@ class TestCRMAutoDispatch:
                 {"pb-support-001": mock_playbook},
             ),
             patch(
-                "selva_redis_pool.get_redis_pool",
+                "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
             ),
         ):
             payload = _make_crm_event("activity.overdue", {"id": "act-1"})
             resp = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                content=json.dumps(payload).encode(),
-                headers={"Content-Type": "application/json"},
+                **signed_crm_event(payload),
             )
             assert resp.status_code == 200
             assert resp.json()["graph_type"] == "support"

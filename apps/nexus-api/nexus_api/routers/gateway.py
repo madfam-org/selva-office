@@ -12,9 +12,10 @@ import urllib.parse
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 
+from ..auth import require_platform_admin
 from ..config import get_settings
 from ..database import tenant_session
 from ..memory_store.db import memory_store
@@ -1054,6 +1055,7 @@ async def whatsapp_webhook_verify(
     Required during webhook registration in Meta Developer Portal.
     """
     settings = get_settings()
+    _require_secret("WHATSAPP_VERIFY_TOKEN", settings.whatsapp_verify_token)
     params = dict(request.query_params)
     mode = params.get("hub.mode")
     token = params.get("hub.verify_token")
@@ -1229,13 +1231,21 @@ async def mattermost_inbound(request: Request) -> dict[str, Any]:
 async def signal_inbound(request: Request) -> dict[str, Any]:
     """
     Receive inbound Signal messages via signal-cli REST API envelope format.
-    Validates source number against the configured whitelist.
+
+    Requires both ``SIGNAL_WEBHOOK_SECRET`` and ``SIGNAL_ALLOWED_NUMBERS``;
+    either one unset means the endpoint is disabled (503), not open. The number
+    is only what the caller claims, so the allow-list alone proves nothing: the
+    bridge in front of signal-cli must also present the relay secret.
     """
     settings = get_settings()
     allowed = {n.strip() for n in settings.signal_allowed_numbers.split(",") if n.strip()}
+    _require_secret("SIGNAL_WEBHOOK_SECRET", settings.signal_webhook_secret)
+    _require_secret("SIGNAL_ALLOWED_NUMBERS", ",".join(allowed))
+    body = await request.body()
+    _verify_signed_relay_request(body, request, settings.signal_webhook_secret)
 
     try:
-        payload = await request.json()
+        payload = json.loads(body)
         envelope = payload.get("envelope", {})
         source = envelope.get("source", "")
         data_message = envelope.get("dataMessage", {})
@@ -1243,7 +1253,7 @@ async def signal_inbound(request: Request) -> dict[str, Any]:
     except Exception:
         return {"status": "ignored"}
 
-    if allowed and source not in allowed:
+    if source not in allowed:
         logger.warning("Gateway (Signal): rejected message from non-whitelisted source %s", source)
         raise HTTPException(status_code=403, detail="Signal source not in allowlist")
 
@@ -1640,10 +1650,14 @@ async def generic_webhook(
 
 
 @router.post("/api/complete")
-async def api_complete(request: Request) -> dict[str, Any]:
-    """Direct API completion — fire-and-forget ACP dispatch for Harness API mode."""
-    if not request.headers.get("Authorization", "").startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Bearer token required")
+async def api_complete(
+    request: Request,
+    _admin: dict[str, Any] = Depends(require_platform_admin),  # noqa: B008
+) -> dict[str, Any]:
+    """Direct API completion — fire-and-forget ACP dispatch for Harness API mode.
+
+    Platform administrators only, like the other routes that start an ACP run.
+    """
     try:
         data = await request.json()
     except Exception as exc:
