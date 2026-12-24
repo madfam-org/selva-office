@@ -95,7 +95,7 @@ images:
 - digest: sha256:7ffb117ea42c593eafa8dc2cadc7adec521a4b5f2bce27a5581680f7701b8d7d
   name: ghcr.io/madfam-org/selva-admin
   newName: ghcr.io/madfam-org/selva-admin
-- digest: sha256:f03136adbb5507a6a60dfd60856c9f150d7543611fcf95f8287fd1c9dd640b29
+- digest: sha256:aeb365a1679104e69708b83a04e7e1c2ce37bda9d0c786def5ca8ad53d0c1bd4
   name: ghcr.io/madfam-org/selva-colyseus
   newName: ghcr.io/madfam-org/selva-colyseus
 - digest: sha256:b4bf4d2c4748e5ccfd4dedccdb5dae7a1fc3a6ef57c30b9e68ebde1d3ce828a4
