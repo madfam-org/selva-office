@@ -78,16 +78,18 @@ jobs:
           }
 
           # The Python images install the whole uv workspace, so a change to any of
-          # its packages rebuilds them. tests/unit/test_deploy_rebuild_rules.py runs
-          # this step and fails when a service misses a package it ships.
+          # its packages rebuilds them. The Node images copy these root files.
+          # tests/unit/test_deploy_rebuild_rules.py runs this step and fails when a
+          # service misses something its image ships.
           python_packages="^($(sed -n '/^\[tool\.uv\.workspace\]/,/^\]/p' pyproject.toml | grep -oE 'packages/[a-z0-9-]+' | paste -sd'|' -))/"
+          node_root='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|turbo\.json)$'
 
           check_service "nexus-api"  "apps/nexus-api/" "$python_packages" "pyproject.toml" "uv.lock" "infra/docker/Dockerfile.nexus-api" "infra/pricing/"
-          check_service "office-ui"  "apps/office-ui/" "packages/(shared-types|ui|config|map-gen|janua-stub)/" "infra/docker/Dockerfile.office-ui"
-          check_service "colyseus"   "apps/colyseus/" "packages/(shared-types|config)/" "infra/docker/Dockerfile.colyseus"
-          check_service "admin"      "apps/admin/" "packages/(shared-types|ui|config|permissions|janua-stub)/" "infra/docker/Dockerfile.admin"
-          check_service "gateway"    "apps/gateway/" "packages/(shared-types|config)/" "infra/docker/Dockerfile.gateway"
-          check_service "workers"    "apps/workers/" "$python_packages" "pyproject.toml" "uv.lock" "infra/docker/Dockerfile.workers" "^data/(credit-investment|factory-lines)/"
+          check_service "office-ui"  "apps/office-ui/" "packages/(shared-types|ui|config|map-gen|janua-stub)/" "$node_root" "infra/docker/Dockerfile.office-ui"
+          check_service "colyseus"   "apps/colyseus/" "packages/(shared-types|config)/" "$node_root" "infra/docker/Dockerfile.colyseus"
+          check_service "admin"      "apps/admin/" "packages/(shared-types|ui|config|permissions|janua-stub)/" "$node_root" "infra/docker/Dockerfile.admin"
+          check_service "gateway"    "apps/gateway/" "packages/(shared-types|config)/" "$node_root" "infra/docker/Dockerfile.gateway"
+          check_service "workers"    "apps/workers/" "$python_packages" "pyproject.toml" "uv.lock" "infra/docker/Dockerfile.workers" "^scripts/vendor-impeccable\.py$" "^data/(credit-investment|factory-lines)/"
           # The inference gateway ships the decoupled nexus_api slice (auth,
           # database, models, USD ledger), so nexus-api changes rebuild it too.
           check_service "inference-gateway" "apps/inference-gateway/" "apps/nexus-api/" "$python_packages" "pyproject.toml" "uv.lock" "infra/docker/Dockerfile.inference-gateway"

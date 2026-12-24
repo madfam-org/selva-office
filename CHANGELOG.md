@@ -121,11 +121,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Fixed
-- **A change to a shared package always rebuilds the services that ship it** —
-  the production build looked at four of the fourteen Python packages, and missed
-  two of the Node ones, so a change to only the agent tools, for example, waited
-  until something else rebuilt the service. The Python services now follow the uv
-  workspace, and a test runs the workflow's own step for every package.
+- **A change always rebuilds the services that ship it** — the production build
+  looked at four of the fourteen Python packages, missed two of the Node ones,
+  and ignored `pnpm-lock.yaml` and the other root files of the Node images, so a
+  change to only the agent tools, or a dependency fix made only in the lockfile,
+  waited until something else rebuilt the service. The rules now cover them, and
+  a test checks the workflow's own step against the Dockerfiles, the uv
+  workspace and the `package.json` dependencies.
 - **Labels on solid accent buttons read in both themes** — `bg-indigo-600
   text-white` in the office UI is the page ink on the green accent, 2.38:1 at
   night and 3.05:1 by day. Those labels now use `text-accent-fg`, and hover uses
