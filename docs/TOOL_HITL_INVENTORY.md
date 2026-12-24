@@ -37,11 +37,11 @@ social-post, outbound-send, infra-mutating and secret-mutating tools.
 
 ## Counts
 
-- Built-in tools enumerated: **277** (plus `cleanup_worktree`, `create_worktree` classified as
+- Built-in tools enumerated: **273** (plus `cleanup_worktree`, `create_worktree` classified as
   worker-local tools).
 - Newly gated (ALLOW before, ASK now): **73**.
 - Side-effecting tools, all ASK now: **113**.
-- Read-only tools explicitly ALLOW: **135**.
+- Read-only tools explicitly ALLOW: **131**.
 - ASK before and after: **50**.
 
 | Side-effect class | Tools |
@@ -53,7 +53,7 @@ social-post, outbound-send, infra-mutating and secret-mutating tools.
 | infra-mutating | 29 |
 | money-moving | 8 |
 | outbound-send | 15 |
-| read-only | 141 |
+| read-only | 137 |
 | secret-or-identity-mutating | 21 |
 | social-post | 5 |
 
@@ -181,10 +181,6 @@ Coupler proxy tool, or a future tool-calling loop).
 | `grafana_dashboard_list` | grafana | platform | read-only | platform-only (audience guard) | api_call / ALLOW | infra_monitor / ALLOW |
 | `grafana_panel_export` | grafana | platform | read-only | platform-only (audience guard) | api_call / ALLOW | infra_monitor / ALLOW |
 | `graphql_query` | http_tools | tenant | read-only | SSRF guard; classifier treats mutations as writes | api_call / ALLOW | api_call / ALLOW |
-| `hitl_get_effective_tier` | hitl_introspection | platform | read-only | platform-only (audience guard) | api_call / ALLOW | api_call / ALLOW |
-| `hitl_get_my_bucket_state` | hitl_introspection | platform | read-only | platform-only (audience guard) | api_call / ALLOW | api_call / ALLOW |
-| `hitl_recent_decisions` | hitl_introspection | platform | read-only | platform-only (audience guard) | api_call / ALLOW | api_call / ALLOW |
-| `hitl_why_asked` | hitl_introspection | platform | read-only | platform-only (audience guard) | api_call / ALLOW | api_call / ALLOW |
 | `http_request` | http_tools | tenant | read-only | SSRF guard; classifier is method-aware | api_call / ALLOW | api_call / ALLOW |
 | `image_analysis` | image_analysis | tenant | read-only | - | api_call / ALLOW | api_call / ALLOW |
 | `impeccable_detect` | impeccable_detect | tenant | read-only | - | api_call / ALLOW | file_read / ALLOW |

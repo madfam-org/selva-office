@@ -114,6 +114,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   post needs an account that belongs to an organization. Migration 0047 gives
   every waiting post an approval state.
 
+### Removed
+- **Four agent tools that could not work** — `hitl_get_my_bucket_state`,
+  `hitl_get_effective_tier`, `hitl_recent_decisions` and `hitl_why_asked` read
+  the approval dashboards, which only platform administrators may open, so every
+  call was refused. No agent or skill used them. The dashboards are unchanged.
+
 ### Fixed
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,

@@ -36,7 +36,7 @@ Selva ships **~268 built-in tools** and **6 ecosystem adapters**. Built-ins cove
 | Platform infra | `cloudflare*`, `k8s_*`, `enclii_infra`, `github_admin.py` | Operator / MADFAM org ops |
 | Outbound gateway | `email_tools.py` (Resend) | Selva messaging product surface |
 | Ingress | `nexus_api/routers/gateway.py` | Channel webhooks, not execute |
-| Meta / HITL | `tool_catalog`, `hitl_introspection`, `factory_manifest` | Selva orchestration |
+| Meta | `tool_catalog`, `factory_manifest` | Selva orchestration |
 | Worker local | `BashTool`, `GitTool` in workers | Workspace execution |
 
 ---
