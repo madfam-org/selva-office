@@ -15,15 +15,14 @@
 #     OR that the K8s Secret is the source of truth (operator decides per env).
 #   - Stripe / Resend / OpenAI / Anthropic API keys. Those rotate via their
 #     respective vendor consoles. Script intentionally narrowly scoped to the
-#     3 Selva-owned secrets that have production validators in
+#     2 Selva-owned secrets that have production validators in
 #     ``apps/nexus-api/nexus_api/config.py``:
-#       - WORKER_API_TOKEN
+#       - WORKER_API_TOKEN (the office room signs in with it too)
 #       - CONSENT_LEDGER_SIGNING_SECRET
-#       - COLYSEUS_SERVICE_TOKEN
 #   - Janua JWT signing keys. Those rotate in the Janua repo via its own
 #     procedure (see Janua docs).
 #
-# Why these 3 specifically:
+# Why these 2 specifically:
 #   Each has a production-environment validator that refuses the dev default.
 #   The validator catches "I forgot to set this" but doesn't catch "I set this
 #   12 months ago and never rotated." This script closes that gap by making
@@ -36,7 +35,6 @@
 #   secret-name: one of:
 #     - worker-api-token       (rotates WORKER_API_TOKEN)
 #     - consent-ledger-signing (rotates CONSENT_LEDGER_SIGNING_SECRET)
-#     - colyseus-service       (rotates COLYSEUS_SERVICE_TOKEN)
 #
 #   --namespace defaults to selva; common alt: selva-staging
 #   --dry-run prints the kubectl commands that would run, without executing them
@@ -69,17 +67,16 @@ readonly K8S_SECRET_NAME="selva-secrets"
 # Map: rotation-target → (env var name, deployments to restart).
 # The deployments list MUST cover every Deployment that env-references the
 # secret. Missing one means a stale pod keeps the old value, which is exactly
-# what rotation is trying to prevent.
+# what rotation is trying to prevent. tests/unit/test_service_secret_manifests.py
+# compares the list with the manifests.
 declare -rA ENV_KEY_FOR_TARGET=(
   [worker-api-token]="WORKER_API_TOKEN"
   [consent-ledger-signing]="CONSENT_LEDGER_SIGNING_SECRET"
-  [colyseus-service]="COLYSEUS_SERVICE_TOKEN"
 )
 
 declare -rA DEPLOYMENTS_FOR_TARGET=(
-  [worker-api-token]="selva-nexus-api selva-workers selva-gateway"
-  [consent-ledger-signing]="selva-nexus-api"
-  [colyseus-service]="selva-colyseus selva-nexus-api"
+  [worker-api-token]="nexus-api inference-gateway workers gateway colyseus"
+  [consent-ledger-signing]="nexus-api inference-gateway workers"
 )
 
 # -----------------------------------------------------------------------------
@@ -101,7 +98,7 @@ mask_value() {
 generate_new_value() {
   # 32 random bytes → 64 hex chars. Suitable for both HMAC use
   # (CONSENT_LEDGER_SIGNING_SECRET) and bearer-token use
-  # (WORKER_API_TOKEN, COLYSEUS_SERVICE_TOKEN). 256 bits of entropy.
+  # (WORKER_API_TOKEN). 256 bits of entropy.
   openssl rand -hex 32
 }
 
@@ -319,7 +316,7 @@ main() {
       --dry-run) dry_run="true"; shift ;;
       --all) rotate_all="true"; shift ;;
       -h|--help) usage ;;
-      worker-api-token|consent-ledger-signing|colyseus-service) target="$1"; shift ;;
+      worker-api-token|consent-ledger-signing) target="$1"; shift ;;
       *) echo "Unknown argument: $1" >&2; usage ;;
     esac
   done

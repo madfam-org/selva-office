@@ -139,6 +139,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **An organization's office shows its own agents** — the office room now signs
+  in to nexus-api with `WORKER_API_TOKEN`, as the gateway does, reads the
+  department list as the page the API sends, and adds the departments an
+  organization made itself to the five every office has. They appear in the
+  lists; the map draws an agent only where it has a zone for the department. The
+  staging room calls the staging API. `COLYSEUS_SERVICE_TOKEN`, which no
+  manifest set, is gone.
+- **Saving office chat is a choice of its own** — `CHAT_HISTORY_ENABLED=true` on
+  the office room; it is off by default and in production.
+- **`rotate-secret.sh` restarts every service that reads the key** — the list
+  used names the Deployments do not have and left some out. A test compares it
+  with the manifests.
 - **API request limit per person** — nexus-api counts `RATE_LIMIT_PER_MINUTE`
   for each signed-in account instead of for the address it comes from, because
   browsers reach the API through the office-ui server. Requests without a valid

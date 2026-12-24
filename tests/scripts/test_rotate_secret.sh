@@ -6,7 +6,7 @@
 #   2. --help works
 #   3. Unknown targets are rejected with a clear error
 #   4. --dry-run actually doesn't shell out to kubectl
-#   5. Secret-name → env-var-name mapping covers all 3 documented secrets
+#   5. Secret-name → env-var-name mapping covers both documented secrets
 #
 # What this DOES NOT test:
 #   - Actual K8s patching (would need a real cluster). Operator validates
@@ -61,10 +61,10 @@ else
   pass "unknown target rejected"
 fi
 
-# 5. All 3 documented secret targets are recognised in --dry-run mode.
+# 5. Both documented secret targets are recognised in --dry-run mode.
 #    --dry-run skips kubectl, so this validates the case-statement covers
 #    each documented target without needing a cluster.
-for target in worker-api-token consent-ledger-signing colyseus-service; do
+for target in worker-api-token consent-ledger-signing; do
   # Don't actually run kubectl-touching commands; we want the script to
   # parse args, look up env var, hit the dry-run early-return. Force
   # PATH to exclude kubectl so any accidental kubectl call would fail
