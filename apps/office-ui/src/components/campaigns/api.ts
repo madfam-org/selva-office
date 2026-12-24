@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { ApiError } from '@/lib/api-error';
 
 import type {
   CampaignSocialScheduleRequest,
@@ -15,15 +16,7 @@ import type {
   TulanaImportResponse,
 } from './types';
 
-/** A refused request. `status` tells "not allowed" (403) from "went wrong". */
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
+export { ApiError };
 
 /** The reason in an error body: text, `{ message }`, or a list of field errors (422). */
 function errorDetail(body: unknown): string | null {

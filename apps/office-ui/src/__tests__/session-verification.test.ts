@@ -33,6 +33,8 @@ import { isPlatformAdminClaims } from '../lib/madfam-admin';
 import { bundlesAccess } from '../app/bundles/access';
 import { GET as proxyGet, POST as proxyPost } from '../app/api/nexus/[...path]/route';
 import { GET as sessionGet } from '../app/api/session/route';
+import { GET as oauthCallback } from '../app/api/auth/callback/janua/route';
+import { OAUTH_FLOW_COOKIE, encodeFlowState } from '../lib/janua-oauth';
 
 const ISSUER = 'https://auth.example.test';
 const CLIENT_ID = 'selva-office-test';
@@ -363,13 +365,43 @@ describe('/api/nexus proxy', () => {
 });
 
 describe('/api/session', () => {
-  it('tells a signed-in person their own id and nothing else', async () => {
+  it('tells a signed-in person their id, whether they are a platform administrator, and nothing else', async () => {
     const res = await sessionGet(
       req('/api/session', { cookie: await token({ claims: { sub: 'user-7', email: 'a@example.test' } }) }),
     );
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.json()).toEqual({ sub: 'user-7' });
+    expect(await res.json()).toEqual({ sub: 'user-7', platform_admin: false });
+  });
+
+  it('names a platform administrator only for is_admin exactly true on a user session', async () => {
+    const answer = async (cookie: string) =>
+      (await (await sessionGet(req('/api/session', { cookie }))).json()).platform_admin;
+
+    expect(await answer(await token({ claims: { is_admin: true } }))).toBe(true);
+
+    // The administrator of a customer's organization carries the bare role name.
+    expect(await answer(await token({ claims: { roles: ['admin'] } }))).toBe(false);
+    expect(await answer(await token({ claims: { is_admin: 'true' } }))).toBe(false);
+    expect(await answer(await guestToken({ is_admin: true }))).toBe(false);
+  });
+
+  it('recognizes an administrator from the cookie a real sign-in leaves', async () => {
+    const flow = { state: 's'.repeat(43), verifier: 'v'.repeat(43), redirect: '/atrium' };
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ access_token: await token({ claims: { is_admin: true } }), expires_in: 3600 }),
+    );
+    const signedIn = await oauthCallback(
+      new NextRequest(
+        new URL(`/api/auth/callback/janua?code=abc&state=${flow.state}`, 'https://app.selva.town'),
+        { headers: { cookie: `${OAUTH_FLOW_COOKIE}=${encodeFlowState(flow)}` } },
+      ),
+    );
+
+    const session = signedIn.cookies.get('janua-session');
+    expect(session?.httpOnly).toBe(true); // so no script can read it
+    const res = await sessionGet(req('/api/session', { cookie: session!.value }));
+    expect(await res.json()).toEqual({ sub: 'user-1', platform_admin: true });
   });
 
   it('answers 401 when the session does not verify', async () => {

@@ -9,7 +9,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-// useIsMadfamAdmin reads getSessionUser, which calls document.cookie.
+// useIsMadfamAdmin asks the server; atrium-admin-links.test.tsx covers it.
 // Default to non-admin in these tests; one test overrides via the hook mock.
 vi.mock('@/hooks/useIsMadfamAdmin', () => ({
   useIsMadfamAdmin: vi.fn(() => false),

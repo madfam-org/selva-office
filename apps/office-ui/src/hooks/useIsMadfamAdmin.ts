@@ -3,41 +3,21 @@
 /**
  * useIsMadfamAdmin — default-deny admin gate for the Atrium.
  *
- * Reads the Janua session cookie (decoded by `getSessionUser`) and
- * returns `true` IFF the claims carry `is_admin: true`.
+ * `true` only once the server has said this person is a MADFAM platform
+ * administrator (`GET /api/session`, read from the verified session token).
+ * While it is being asked, on any error and for guests it is `false`.
  *
- * Any deviation — missing token, malformed token, parse failure,
- * unknown claim shape — resolves to `false`. There is no SSR fallback
- * (the cookie is browser-only); during SSR we return `false` as well.
+ * The session cookie is httpOnly, so nothing here reads `document.cookie`: that
+ * answered "not an admin" to every real sign-in.
  *
  * SECURITY NOTE: this is UI-side gating only. The real authorization
- * boundary is the target service (Janua, Karafiel admin, etc.) which
- * re-validates the JWT on every request. The hook exists so we don't
- * render admin entry points for users who clearly aren't admins, not
- * to enforce authorization.
+ * boundary is the target service (Janua, Karafiel admin, etc.), which checks
+ * the person's role on every request. The hook exists so we don't show admin
+ * entry points to people who clearly aren't admins.
  */
 
-import { useEffect, useState } from 'react';
-import { getSessionUser } from '@/lib/api';
-import { isMadfamAdminClaims } from '@/lib/madfam-admin';
-
-// The predicate lives in a plain module so server code can use it too.
-export { isMadfamAdminClaims };
+import { useSession } from './useSession';
 
 export function useIsMadfamAdmin(): boolean {
-  // SSR-safe: start as false. Even if this flickers for a frame on
-  // hydration, default-deny means we never accidentally show admin
-  // surfaces to a user who turned out not to be an admin.
-  const [isAdmin, setIsAdmin] = useState(false);
-
-  useEffect(() => {
-    try {
-      const user = getSessionUser();
-      setIsAdmin(isMadfamAdminClaims(user));
-    } catch {
-      setIsAdmin(false);
-    }
-  }, []);
-
-  return isAdmin;
+  return useSession()?.platformAdmin === true;
 }

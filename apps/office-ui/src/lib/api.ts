@@ -36,8 +36,10 @@ export async function apiFetch(
 }
 
 /**
- * Parse the JWT session cookie to extract user claims.
- * Returns null if no valid cookie exists.
+ * The claims of a session whose cookie browser code can read: /demo, /guest and
+ * the development sign-in. Returns null for every Janua sign-in, whose cookie is
+ * httpOnly, so never use it to decide what a signed-in person may see: ask the
+ * server (`useSession`, or the API behind the page).
  */
 export function getSessionUser(): {
   sub: string;
@@ -67,14 +69,6 @@ export function getSessionUser(): {
   } catch {
     return null;
   }
-}
-
-/**
- * Check if the current session user has the admin role.
- */
-export function isAdmin(): boolean {
-  const user = getSessionUser();
-  return user?.roles.includes('admin') ?? false;
 }
 
 /**
