@@ -11,7 +11,9 @@ body, audit fields) out; no FastAPI here.
 * A notification or a client response (no ``id``) gets HTTP 202, no body.
 * Batches (JSON arrays) are refused: MCP removed them in 2025-06-18.
 * No ``Mcp-Session-Id`` is issued; every request stands alone.
-* Unknown tool → JSON-RPC ``-32602``; bad arguments or a failing tool → a tool
+* ``tools/list`` shows the tools the token's scopes open. Calling one it does not
+  open answers a tool result ``missing_scope: <scope>`` with ``isError: true``.
+* Unknown tool (or one switched off) → JSON-RPC ``-32602``; bad arguments or a failing tool → a tool
   result with ``isError: true`` (the model can read and correct it).
 """
 
@@ -53,7 +55,8 @@ class Exchange:
     body: dict[str, Any] | None
     method: str = ""
     tool: str = ""
-    #: ok | tool_error | invalid_arguments | unknown_tool | internal_error (tools/call only)
+    #: ok | tool_error | invalid_arguments | unknown_tool | missing_scope | internal_error
+    #: (tools/call only)
     outcome: str = ""
     args_sha256: str = ""
 
@@ -87,7 +90,7 @@ def _tool_failure(code: str, message: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": f"{code}: {message}"}], "isError": True}
 
 
-def _initialize(request_id: Any, params: Any) -> Exchange:
+def _initialize(request_id: Any, params: Any, tools: dict[str, ToolSpec]) -> Exchange:
     asked = params.get("protocolVersion") if isinstance(params, dict) else None
     version = asked if asked in SUPPORTED_VERSIONS else LATEST_VERSION
     return _result(
@@ -96,7 +99,8 @@ def _initialize(request_id: Any, params: Any) -> Exchange:
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": SERVER_INFO,
-            "instructions": INSTRUCTIONS,
+            # A tool that is switched off is not spoken of either.
+            "instructions": " ".join([INSTRUCTIONS, *(t.note for t in tools.values() if t.note)]),
         },
         method="initialize",
     )
@@ -120,6 +124,9 @@ async def _call_tool(
             outcome="unknown_tool",
             **audit,
         )
+    if spec.scope not in context.scopes:
+        failure = _tool_failure("missing_scope", spec.scope)
+        return _result(request_id, failure, outcome="missing_scope", **audit)
     problems = validate_arguments(spec.input_schema, arguments)
     if problems:
         failure = _tool_failure("invalid_arguments", "; ".join(problems))
@@ -159,11 +166,11 @@ async def handle(raw: bytes, context: ToolContext, tools: dict[str, ToolSpec]) -
         return _error(request_id, INVALID_REQUEST, "method is required", status=400)
     params = message.get("params") or {}
     if method == "initialize":
-        return _initialize(request_id, params)
+        return _initialize(request_id, params, tools)
     if method == "ping":
         return _result(request_id, {}, method=method)
     if method == "tools/list":
-        listing = [spec.listing() for spec in tools.values()]
+        listing = [spec.listing() for spec in tools.values() if spec.scope in context.scopes]
         return _result(request_id, {"tools": listing}, method=method)
     if method == "tools/call":
         return await _call_tool(request_id, params, context, tools)

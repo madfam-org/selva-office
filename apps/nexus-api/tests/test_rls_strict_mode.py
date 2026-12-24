@@ -46,7 +46,8 @@ from sqlalchemy.pool import NullPool
 from nexus_api import database
 from nexus_api.database import admin_session, get_db, tenant_session
 from nexus_api.main import app as fastapi_app
-from nexus_api.models import SwarmTask
+from nexus_api.models import Agent, SwarmTask
+from nexus_api.services.fleet_census import build_fleet_census
 
 
 @pytest.fixture
@@ -398,3 +399,20 @@ class TestStrictModeBehaviourPostgres:
             async with tenant_session(task.org_id) as db:
                 saved = sa.select(SwarmTask.status).where(SwarmTask.id == task.id)
                 assert await db.scalar(saved) == "failed"
+
+    async def test_fleet_census_counts_only_the_operators_agents(
+        self, strict_pg: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Its two identifiers are each read in their own session; a third is not."""
+        platform, janua, other = (f"org-{uuid.uuid4().hex[:8]}" for _ in range(3))
+        monkeypatch.setenv("PLATFORM_ORG_ID", platform)
+        for org_id, status in ((platform, "idle"), (janua, "paused"), (other, "working")):
+            async with tenant_session(org_id) as db:
+                db.add(Agent(name="synthetic", org_id=org_id, status=status))
+
+        census = await build_fleet_census(janua_org_id=janua)
+
+        assert census.agents_total == 2
+        counted = {k: n for k, n in census.agents_by_state.model_dump().items() if n}
+        assert counted == {"idle": 1, "paused": 1}
+        assert census.agents_last_changed_on is not None

@@ -51,6 +51,7 @@ Compact LLM context index for this repository.
 
 - `POST /mcp` on `api.selva.town` (nexus-api), held until `SELVA_MCP_ENABLED` and one `SELVA_MCP_READ_CLIENT` binding. Janua machine tokens, scope `selva-cogs:read`.
 - Tool `inference_usage(org, month)` = `GET /api/v1/billing/inference-usage`: tokens by model and caller class, `list_price_estimate_usd` (an estimate, not cash or COGS), funding unattributed.
+- Tool `fleet_census()`: counts of the platform operator's own agents (by state) and loaded skills (by tier, by audience), never a name. Off until `SELVA_MCP_FLEET_CENSUS_ORG` names the reader's organization; scope `selva:fleet-read`.
 - Contract and drift guard: `apps/nexus-api/nexus_api/mcp/coverage.py`. Details: `AGENTS.md` → «Native COGS MCP».
 
 ## Production operations

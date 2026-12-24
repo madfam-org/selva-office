@@ -2,8 +2,9 @@
 
 Walks the live FastAPI app: every route under the guarded prefixes must be
 COVERED by a tool or EXEMPTED with a reason, every entry must name a live
-route, and every covered route's response model must be the tool's
-``outputSchema`` (the tool and the HTTP read cannot drift).
+route, and the inference-usage route's response model must be the tool's
+``outputSchema`` (the tool and the HTTP read cannot drift). ``fleet_census``
+has its own closed shape: it counts two lists and never returns their rows.
 """
 
 from __future__ import annotations

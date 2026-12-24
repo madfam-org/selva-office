@@ -16,10 +16,11 @@ from typing import Any
 
 @dataclass(frozen=True)
 class ToolContext:
-    """Who is calling: the org and the machine client from the verified token, never arguments."""
+    """Who is calling: org, machine client and scopes from the verified token, never arguments."""
 
     org_id: str
     client_id: str
+    scopes: frozenset[str] = frozenset()
 
 
 class ToolError(Exception):
@@ -43,7 +44,11 @@ class ToolSpec:
     description: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
+    #: The Janua machine scope that opens this tool, and no other tool's.
+    scope: str
     handler: ToolHandler = field(compare=False)
+    #: What ``initialize`` adds to the server's instructions while this tool is switched on.
+    note: str = ""
 
     def listing(self) -> dict[str, Any]:
         return {
