@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { OfficeExperience } from '@/components/OfficeExperience';
 import { PreJoinScreen, shouldSkipPreJoin } from '@/components/PreJoinScreen';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { isDemo } from '@/lib/api';
 
 function generateDemoJWT(name: string): string {
   const header = btoa(JSON.stringify({ alg: 'none', typ: 'JWT' }));
@@ -24,12 +25,19 @@ export default function DemoPage() {
   const [entered, setEntered] = useState(false);
   const [preJoinDone, setPreJoinDone] = useState(false);
   const [name, setName] = useState('');
+  const [signedIn, setSignedIn] = useState(false);
 
   const enterDemo = useCallback(() => {
     // Clear any existing session to avoid conflicts
     document.cookie = 'janua-session=; path=/; max-age=0';
     const jwt = generateDemoJWT(name);
     document.cookie = `janua-session=${jwt}; path=/; max-age=3600; SameSite=Lax`;
+    if (!isDemo()) {
+      // A script cannot replace the cookie of a Janua sign-in. Going on would
+      // open this person's real office under the name of a demo.
+      setSignedIn(true);
+      return;
+    }
     setPreJoinDone(shouldSkipPreJoin());
     setEntered(true);
   }, [name]);
@@ -60,6 +68,26 @@ export default function DemoPage() {
 
   if (entered) {
     return <OfficeExperience mode="demo" />;
+  }
+
+  if (signedIn) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-surface scanline-overlay">
+        <div className="retro-panel w-full max-w-sm rounded p-8 text-center">
+          <h1 className="pixel-text mb-2 text-lg text-accent">You&apos;re signed in</h1>
+          <p className="mb-6 text-sm text-ink-muted">
+            The demo runs without an account. To try it, open this page in a
+            private window.
+          </p>
+          <a
+            href="/office"
+            className="retro-btn block w-full rounded bg-accent px-4 py-2 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-hover"
+          >
+            Open your office
+          </a>
+        </div>
+      </div>
+    );
   }
 
   return (

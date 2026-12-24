@@ -67,6 +67,9 @@ const mxn = (pesos: number) =>
 
 const fetchMock = vi.fn();
 
+// The plans ask the server who is here: nobody, unless a test says otherwise.
+const sessionMock = vi.fn(() => json({ authenticated: false }, 401));
+
 describe('selva catalog helpers', () => {
   it('applies the IVA ceil rule on whole pesos, as Dhanam does', () => {
     // net 999.00 × 1.16 = 1158.84 → 1159 (rounded UP, never to nearest)
@@ -100,7 +103,9 @@ describe('PricingPage', () => {
     apiFetchMock.mockReset();
     addToastMock.mockReset();
     fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', async (...args: unknown[]) =>
+      args[0] === '/api/session' ? sessionMock() : fetchMock(...args),
+    );
   });
 
   afterEach(() => {
@@ -165,7 +170,7 @@ describe('PricingPage', () => {
     apiFetchMock.mockResolvedValueOnce(json({ detail: 'Not authenticated' }, 401));
     render(await PricingPage());
 
-    expect(screen.getByRole('link', { name: /sign in/i })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: /sign in/i })).toHaveAttribute(
       'href',
       '/login?redirect=/pricing',
     );

@@ -3903,6 +3903,29 @@ export interface paths {
         patch: operations["update_playbook_api_v1_playbooks__playbook_id__patch"];
         trace?: never;
     };
+    "/api/v1/realtime/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Realtime Ticket
+         * @description Issue a single-use ticket for one live connection of the caller.
+         *
+         *     The ticket carries the caller's verified identity, so the connection sees the
+         *     caller's own organization and nothing else.
+         */
+        post: operations["create_realtime_ticket_api_v1_realtime_tickets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/gateway/phynd-crm": {
         parameters: {
             query?: never;
@@ -7010,6 +7033,27 @@ export interface components {
             rating: number;
             /** Review */
             review?: string | null;
+        };
+        /**
+         * RealtimeTicketRequest
+         * @description The connection the ticket is for.
+         */
+        RealtimeTicketRequest: {
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "approvals" | "events" | "office";
+        };
+        /**
+         * RealtimeTicketResponse
+         * @description A ticket for one connection.
+         */
+        RealtimeTicketResponse: {
+            /** Ticket */
+            ticket: string;
+            /** Expires In */
+            expires_in: number;
         };
         /**
          * RecordDecisionRequest
@@ -14316,6 +14360,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlaybookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_realtime_ticket_api_v1_realtime_tickets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RealtimeTicketRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RealtimeTicketResponse"];
                 };
             };
             /** @description Validation Error */

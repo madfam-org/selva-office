@@ -94,3 +94,8 @@ export type WireMetricsDashboard = Omit<
   cost_breakdown: MetricsCostBreakdownRow[];
   recent_errors: MetricsRecentError[];
 };
+
+/** Ask for a single-use ticket that opens one live connection. */
+export type WireRealtimeTicketRequest = components['schemas']['RealtimeTicketRequest'];
+
+export type WireRealtimeTicketResponse = components['schemas']['RealtimeTicketResponse'];

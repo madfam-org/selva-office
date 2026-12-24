@@ -143,7 +143,8 @@ Each approval request stored in the database contains:
 ## WebSocket Message Types
 
 The Office UI subscribes to approval events via WebSocket at
-`ws://localhost:4300/api/v1/approvals/ws`.
+`ws://localhost:4300/api/v1/approvals/ws?ticket=<ticket>`, with a single-use ticket
+from `POST /api/v1/realtime/tickets`. A guest passes `?token=<jwt>` instead.
 
 ### Approval Request (server to client)
 

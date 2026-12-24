@@ -130,6 +130,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **The office is live for signed-in people** — the approval queue, the
+  operations feed and the shared office asked for a session token that a real
+  sign-in keeps from scripts, so they never connected. The browser now asks for a
+  ticket (`POST /api/v1/realtime/tickets`) that opens one connection, once, within
+  30 seconds, and takes a new one to reconnect. The session cookie stays
+  unreadable. Guests, the demo and workers connect as before. Colyseus must use
+  the same Redis database as nexus-api; `COLYSEUS_TENANT_ORG_ID` is no longer read.
+- **One office per organization** — who is joining decides the room, its agents
+  and the name others see. Closing one office no longer ends agent updates in the
+  others.
+- **People see their own name in the office**, from Janua, instead of
+  "Tactician", and the pricing page no longer asks someone signed in to sign in.
+- **The demo stays a demo** — someone signed in who opens `/demo` is told so and
+  offered their own office. A script cannot replace their session, so the demo
+  would have opened their real office under its own name.
 - **Administrators see the admin controls** — the Atrium launchpad and
   dock looked for the administrator flag in a cookie that a real sign-in keeps
   from scripts, so no signed-in administrator ever saw a link to an admin

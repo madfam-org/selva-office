@@ -220,10 +220,20 @@ boundary. Followups tracked in ROADMAP.md.
     `org_id` from `Depends(get_current_user)` or `Depends(get_tenant)` and
     MUST reject any `org_id` supplied in the request body. Read endpoints
     scope queries by the JWT-derived `org_id`.
-  - WebSocket endpoints accept `?token=<jwt>` as a query param (browsers
-    cannot set custom headers on `WebSocket` upgrade). Workers connect with
+  - WebSocket endpoints take their credential as a query param (browsers
+    cannot set custom headers on `WebSocket` upgrade). A signed-in person's
+    browser sends `?ticket=`, never the session token: see **Realtime tickets**
+    below. Guests send `?token=<jwt>`. Workers connect with
     both `?token=<worker-jwt>` and `?org_id=<uuid>` because the
     `X-Selva-Tenant-Org` header is stripped during the WS handshake.
+  - **Realtime tickets** (`nexus_api/realtime_tickets.py`,
+    `POST /api/v1/realtime/tickets`): how a browser whose session is an httpOnly
+    cookie opens a live connection. It asks through the REST proxy for a ticket
+    for one channel (`approvals`, `events` or `office`) and presents it on
+    connecting. A ticket opens one connection, once, within 30 seconds, for the
+    identity the API verified. Redis holds it under a hash; Colyseus redeems
+    `office` tickets itself, so it must use the same Redis database as nexus-api.
+    Do not make the session cookie readable or hand its token to a script.
 
 - **Outbound email lockdown**: `SendEmailTool` and `SendMarketingEmailTool`
   no longer accept `user_email`, `user_name`, or `agent_slug` from the LLM.
@@ -1707,7 +1717,8 @@ skill composes these four tools into a pre-submission gate.
   stalled messages on startup via XAUTOCLAIM.
 - **Redis pool**: `packages/redis-pool/` provides a singleton `RedisPool` with circuit
   breaker and exponential backoff. All Python services use `get_redis_pool()` instead
-  of one-off `aioredis.from_url()` calls. Colyseus uses `redis-client.ts` singleton.
+  of one-off `aioredis.from_url()` calls. Colyseus uses `redis-client.ts`: one shared
+  connection for commands and one for subscriptions, which no room may close.
 - **Observability**: `packages/observability/` provides shared `configure_logging()`,
   `bind_task_context()`, `init_sentry()` for Python. TypeScript uses pino via
   `packages/config/logging.ts`. All services emit structured JSON logs with
@@ -1781,8 +1792,13 @@ skill composes these four tools into a pre-submission gate.
   Validates URL formats, warns on insecure defaults in non-dev environments.
 - **OpenTelemetry**: Optional tracing via `OTEL_EXPORTER_OTLP_ENDPOINT` env var.
   No-op when unset. W3C Trace Context propagation. Redis pool OTel spans.
-- **Colyseus auth**: `onAuth` verifies JWT via `jose` + Janua JWKS.
-  `filterBy(["orgId"])` for room-per-org isolation. Dev bypass preserved.
+- **Colyseus auth**: the static `OfficeRoom.onAuth` runs before a room is chosen.
+  It redeems the ticket of a signed-in person, or verifies the token of a guest
+  (`jose` + Janua JWKS) or the demo, and sets the `orgId` that
+  `filterBy(["orgId"])` uses, so there is one room per organization; people whose
+  session names no organization get a room each. `onJoin` checks it again.
+  Nothing a client sends chooses the organization, or a signed-in person's name.
+  Dev bypass preserved.
 - **Playwright E2E**: `tests/e2e/` with login, dispatch, and approval specs.
   Run with `make test-e2e` (requires `npx playwright install chromium`).
 - Worker graph nodes (`plan`, `implement`, `review`) use `call_llm()` from

@@ -508,6 +508,15 @@ jobs:
         env:
           ENVIRONMENT: development
 
+      # Tickets for live connections: single use, one channel, short life, and
+      # the holder's own organization on both WebSockets.
+      - name: Realtime tickets (approvals and events sockets)
+        run: |
+          cd apps/nexus-api
+          uv run pytest tests/test_realtime_tickets.py -q
+        env:
+          ENVIRONMENT: development
+
       # Fails when a route is added without a sign-in check, and when a webhook
       # with no secret set accepts a stranger.
       - name: Open routes, webhooks and playbook access

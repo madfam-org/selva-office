@@ -1,14 +1,14 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import type {
   ActionCategory,
   ApprovalRequest,
   WireApprovalAction,
   WireApprovalRequest,
 } from '@selva/shared-types';
-import { apiFetch, getSessionToken, isDemo } from '@/lib/api';
-import { MAX_RECONNECT_DELAY_MS } from '@/lib/constants';
+import { useLiveSocket } from '@/hooks/useLiveSocket';
+import { apiFetch, isDemo } from '@/lib/api';
 
 // ---------------------------------------------------------------------------
 // Wire → domain conversion
@@ -57,17 +57,6 @@ function resolveWsBaseUrl(): string {
 }
 const WS_BASE_URL = resolveWsBaseUrl();
 
-/** Build a per-connection WS URL with the JWT in `?token=`.
- * Per the v2.2.x security pass, /api/v1/approvals/ws requires JWT auth via
- * query param (browsers can't set custom headers on WS upgrade). Returns
- * null when no session token is available — caller skips the connection. */
-function buildWsUrl(): string | null {
-  const token = getSessionToken();
-  if (!token) return null;
-  const sep = WS_BASE_URL.includes('?') ? '&' : '?';
-  return `${WS_BASE_URL}${sep}token=${encodeURIComponent(token)}`;
-}
-
 interface ApprovalsState {
   pendingApprovals: ApprovalRequest[];
   approve: (requestId: string, feedback?: string) => Promise<boolean>;
@@ -88,112 +77,47 @@ interface WSMessage {
 export function useApprovals(): ApprovalsState {
   const demo = isDemo();
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
-  const [connected, setConnected] = useState(demo);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectAttempts = useRef(0);
-  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const connect = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) return;
+  const live = useLiveSocket('approvals', WS_BASE_URL, {
+    enabled: !demo,
+    onMessage: (data, send) => {
+      const message = data as WSMessage;
 
-    const wsUrl = buildWsUrl();
-    if (!wsUrl) {
-      // No session token — likely unauthenticated; skip connection.
-      // (Demo mode is already short-circuited above by the caller.)
-      return;
-    }
-
-    try {
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setConnected(true);
-        reconnectAttempts.current = 0;
-      };
-
-      ws.onmessage = (event: MessageEvent) => {
-        try {
-          const message: WSMessage = JSON.parse(event.data as string);
-
-          switch (message.type) {
-            case 'approval_request': {
-              const request = approvalRequestFromWire(
-                message.payload as WireApprovalRequest,
-              );
-              setPendingApprovals((prev) => {
-                // Avoid duplicates
-                if (prev.some((a) => a.id === request.id)) return prev;
-                return [...prev, request];
-              });
-              break;
-            }
-
-            case 'approval_resolved': {
-              // Server broadcasts the same `ApprovalRequestResponse` shape
-              // (the now-resolved record). Filter by `id`, not the legacy
-              // camelCase `requestId` field that never existed on the wire.
-              const resolved = message.payload as WireApprovalRequest;
-              setPendingApprovals((prev) =>
-                prev.filter((a) => a.id !== resolved.id),
-              );
-              break;
-            }
-
-            case 'approval_batch': {
-              const wireBatch = message.payload as WireApprovalRequest[];
-              setPendingApprovals(wireBatch.map(approvalRequestFromWire));
-              break;
-            }
-
-            case 'ping': {
-              // Respond to keep-alive
-              ws.send(JSON.stringify({ type: 'pong' }));
-              break;
-            }
-          }
-        } catch {
-          // Ignore malformed messages
+      switch (message.type) {
+        case 'approval_request': {
+          const request = approvalRequestFromWire(message.payload as WireApprovalRequest);
+          setPendingApprovals((prev) => {
+            // Avoid duplicates
+            if (prev.some((a) => a.id === request.id)) return prev;
+            return [...prev, request];
+          });
+          break;
         }
-      };
 
-      ws.onclose = (event: CloseEvent) => {
-        setConnected(false);
-        wsRef.current = null;
-
-        if (event.code !== 1000) {
-          reconnectAttempts.current++;
-          const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)) + Math.random() * 1000;
-          reconnectTimer.current = setTimeout(connect, delay);
+        case 'approval_resolved': {
+          // Server broadcasts the same `ApprovalRequestResponse` shape
+          // (the now-resolved record). Filter by `id`, not the legacy
+          // camelCase `requestId` field that never existed on the wire.
+          const resolved = message.payload as WireApprovalRequest;
+          setPendingApprovals((prev) => prev.filter((a) => a.id !== resolved.id));
+          break;
         }
-      };
 
-      ws.onerror = () => {
-        // onclose will fire after onerror, so reconnection is handled there
-        setConnected(false);
-      };
-    } catch {
-      setConnected(false);
-      reconnectAttempts.current++;
-      const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)) + Math.random() * 1000;
-      reconnectTimer.current = setTimeout(connect, delay);
-    }
-  }, []);
+        case 'approval_batch': {
+          const wireBatch = message.payload as WireApprovalRequest[];
+          setPendingApprovals(wireBatch.map(approvalRequestFromWire));
+          break;
+        }
 
-  useEffect(() => {
-    if (demo) return; // Skip WebSocket in demo mode
-    connect();
-
-    return () => {
-      if (reconnectTimer.current) {
-        clearTimeout(reconnectTimer.current);
+        case 'ping': {
+          // Respond to keep-alive
+          send({ type: 'pong' });
+          break;
+        }
       }
-      if (wsRef.current) {
-        wsRef.current.close(1000, 'Component unmounted');
-        wsRef.current = null;
-      }
-    };
-  }, [connect]);
+    },
+  });
+  const connected = demo || live;
 
   const sendDecision = useCallback(
     async (requestId: string, decision: 'approve' | 'deny', feedback?: string): Promise<boolean> => {

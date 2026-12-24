@@ -12,8 +12,8 @@ import { NEXUS_PROXY_PREFIX } from './nexus-proxy';
 /**
  * The session token, when it is in a JS-readable cookie: the /guest and /demo
  * flows set it client-side. Returns null for httpOnly Janua sign-in sessions.
- * Used for the WebSocket and Colyseus handshakes, which cannot go through the
- * REST proxy.
+ * Live connections cannot go through the REST proxy: with a readable token they
+ * present it, otherwise a ticket (lib/realtime-ticket.ts).
  */
 export function getSessionToken(): string | null {
   if (typeof document === 'undefined') return null;

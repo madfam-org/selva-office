@@ -10,25 +10,31 @@ export interface Session {
 }
 
 /**
- * The signed-in person, from `GET /api/session`. Null while the answer is on
- * its way, and for good when there is none: callers treat null as "no".
+ * The signed-in person, from `GET /api/session`. Null when the server says nobody
+ * is, undefined while the answer is on its way or could not be had. Neither one
+ * shows anything that needs a role.
  */
-export function useSession(): Session | null {
-  const [session, setSession] = useState<Session | null>(null);
+export function useSession(): Session | null | undefined {
+  const [session, setSession] = useState<Session | null>();
 
   useEffect(() => {
     let live = true;
     fetch('/api/session', { credentials: 'same-origin' })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { sub?: unknown; platform_admin?: unknown } | null) => {
-        if (!live || !body) return;
+      .then(async (response) => {
+        if (response.status === 401) {
+          if (live) setSession(null);
+          return;
+        }
+        if (!response.ok) return;
+        const body = (await response.json()) as { sub?: unknown; platform_admin?: unknown };
+        if (!live) return;
         setSession({
           subject: typeof body.sub === 'string' ? body.sub : null,
           platformAdmin: body.platform_admin === true,
         });
       })
       .catch(() => {
-        // Unknown stays null.
+        // Unknown stays undefined.
       });
     return () => {
       live = false;

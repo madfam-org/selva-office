@@ -11,6 +11,7 @@ import type {
 } from '@selva/shared-types';
 import { MAX_RECONNECT_DELAY_MS } from '@/lib/constants';
 import { getSessionToken } from '@/lib/api';
+import { requestRealtimeTicket } from '@/lib/realtime-ticket';
 
 const COLYSEUS_URL = process.env.NEXT_PUBLIC_COLYSEUS_URL ?? 'ws://localhost:4303';
 const ROOM_NAME = 'office';
@@ -192,7 +193,14 @@ export function useColyseus(options?: string | ColyseusOptions): ColyseusState {
     roomRef.current?.send('unlock_bubble', {});
   }, []);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (signal: AbortSignal) => {
+    const retry = () => {
+      if (signal.aborted) return;
+      reconnectAttempts.current++;
+      const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)) + Math.random() * 1000;
+      reconnectTimer.current = setTimeout(() => connect(signal), delay);
+    };
+
     try {
       // @colyseus/sdk replaces colyseus.js, which froze at 0.16.22 and cannot
       // join a 0.17+ server (it reads `response.room.name`, a field the
@@ -203,14 +211,24 @@ export function useColyseus(options?: string | ColyseusOptions): ColyseusState {
       // 0.18.x at the same time: the versions are protocol-locked.
       const { Client } = await import('@colyseus/sdk');
       const client = new Client(COLYSEUS_URL);
-      // The room's onAuth requires the session JWT (janua-session cookie —
-      // signed for live sessions, unsigned org_id=demo-public for the demo).
-      // Joining without it fails closed, and filterBy(orgId) can't segregate
-      // tenants into per-org rooms.
+      // The room's onAuth takes a single-use ticket from a signed-in person, or
+      // the token a guest or the demo holds in a readable cookie. It decides
+      // from that alone which organization's office this is, and the name.
+      const token = getSessionToken();
+      const ticket = token ? null : await requestRealtimeTicket('office');
+      if (signal.aborted) return;
+      if (!token && !ticket) {
+        setError('Your session ended. Sign in again to enter the office.');
+        return;
+      }
       const room = await client.joinOrCreate(ROOM_NAME, {
         name: playerNameRef.current ?? 'Player',
-        token: getSessionToken() ?? undefined,
+        ...(token ? { token } : { ticket }),
       });
+      if (signal.aborted) {
+        void room.leave();
+        return;
+      }
 
       roomRef.current = room as unknown as RoomLike;
       setConnected(true);
@@ -282,31 +300,27 @@ export function useColyseus(options?: string | ColyseusOptions): ColyseusState {
         roomRef.current = null;
         setSessionId(null);
 
-        if (code !== 1000) {
-          reconnectAttempts.current++;
-          const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)) + Math.random() * 1000;
-          reconnectTimer.current = setTimeout(connect, delay);
-        }
+        if (code !== 1000) retry();
       });
 
       room.onError((code: number, message?: string) => {
         setError(`Colyseus error ${code}: ${message ?? 'Unknown error'}`);
       });
     } catch (err) {
+      if (signal.aborted) return;
       const message = err instanceof Error ? err.message : 'Connection failed';
       setError(message);
       setConnected(false);
-
-      reconnectAttempts.current++;
-      const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * Math.pow(2, reconnectAttempts.current)) + Math.random() * 1000;
-      reconnectTimer.current = setTimeout(connect, delay);
+      retry();
     }
   }, []);
 
   useEffect(() => {
-    connect();
+    const controller = new AbortController();
+    void connect(controller.signal);
 
     return () => {
+      controller.abort();
       if (reconnectTimer.current) {
         clearTimeout(reconnectTimer.current);
       }

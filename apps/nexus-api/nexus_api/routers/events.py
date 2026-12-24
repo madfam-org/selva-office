@@ -16,6 +16,7 @@ from ..auth import get_current_user, verify_jwt
 from ..config import get_settings
 from ..database import get_db, tenant_session
 from ..models import TaskEvent
+from ..realtime_tickets import redeem_ticket
 from ..tenant import TenantContext, get_tenant
 from ..ws import MessageRateLimiter, event_manager
 
@@ -287,12 +288,14 @@ async def get_task_timeline(
 async def events_websocket(
     websocket: WebSocket,
     token: str | None = Query(default=None),  # noqa: B008
+    ticket: str | None = Query(default=None),  # noqa: B008
 ) -> None:
     """Real-time event stream over WebSocket. Tenant-scoped.
 
-    Authentication: the JWT (or worker shared-secret token) MUST be passed
-    as the ``?token=...`` query parameter. The connection is rejected before
-    any state is sent if the token is missing or invalid.
+    Authentication: a browser passes ``?ticket=...``, a single-use ticket from
+    ``POST /api/v1/realtime/tickets``. Workers and guest sessions pass their
+    token as ``?token=...``. The connection is rejected before any state is
+    sent if neither is valid.
 
     Tenant scoping: the initial 50-event batch is filtered by the caller's
     ``org_id`` (from JWT). Relayed events are also filtered per-tenant via
@@ -306,7 +309,7 @@ async def events_websocket(
     tenant as ``event_batch``. Then relays new events from the
     ``selva:events`` Redis channel.
     """
-    if not token:
+    if not token and not ticket:
         await websocket.close(code=4401, reason="missing token")
         return
 
@@ -314,7 +317,14 @@ async def events_websocket(
     org_id: str
     sub: str
     try:
-        if (
+        if ticket:
+            holder = await redeem_ticket("events", ticket)
+            if holder is None:
+                await websocket.close(code=4401, reason="invalid ticket")
+                return
+            org_id = holder["org_id"] or "default"
+            sub = holder["sub"]
+        elif (
             settings.worker_api_token
             and settings.worker_api_token != "dev-bypass"
             and token == settings.worker_api_token
@@ -329,7 +339,7 @@ async def events_websocket(
             org_id = "dev-org"
             sub = "dev-user-00000000"
         else:
-            payload = await verify_jwt(token, settings)
+            payload = await verify_jwt(token or "", settings)
             org_id = payload.get("org_id") or "default"
             sub = payload.get("sub") or "anonymous"
     except HTTPException:
