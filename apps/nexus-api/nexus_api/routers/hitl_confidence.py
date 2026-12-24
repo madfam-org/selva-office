@@ -10,6 +10,9 @@ Surface:
                                         router post decisions here.
                                         Bearer worker_api_token only.
 
+The two dashboards show every organization's rows to platform administrators
+only: ``require_platform_admin`` refuses anyone else before a session is opened.
+
 No tier changes, no enforcement. The data model supports promotion
 (see `HitlConfidenceTier`), but Sprint 1 writes `ASK` for every bucket
 — the point is to prove the pipeline is clean before we trust it.
@@ -39,7 +42,7 @@ from selva_permissions import (
 
 from ..auth import CurrentUser, require_platform_admin
 from ..config import get_settings
-from ..database import get_db, tenant_session
+from ..database import tenant_session
 from ..models import HitlConfidence, HitlConfidenceTier, HitlDecision, HitlOutcome
 
 logger = logging.getLogger(__name__)
@@ -339,7 +342,6 @@ async def list_confidence(
     min_observed: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     _user: CurrentUser = Depends(require_platform_admin),  # noqa: B008
-    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ConfidenceDashboard:
     """Admin dashboard over all buckets. Filterable, capped."""
     q = select(HitlConfidence)
@@ -351,11 +353,14 @@ async def list_confidence(
         q = q.where(HitlConfidence.n_observed >= min_observed)
     q = q.order_by(desc(HitlConfidence.n_observed)).limit(limit)
 
-    rows = (await db.execute(q)).scalars().all()
-    totals = (await db.execute(select(func.count()).select_from(HitlConfidence))).scalar_one()
-    decisions_total = (
-        await db.execute(select(func.count()).select_from(HitlDecision))
-    ).scalar_one()
+    # Not ``get_db``: row-level security would only show the rows of the
+    # organization the administrator's token names.
+    async with tenant_session("platform") as db:
+        rows = (await db.execute(q)).scalars().all()
+        totals = (await db.execute(select(func.count()).select_from(HitlConfidence))).scalar_one()
+        decisions_total = (
+            await db.execute(select(func.count()).select_from(HitlDecision))
+        ).scalar_one()
 
     return ConfidenceDashboard(
         total_buckets=int(totals),
@@ -389,7 +394,6 @@ async def list_decisions(
     outcome: HitlOutcome | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     _user: CurrentUser = Depends(require_platform_admin),  # noqa: B008
-    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> DecisionList:
     """Recent HITL decisions with filters. Observe-only; no mutation path."""
     q = select(HitlDecision)
@@ -401,8 +405,10 @@ async def list_decisions(
         q = q.where(HitlDecision.outcome == outcome)
     q = q.order_by(desc(HitlDecision.decided_at)).limit(limit)
 
-    rows = (await db.execute(q)).scalars().all()
-    total = (await db.execute(select(func.count()).select_from(HitlDecision))).scalar_one()
+    # Every organization's rows, as in ``list_confidence``.
+    async with tenant_session("platform") as db:
+        rows = (await db.execute(q)).scalars().all()
+        total = (await db.execute(select(func.count()).select_from(HitlDecision))).scalar_one()
 
     return DecisionList(
         total=int(total),

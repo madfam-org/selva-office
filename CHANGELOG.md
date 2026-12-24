@@ -131,6 +131,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   while the database enums hold the values (`approved_clean`), so every insert
   failed. The models now write the values. CI also compares the models' tables,
   columns and enums with a database built by `alembic upgrade head`.
+- **The human-approval dashboards show every organization's rows to platform
+  administrators** — `GET /api/v1/hitl/confidence` and `/api/v1/hitl/decisions`
+  read in a session scoped to the organization in the caller's token, so
+  row-level security left them empty for an administrator signed in under
+  another one. They now read as `platform`. Who may call them does not change.
 - **The `schedules` table exists** — no migration ever created it, so the
   worker's schedule materializer failed every minute with `relation "schedules"
   does not exist`. Migration 0045 creates it. `Schedule.action` is now stored as
