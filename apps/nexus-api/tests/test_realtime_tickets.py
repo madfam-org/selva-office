@@ -12,7 +12,7 @@ import fakeredis
 import fakeredis.aioredis
 import httpx
 import pytest
-from starlette.testclient import TestClient
+from starlette.testclient import TestClient, WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 import nexus_api.realtime_tickets as tickets
@@ -105,6 +105,16 @@ async def test_ticket_stands_for_the_verified_caller(
     assert ticket not in key  # Redis never holds the ticket itself
     assert 0 < redis.ttl(key) <= tickets.TICKET_TTL_SECONDS
     assert json.loads(redis.get(key)) == _HOLDER
+
+
+async def test_tickets_stay_out_of_the_audit_trail(
+    client: httpx.AsyncClient, person: dict[str, Any], server: fakeredis.FakeServer
+) -> None:
+    """Every page load asks for three; they would bury what people did."""
+    with patch("nexus_api.middleware.audit._insert_audit_log", new=AsyncMock()) as audited:
+        resp = await client.post("/api/v1/realtime/tickets", json={"channel": "events"})
+    assert resp.status_code == 201
+    audited.assert_not_called()
 
 
 async def test_unknown_channel_is_refused(
@@ -213,6 +223,17 @@ async def _issue(channel: Any, **changes: Any) -> str:
     return await tickets.issue_ticket(channel, {**_HOLDER, **changes})  # type: ignore[typeddict-item]
 
 
+def _settle(ws: WebSocketTestSession, batch: str) -> None:
+    """Receive the first batch and wait until the server is done with the database.
+
+    Leaving earlier cancels the server inside its session, which the in-memory
+    database never recovers from.
+    """
+    assert ws.receive_json()["type"] == batch
+    ws.send_text("ping")
+    assert ws.receive_json()["type"] == "pong"
+
+
 def _refused(url: str) -> bool:
     with pytest.raises(WebSocketDisconnect) as closed, TestClient(app).websocket_connect(url):
         pass
@@ -230,7 +251,7 @@ async def test_socket_opens_once_for_the_holders_organization(
         patch.object(manager, "connect", wraps=manager.connect) as connect,
         TestClient(app).websocket_connect(url) as ws,
     ):
-        assert ws.receive_json()["type"] == batch
+        _settle(ws, batch)
     assert connect.await_args.kwargs["org_id"] == "org-a"
     assert connect.await_args.args[1].startswith("u-1-")
     assert _refused(url)
@@ -257,5 +278,5 @@ async def test_person_without_an_organization_matches_the_rest_routes(
         patch.object(manager, "connect", wraps=manager.connect) as connect,
         TestClient(app).websocket_connect(f"/api/v1/{channel}/ws?ticket={ticket}") as ws,
     ):
-        assert ws.receive_json()["type"] == batch
+        _settle(ws, batch)
     assert connect.await_args.kwargs["org_id"] == "default"
