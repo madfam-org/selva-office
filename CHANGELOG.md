@@ -115,6 +115,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every waiting post an approval state.
 
 ### Fixed
+- **A task saved while Redis is down now runs once Redis is back** — tasks from
+  A2A calls, invoice requests and gateway waves were saved as `pending` with no
+  queue message, and the worker loop meant to pick them up could not see them:
+  it named no organization, so row security hid every task. They now keep their
+  message in `swarm_task_outbox` like every other dispatch, and the worker
+  publishes it. That loop is removed, because a task-board card is also
+  `pending` and must never run. A task published late is now marked `queued`.
+  Tasks already `pending` without a message are left as they are. See
+  `docs/RUNBOOK.md` → Tasks Saved While Redis Was Down.
 - **Queued posts show what they say before anyone approves them** — the
   Scheduled Posts tab showed the platform and time only. It now shows the text,
   account and destination as the worker sends them, and offers Approve and Deny
