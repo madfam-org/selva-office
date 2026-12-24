@@ -80,6 +80,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sequencing, and leadership scorecard.
 
 ### Fixed
+- **The `command_approval_requests` table exists** — no migration ever created
+  it, so command approval requests were never stored and the
+  `/api/v1/command-approvals` routes answered 500. Migration 0046 creates it,
+  with `status` stored as the enum's value in a VARCHAR.
+- **Human-approval decisions can be stored on Postgres** — `HitlDecision.outcome`
+  and `HitlConfidence.tier` wrote the enum member's name (`APPROVED_CLEAN`)
+  while the database enums hold the values (`approved_clean`), so every insert
+  failed. The models now write the values. CI also compares the models' tables,
+  columns and enums with a database built by `alembic upgrade head`.
 - **The `schedules` table exists** — no migration ever created it, so the
   worker's schedule materializer failed every minute with `relation "schedules"
   does not exist`. Migration 0045 creates it. `Schedule.action` is now stored as
