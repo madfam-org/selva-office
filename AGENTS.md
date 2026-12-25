@@ -167,6 +167,8 @@ repository:
   `X-Robots-Tag: noindex, nofollow` on every response, set in each app's
   `next.config.js`. office-ui serves both `selva.town` and `app.selva.town`, so
   there the header is tied to the host and never reaches the public site. The
+  one exception is Next's own 308 that tidies an address (`/login/`,
+  `//login`), which no config header reaches; its target carries it. The
   `robots.txt` of both hosts keeps `User-agent: *` open on purpose (a crawler
   has to fetch a page to read the header) and closes nine AI crawlers. The two
   files hold the same text: `apps/admin/public/robots.txt`, and

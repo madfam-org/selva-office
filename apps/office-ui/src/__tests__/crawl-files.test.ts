@@ -61,7 +61,6 @@ describe('X-Robots-Tag', () => {
     '/',
     '/office',
     '/login',
-    '/login/',
     '/login?redirect=%2Foffice',
     '/demo',
     '/api/health',

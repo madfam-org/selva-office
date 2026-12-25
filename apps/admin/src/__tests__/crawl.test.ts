@@ -19,7 +19,6 @@ describe('X-Robots-Tag', () => {
   it.each([
     '/',
     '/login',
-    '/login/',
     '/login?redirect=%2F',
     '/no-access',
     '/api/health',
