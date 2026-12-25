@@ -155,6 +155,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **The office and the admin app leave search engines** — `app.selva.town` and
+  `admin.selva.town` now send `X-Robots-Tag: noindex, nofollow` on every
+  response, redirects and static files included; `selva.town` never does. Their
+  `robots.txt` lets search crawlers in to read that header and closes nine AI
+  crawlers. The admin one used to be redirected to the sign-in page.
 - **A revoked invitation stays revoked in the list** — a list read before the
   change and answered after it no longer replaces the newer one, which showed the
   link as open again. The same goes for a link just created.

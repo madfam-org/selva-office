@@ -47,28 +47,69 @@ export function buildSitemap(config: SiteConfig = getSiteConfig()): MetadataRout
   }));
 }
 
+/** AI crawlers blocked on the application host. */
+export const BLOCKED_AI_CRAWLERS = [
+  'ClaudeBot',
+  'anthropic-ai',
+  'GPTBot',
+  'OAI-SearchBot',
+  'ChatGPT-User',
+  'PerplexityBot',
+  'Google-Extended',
+  'CCBot',
+  'Applebot-Extended',
+] as const;
+
+/**
+ * robots.txt of the application host. It stays open to `User-agent: *` on
+ * purpose: next.config.js puts `X-Robots-Tag: noindex, nofollow` on every
+ * response of that host, and a crawler has to fetch a page to read it. The
+ * admin app serves the same text from apps/admin/public/robots.txt.
+ */
+const APP_ROBOTS_TXT = [
+  '# This host is an application, not a public page, and it stays out of search',
+  '# results through the header "X-Robots-Tag: noindex, nofollow" on every response.',
+  '# A crawler has to fetch a page to read that header, so "User-agent: *" is open',
+  '# on purpose: closing it here would keep the bare address listed.',
+  '# The AI crawlers named below are blocked outright.',
+  '',
+  ...BLOCKED_AI_CRAWLERS.map((bot) => `User-agent: ${bot}`),
+  'Disallow: /',
+  '',
+  'User-agent: *',
+  'Allow: /',
+  '',
+].join('\n');
+
 /**
  * One office-ui deployment serves both selva.town and app.selva.town. Only
- * the marketing host gets real rules and a Sitemap line. The app host, and
+ * the marketing host gets the public site's rules and a Sitemap line. The app
+ * host is crawlable but not indexable (see APP_ROBOTS_TXT). Any other host, and
  * any deployment where the marketing and app hosts are the same (staging,
  * local), is closed to crawlers.
  */
-export function buildRobots(
+export function buildRobotsTxt(
   requestHost: string,
   config: SiteConfig = getSiteConfig(),
-): MetadataRoute.Robots {
+): string {
   const marketingHost = new URL(config.marketingUrl).host;
   const appHost = new URL(config.appUrl).host;
-  const servesMarketing = requestHost === marketingHost && marketingHost !== appHost;
 
-  if (!servesMarketing) {
-    return { rules: { userAgent: '*', disallow: '/' } };
+  if (marketingHost !== appHost) {
+    if (requestHost === marketingHost) {
+      return [
+        'User-Agent: *',
+        'Allow: /',
+        ...MARKETING_DISALLOW.map((path) => `Disallow: ${path}`),
+        '',
+        `Sitemap: ${originOf(config.marketingUrl)}/sitemap.xml`,
+        '',
+      ].join('\n');
+    }
+    if (requestHost === appHost) return APP_ROBOTS_TXT;
   }
 
-  return {
-    rules: { userAgent: '*', allow: '/', disallow: [...MARKETING_DISALLOW] },
-    sitemap: `${originOf(config.marketingUrl)}/sitemap.xml`,
-  };
+  return 'User-Agent: *\nDisallow: /\n';
 }
 
 /**
