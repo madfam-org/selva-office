@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type FC, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FC, type FormEvent } from 'react';
 import { CloseButton } from '@selva/ui';
 import { gameEventBus } from '@/game/PhaserGame';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
@@ -154,8 +154,8 @@ function NewLink({ invite, onDone }: { invite: CreatedGuestInvite; onDone: () =>
   const copyButton = useRef<HTMLButtonElement>(null);
   const [note, setNote] = useState('');
 
-  // The form this replaces had the focus.
-  useEffect(() => copyButton.current?.focus(), []);
+  // The submit button unmounts. Move focus before the browser paints the link.
+  useLayoutEffect(() => copyButton.current?.focus(), []);
 
   const copy = async () => {
     try {
