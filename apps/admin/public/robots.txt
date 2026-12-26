@@ -1,0 +1,19 @@
+# This host is an application, not a public page, and it stays out of search
+# results through the header "X-Robots-Tag: noindex, nofollow" on every response.
+# A crawler has to fetch a page to read that header, so "User-agent: *" is open
+# on purpose: closing it here would keep the bare address listed.
+# The AI crawlers named below are blocked outright.
+
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: PerplexityBot
+User-agent: Google-Extended
+User-agent: CCBot
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: *
+Allow: /

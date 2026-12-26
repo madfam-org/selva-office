@@ -163,6 +163,17 @@ repository:
   and `llms.txt` (crawl rules in `apps/office-ui/src/lib/seo/crawl.ts`). The
   site is English only (`lang="en"`), carries no Offer JSON-LD, and runs no
   visitor analytics: no PostHog key reaches the page.
+- **Out of search engines.** `app.selva.town` and `admin.selva.town` send
+  `X-Robots-Tag: noindex, nofollow` on every response, set in each app's
+  `next.config.js`. office-ui serves both `selva.town` and `app.selva.town`, so
+  there the header is tied to the host and never reaches the public site. The
+  one exception is Next's own 308 that tidies an address (`/login/`,
+  `//login`), which no config header reaches; its target carries it. The
+  `robots.txt` of both hosts keeps `User-agent: *` open on purpose (a crawler
+  has to fetch a page to read the header) and closes nine AI crawlers. The two
+  files hold the same text: `apps/admin/public/robots.txt`, and
+  `buildRobotsTxt` in `crawl.ts`. Do not "protect" either host with
+  `Disallow: /` for everyone: the bare address stays listed.
 - **Conversion and sales.** `/pricing` reads Dhanam's catalogue, where all three
   tiers (developer, team, business) are marked purchasable («Pricing & PMF
   Anchoring» above). "Choose" goes through Selva's own checkout route

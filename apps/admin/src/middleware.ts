@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { ADMIN_ACCESS_TOKEN_COOKIE, ADMIN_SESSION_COOKIE } from '@/lib/janua-config';
 import { checkAdminSession } from '@/lib/verify-session';
 
-const PUBLIC_PATHS = ['/login', '/api/health', '/api/auth'];
+// robots.txt is public so a crawler reads the file, never the sign-in page.
+const PUBLIC_PATHS = ['/login', '/api/health', '/api/auth', '/robots.txt'];
 
 /** The page a signed-in person without the admin role sees, with status 403. */
 const NO_ACCESS_PATH = '/no-access';
