@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -99,6 +100,27 @@ describe('GuestInvitesPanel', () => {
     expect(await within(dialog).findByText('Copied. Send it to your guest.')).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith(link);
     expect(within(openList()).getByText('Ana')).toBeInTheDocument();
+  });
+
+  it('focuses Copy link in the same commit that removes the form', async () => {
+    // Observe the first commit with the link, before passive effects can move focus.
+    let firstFocus: Element | null | undefined;
+    const observe = () => {
+      if (firstFocus === undefined && screen.queryByLabelText('Link for your guest')) {
+        firstFocus = document.activeElement;
+      }
+    };
+    render(
+      <Profiler id="invites" onRender={observe}>
+        <Office />
+      </Profiler>,
+    );
+    const create = await screen.findByRole('button', { name: 'Create invitation' });
+    create.focus();
+    fireEvent.click(create);
+    const copy = await screen.findByRole('button', { name: 'Copy link' });
+    expect(firstFocus).toBe(copy);
+    expect(copy).toHaveFocus();
   });
 
   it('selects the link when the browser does not allow copying', async () => {
