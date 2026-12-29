@@ -4800,6 +4800,8 @@ export interface components {
         };
         /** ApprovalAction */
         ApprovalAction: {
+            /** Reviewed Crm Email */
+            reviewed_crm_email?: boolean | null;
             /** Feedback */
             feedback?: string | null;
         };

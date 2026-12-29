@@ -8,15 +8,27 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from pydantic import BaseModel, Field
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from selva_permissions.crm import crm_recipient
 
 from ..approval_notifier import notify_approval_decision
 from ..auth import (
     check_machine_scopes,
     get_current_user,
+    is_machine_token,
     is_platform_admin,
     require_non_guest,
     verify_jwt,
@@ -63,6 +75,7 @@ class CreateApprovalRequest(BaseModel):
 
 
 class ApprovalAction(BaseModel):
+    reviewed_crm_email: StrictBool | None = None
     feedback: str | None = Field(default=None, max_length=2000)
 
 
@@ -95,6 +108,119 @@ class ApprovalListResponse(BaseModel):
 # -- Helpers ------------------------------------------------------------------
 
 
+def _is_crm_email(payload: dict[str, Any]) -> bool:
+    """Also recognize pending requests that predate the explicit review marker."""
+    return payload.get("review_kind") == "crm_email" or (
+        payload.get("action") == "email"
+        and (payload.get("category") == "email_send" or "draft_content" in payload)
+    )
+
+
+def _human_reviewer(user: dict[str, Any] | None, org_id: str | None) -> bool:
+    if not user or not org_id or user.get("org_id") != org_id or is_machine_token(user):
+        return False
+    subject = user.get("sub")
+    return (
+        isinstance(subject, str)
+        and bool(subject.strip())
+        and subject not in {"anonymous", "dev-user-00000000"}
+        and not subject.startswith("service:")
+        and not {"service", "worker", "guest", "demo"}.intersection(user.get("roles", []))
+    )
+
+
+def _feed_response(response: ApprovalRequestResponse) -> ApprovalRequestResponse:
+    """Tenant-wide feeds announce the request. Only a scoped read returns its draft."""
+    if not _is_crm_email(response.payload):
+        return response
+    return response.model_copy(
+        update={
+            "payload": {"review_kind": "crm_email", "preview_required": True},
+            "diff": None,
+            "feedback": None,
+            "reasoning": "Open the CRM email to review its recipient, subject and draft.",
+        }
+    )
+
+
+def _require_email_review(
+    req: ApprovalRequest, reviewer: dict[str, Any] | None, subject: str | None
+) -> None:
+    if not reviewer or not _human_reviewer(reviewer, req.org_id) or reviewer.get("sub") != subject:
+        raise HTTPException(status_code=403, detail="Complete the CRM email review to approve")
+    payload = req.payload
+    if (
+        req.action_category != "email_send"
+        or req.action_type != "email_send"
+        or payload.get("review_kind") != "crm_email"
+        or payload.get("action") != "email"
+        or payload.get("category") != "email_send"
+        or payload.get("action_category") != "email_send"
+        or not all(
+            isinstance(payload.get(key), str) and payload[key].strip()
+            for key in ("task_id", "recipient", "subject", "draft_content", "reasoning")
+        )
+    ):
+        raise HTTPException(status_code=409, detail="Incomplete CRM email preview")
+
+
+def _as_utc(value: datetime) -> datetime:
+    # SQLite round trips the UTC database timestamps without their timezone.
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def _require_active_email_task(
+    db: AsyncSession,
+    req: ApprovalRequest,
+    *,
+    creating: bool = False,
+    lock: bool = False,
+) -> None:
+    """A human decision is only actionable during the same, still-running task."""
+    unavailable = HTTPException(status_code=409, detail="CRM email review no longer active")
+    try:
+        task_id = uuid.UUID(str(req.payload.get("task_id")))
+        expires = datetime.fromisoformat(str(req.payload.get("review_expires_at")))
+    except (TypeError, ValueError) as exc:
+        raise unavailable from exc
+
+    if expires.tzinfo is None or req.payload["task_id"] != str(task_id):
+        raise unavailable
+    query = select(SwarmTask).where(SwarmTask.id == task_id, SwarmTask.org_id == req.org_id)
+    if creating or lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    task = (await db.execute(query)).scalar_one_or_none()
+    if (
+        not task
+        or task.org_id != req.org_id
+        or task.graph_type != "crm"
+        or task.status != "running"
+        or task.completed_at is not None
+        or task.started_at is None
+        or (not creating and _as_utc(task.started_at) > _as_utc(req.created_at))
+        or not task.assigned_agent_ids
+        or task.assigned_agent_ids[0] != str(req.agent_id)
+        or not req.payload.get("recipient")
+        or crm_recipient(task.payload) != req.payload["recipient"]
+        or expires <= datetime.now(UTC)
+    ):
+        raise unavailable
+
+    if creating:
+        # Creation is serialized on the task, even across duplicate queue deliveries.
+        prior = (
+            select(ApprovalRequest.id)
+            .where(
+                ApprovalRequest.org_id == req.org_id,
+                ApprovalRequest.payload["review_kind"].as_string() == "crm_email",
+                ApprovalRequest.payload["task_id"].as_string() == str(task_id),
+            )
+            .limit(1)
+        )
+        if (await db.execute(prior)).scalar_one_or_none() is not None:
+            raise HTTPException(status_code=409, detail="This task already has an email review")
+
+
 def _approval_to_response(req: ApprovalRequest) -> ApprovalRequestResponse:
     return ApprovalRequestResponse(
         id=str(req.id),
@@ -119,6 +245,7 @@ async def _get_request_or_404(
     db: AsyncSession,
     *,
     tenant_org_id: str | None = None,
+    lock_decision: bool = False,
 ) -> ApprovalRequest:
     try:
         uid = uuid.UUID(request_id)
@@ -126,6 +253,8 @@ async def _get_request_or_404(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid UUID") from exc
 
     stmt = select(ApprovalRequest).where(ApprovalRequest.id == uid)
+    if lock_decision:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     if tenant_org_id is not None:
         # Tenant-scoped: 404 (not 403) on cross-tenant lookup to avoid
         # leaking the existence of approval IDs across tenants.
@@ -147,9 +276,18 @@ async def _respond_to_request(
     db: AsyncSession,
     responded_by: str | None = None,
     tenant_org_id: str | None = None,
+    crm_reviewer: dict[str, Any] | None = None,
 ) -> ApprovalRequestResponse:
     """Apply an approve/deny decision to a pending request."""
     approval_req = await _get_request_or_404(request_id, db, tenant_org_id=tenant_org_id)
+
+    if _is_crm_email(approval_req.payload):
+        # Serialize approve and deny, including a decision from a second open tab.
+        approval_req = await _get_request_or_404(
+            request_id, db, tenant_org_id=tenant_org_id, lock_decision=True
+        )
+        if decision == "approved":
+            _require_email_review(approval_req, crm_reviewer, responded_by)
 
     if approval_req.status != "pending":
         raise HTTPException(
@@ -157,6 +295,11 @@ async def _respond_to_request(
             detail=f"Request already resolved with status '{approval_req.status}'",
         )
 
+    if decision == "approved" and _is_crm_email(approval_req.payload):
+        if feedback and feedback.strip():
+            raise HTTPException(status_code=409, detail="Deny the email to request changes")
+        await _require_active_email_task(db, approval_req, lock=True)
+        approval_req.payload = {**approval_req.payload, "reviewed_crm_email": True}
     approval_req.status = decision
     approval_req.feedback = feedback
     approval_req.responded_by = responded_by
@@ -168,7 +311,7 @@ async def _respond_to_request(
 
     # Broadcast the decision to WebSocket clients in the same tenant only.
     await manager.send_approval_response(
-        response_data.model_dump(mode="json"),
+        _feed_response(response_data).model_dump(mode="json"),
         org_id=approval_req.org_id,
     )
 
@@ -194,7 +337,7 @@ async def _respond_to_request(
     except Exception:
         logger.debug("Failed to emit approval event", exc_info=True)
 
-    return response_data
+    return _feed_response(response_data)
 
 
 # -- Endpoints ----------------------------------------------------------------
@@ -229,7 +372,7 @@ async def list_pending_approvals(
     )
     requests = result.scalars().all()
     return ApprovalListResponse(
-        items=[_approval_to_response(r) for r in requests],
+        items=[_feed_response(_approval_to_response(r)) for r in requests],
         total=total,
         limit=limit,
         offset=offset,
@@ -272,23 +415,41 @@ async def create_approval_request(
         agent_id=agent_uuid,
         action_category=body.action_category,
         action_type=body.action_type,
-        payload=body.payload,
+        payload=(
+            {k: v for k, v in body.payload.items() if k != "reviewed_crm_email"}
+            if _is_crm_email(body.payload)
+            else body.payload
+        ),
         reasoning=body.reasoning,
         urgency=body.urgency,
         diff=body.diff,
         status="pending",
         org_id=org_id,
     )
+    if _is_crm_email(approval_req.payload):
+        if (
+            user.get("sub") != "service:worker"
+            or "worker" not in roles
+            or not user.get("org_id")
+            or approval_req.payload.get("review_kind") != "crm_email"
+        ):
+            raise HTTPException(status_code=403, detail="A scoped CRM worker is required")
+        await _require_active_email_task(db, approval_req, creating=True)
     db.add(approval_req)
     await db.flush()
     await db.refresh(approval_req)
 
     response_data = _approval_to_response(approval_req)
 
+    if _is_crm_email(approval_req.payload):
+        # The inbox resolves the private preview by ID as soon as it receives the
+        # notice. Finish this tenant transaction before announcing a readable ID.
+        await db.commit()
+
     # Broadcast the new approval request to WebSocket clients in the same
     # tenant only. Cross-tenant clients must never see another tenant's diff.
     await manager.send_approval_request(
-        response_data.model_dump(mode="json"),
+        _feed_response(response_data).model_dump(mode="json"),
         org_id=org_id,
     )
 
@@ -298,6 +459,8 @@ async def create_approval_request(
 @router.get("/{request_id}", response_model=ApprovalRequestResponse)
 async def get_approval_request(
     request_id: str,
+    response: Response,
+    user: dict = Depends(get_current_user),  # noqa: B008
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalRequestResponse:
@@ -308,6 +471,17 @@ async def get_approval_request(
     the existence of approval IDs across tenants.
     """
     approval_req = await _get_request_or_404(request_id, db, tenant_org_id=tenant.org_id)
+    if _is_crm_email(approval_req.payload):
+        worker = (
+            user.get("sub") == "service:worker"
+            and "worker" in user.get("roles", [])
+            and user.get("org_id") == tenant.org_id
+        )
+        if not worker and not _human_reviewer(user, tenant.org_id):
+            raise HTTPException(status_code=403, detail="CRM email preview unavailable")
+        response.headers["Cache-Control"] = "private, no-store"
+        if approval_req.status == "pending" or (worker and approval_req.status == "approved"):
+            await _require_active_email_task(db, approval_req)
     return _approval_to_response(approval_req)
 
 
@@ -347,6 +521,7 @@ async def approve_request(
         db,
         responded_by=user.get("sub"),
         tenant_org_id=tenant.org_id,
+        crm_reviewer=user if body and body.reviewed_crm_email is True else None,
     )
 
     approval_row = await _get_request_or_404(request_id, db, tenant_org_id=tenant.org_id)
@@ -649,7 +824,9 @@ async def approval_websocket(
                 .order_by(ApprovalRequest.created_at.desc())
             )
             pending = result.scalars().all()
-            batch = [_approval_to_response(r).model_dump(mode="json") for r in pending]
+            batch = [
+                _feed_response(_approval_to_response(r)).model_dump(mode="json") for r in pending
+            ]
             await websocket.send_json({"type": "approval_batch", "payload": batch})
     except Exception:
         logger.warning("Failed to send initial approval batch to client %s", client_id)
