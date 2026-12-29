@@ -86,7 +86,8 @@ class TulanaImportRequest(BaseModel):
     )
     dispatch_tasks: bool = Field(
         default=False,
-        description="When true, enqueue one intelligence graph task per accepted SKU.",
+        strict=True,
+        description="When true, request one campaign planning task per accepted SKU.",
     )
 
 

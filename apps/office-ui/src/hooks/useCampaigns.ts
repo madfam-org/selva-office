@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   crmCampaignHandoff,
@@ -75,10 +75,40 @@ export function useCampaigns(): CampaignsState {
     [],
   );
 
+  // Closing the dashboard retires the pending reply. An accepted request may still run.
+  const activeImport = useRef<symbol | null>(null);
+  useEffect(() => () => {
+    activeImport.current = null;
+  }, []);
+
   const importPacks = useCallback(
-    (request: TulanaImportRequest, idempotencyKey?: string) =>
-      run(() => importTulanaPacks(request, idempotencyKey), setLastImport),
-    [run],
+    async (request: TulanaImportRequest, idempotencyKey?: string) => {
+      if (activeImport.current) return null;
+      const attempt = Symbol();
+      activeImport.current = attempt;
+      setStatus('loading');
+      setError(null);
+      try {
+        const result = await importTulanaPacks(request, idempotencyKey);
+        if (activeImport.current !== attempt) return null;
+        setLastImport(result);
+        setStatus('success');
+        return result;
+      } catch {
+        if (activeImport.current === attempt) {
+          setError(
+            request.dispatch_tasks
+              ? 'Import unconfirmed. Check Campaign Tasks before requesting another plan.'
+              : 'Import unconfirmed. Check the Tulana export and try again.',
+          );
+          setStatus('error');
+        }
+        return null;
+      } finally {
+        if (activeImport.current === attempt) activeImport.current = null;
+      }
+    },
+    [],
   );
 
   const submitHandoff = useCallback(
@@ -100,6 +130,7 @@ export function useCampaigns(): CampaignsState {
   );
 
   const reset = useCallback(() => {
+    activeImport.current = null;
     setStatus('idle');
     setError(null);
     setLastImport(null);

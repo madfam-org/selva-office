@@ -7954,7 +7954,7 @@ export interface components {
             allow_blocked: boolean;
             /**
              * Dispatch Tasks
-             * @description When true, enqueue one intelligence graph task per accepted SKU.
+             * @description When true, request one campaign planning task per accepted SKU.
              * @default false
              */
             dispatch_tasks: boolean;
