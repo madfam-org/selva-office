@@ -69,6 +69,15 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
   const body = init.body ? JSON.parse(String(init.body)) : null;
   const id = route.split('/')[4];
 
+  if (route === '/api/v1/campaigns/schedule-social' && method === 'POST') {
+    const created = body.posts.map((item: { scheduled_for: string; payload: Record<string, unknown> }) =>
+      post({
+        scheduled_for: item.scheduled_for.replace('.000Z', '+00:00'),
+        payload: { ...item.payload, platform: body.platform, sku_key: body.sku_key },
+      }),
+    );
+    return json({ created, count: created.length }, 201);
+  }
   if (route === '/api/v1/schedules' && method === 'POST') {
     schedules = [schedule({ ...body, id: 'new' }), ...schedules];
     return json(schedules[0], 201);
@@ -357,12 +366,13 @@ describe('Scheduled posts', () => {
     expect(screen.getByRole('region', { name: 'Queued and past' })).toHaveTextContent('(50)');
   });
 
-  it.each([
-    ['bluesky', 255],
-    ['mastodon', 418],
-  ])('does not queue a %s post that is too long to send', async (platform, limit) => {
-    const queued = () => calls('POST', '/api/v1/campaigns/schedule-social');
-    const pack = { sku_key: 'sku-1', audience: 'schools', ga_readiness: 'ga_ready' };
+  async function openReview(platform: string) {
+    const pack = {
+      sku_key: 'sku-1',
+      audience: 'schools',
+      ga_readiness: 'ga_ready',
+      value_prop: 'Imported copy',
+    };
     refusals['POST /api/v1/campaigns/import-tulana-pack'] = {
       status: 200,
       body: { accepted: [pack], rejected: [], dispatched_task_ids: [] },
@@ -374,16 +384,83 @@ describe('Scheduled posts', () => {
     await press('Import Tulana Pack');
     await press('Handoff & Feedback');
     fireEvent.change(screen.getByDisplayValue('Reddit'), { target: { value: platform } });
-    const draft = screen.getByLabelText(/Draft variants/);
+    return screen.getByLabelText(/Draft variants/);
+  }
+
+  it.each([
+    ['reddit', 'body'],
+    ['mastodon', 'status'],
+    ['bluesky', 'text'],
+  ])('reviews only the first nonblank draft entered for the selected item on %s', async (platform, field) => {
+    const route = '/api/v1/campaigns/schedule-social';
+    const draft = await openReview(platform);
+    await press('Submit for scheduling review');
+    expect(calls('POST', route)).toHaveLength(0);
+    const first = '¡Listo! 👋\nA---B';
+    fireEvent.change(draft, {
+      target: { value: ' --- \r\n\u200b\n---\n  ' + first + '  \n---\nSecond draft' },
+    });
+    await press('Submit for scheduling review');
+    const requests = calls('POST', route);
+    expect(requests).toHaveLength(1);
+    const init = requests[0][1] as RequestInit;
+    expect(init.headers).toMatchObject({ 'Idempotency-Key': 'schedule-social-ui:sku-1' });
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({ sku_key: 'sku-1', platform, require_hitl: true });
+    expect(body.posts).toHaveLength(1);
+    expect(body.posts[0].payload[field]).toBe(first);
+    expect(screen.getByText('Submitted for human review.')).toBeInTheDocument();
+  });
+
+  const submitted = {
+    scheduled_for: '2026-12-23T20:07:30Z',
+    payload: { sku_key: 'sku-1', platform: 'bluesky', text: 'New draft' },
+  };
+
+  it.each([
+    ['missing rows', { count: 1 }],
+    ['empty batch', { count: 0, created: [] }],
+    ['missing item', { count: 1, created: [null] }],
+    ['unidentified item', { count: 1, created: [post({ ...submitted, id: '' })] }],
+    ['missing pending approval', { count: 1, created: [post({ ...submitted, hitl_status: null })] }],
+    ['wrong date', { count: 1, created: [post({ payload: submitted.payload })] }],
+    ['different text', { count: 1, created: [post({
+      ...submitted, payload: { ...submitted.payload, text: 'Old draft' },
+    })] }],
+    ['different SKU', { count: 1, created: [post({
+      ...submitted, payload: { ...submitted.payload, sku_key: 'sku-2' },
+    })] }],
+    ['different platform', { count: 1, created: [post({
+      ...submitted, payload: { ...submitted.payload, platform: 'mastodon' },
+    })] }],
+    ['extra item', { count: 1, created: [post(submitted), post(submitted)] }],
+  ])('keeps the draft without reporting a matching review for %s', async (_reason, body) => {
+    const route = '/api/v1/campaigns/schedule-social';
+    const draft = await openReview('bluesky');
+    refusals['POST ' + route] = { status: 201, body };
+    fireEvent.change(draft, { target: { value: 'New draft' } });
+    await press('Submit for scheduling review');
+    expect(calls('POST', route)).toHaveLength(1);
+    expect(screen.queryByText('Submitted for human review.')).toBeNull();
+    expect(screen.getByText(/Could not confirm this draft/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Draft variants/)).toHaveValue('New draft');
+  });
+
+  it.each([
+    ['bluesky', 255],
+    ['mastodon', 418],
+  ])('does not queue a %s post that is too long to send', async (platform, limit) => {
+    const queued = () => calls('POST', '/api/v1/campaigns/schedule-social');
+    const draft = await openReview(platform);
 
     fireEvent.change(draft, { target: { value: 'x'.repeat(limit + 1) } });
-    await press('Schedule Post (HITL)');
+    await press('Submit for scheduling review');
     const reason = `Shorten the first draft to ${limit} characters. It has ${limit + 1}.`;
     expect(screen.getByText(reason)).toBeInTheDocument();
     expect(queued()).toHaveLength(0);
 
     fireEvent.change(draft, { target: { value: 'x'.repeat(limit) } });
-    await press('Schedule Post (HITL)');
+    await press('Submit for scheduling review');
     expect(queued()).toHaveLength(1);
   });
 

@@ -72,7 +72,7 @@ it('keeps CRM unavailable after editing a draft with a previous queue receipt', 
   expect(screen.queryByRole('button', { name: /Submit CRM Handoff/i })).toBeNull();
   expect(screen.queryByText(/CRM handoff queued/i)).toBeNull();
   expect(screen.getByLabelText(/Draft variants/)).toHaveValue('Edited copy');
-  expect(screen.getByRole('button', { name: 'Schedule Post (HITL)' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Submit for scheduling review' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Push to Tulana' })).toBeEnabled();
   expect(mutate).not.toHaveBeenCalled();
   expect(toast).not.toHaveBeenCalled();

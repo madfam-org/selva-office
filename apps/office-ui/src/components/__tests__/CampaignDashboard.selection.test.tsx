@@ -31,7 +31,7 @@ const active = () => screen.getByRole('combobox', { name: 'Active SKU' });
 const draft = () => screen.getByLabelText(/Draft variants/);
 const summary = () => screen.getByLabelText('Campaign outcome summary');
 const select = (value: string) => fireEvent.change(active(), { target: { value } });
-const schedule = () => button('Schedule Post (HITL)');
+const schedule = () => button('Submit for scheduling review');
 const feedback = () => button('Push to Tulana');
 
 async function load(accepted: typeof pack[], failed = false) {
@@ -78,6 +78,8 @@ it.each([other, revised])('requires a current selection on replacement by $audie
   select(row.sku_key);
   expect(screen.getByText(row.value_prop)).toBeVisible();
   expect(screen.getByText(row.audience)).toBeVisible();
+  expect(schedule()).toBeDisabled();
+  fireEvent.change(draft(), { target: { value: 'New draft for this selection' } });
   expect(schedule()).toBeEnabled();
   expectManualImports(2);
 });
@@ -100,6 +102,8 @@ it.each([other, revised])('keeps earlier text separate from $audience', async (r
   expect(summary()).toHaveValue('');
   expect(draft()).not.toHaveAttribute('readonly');
   expect(summary()).not.toHaveAttribute('readonly');
+  expect(schedule()).toBeDisabled();
+  fireEvent.change(draft(), { target: { value: 'New draft for this selection' } });
   expect(schedule()).toBeEnabled();
   expectManualImports(2);
 });
@@ -141,9 +145,33 @@ it('blocks ambiguous duplicate keys while leaving unambiguous SKUs usable', asyn
   expect(feedback()).toBeDisabled();
   select('B');
   expect(screen.getByText(other.value_prop)).toBeVisible();
+  expect(schedule()).toBeDisabled();
+  fireEvent.change(draft(), { target: { value: 'New draft for this selection' } });
   expect(schedule()).toBeEnabled();
   select('');
   expect(active()).toHaveValue('');
   expect(schedule()).toBeDisabled();
+  expectManualImports(1);
+});
+
+it('requires a draft for this item even when feedback or imported copy is available', async () => {
+  await load([pack, other]);
+  expect(screen.getByText(pack.value_prop)).toBeVisible();
+  fireEvent.change(summary(), { target: { value: 'Outcome only' } });
+  expect(feedback()).toBeEnabled();
+  for (const value of ['', ' \n\t', '---', '\t--- \n\n---\r\n', '\u200b\u200d\ufeff']) {
+    fireEvent.change(draft(), { target: { value } });
+    expect(schedule()).toBeDisabled();
+    fireEvent.click(schedule());
+  }
+  fireEvent.change(draft(), { target: { value: 'A new draft' } });
+  expect(schedule()).toBeEnabled();
+  select('B');
+  expect(schedule()).toBeDisabled();
+  select('A');
+  expect(schedule()).toBeEnabled();
+  fireEvent.change(draft(), { target: { value: '' } });
+  expect(schedule()).toBeDisabled();
+  expect(feedback()).toBeEnabled();
   expectManualImports(1);
 });
