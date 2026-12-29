@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from selva_redis_pool import get_redis_pool
 
 from ..auth import get_current_user, require_non_guest, require_org_caller
+from ..campaign_receipts import CampaignReceipt, get_campaign_receipt
 from ..config import get_settings
 from ..database import get_db
 from ..idempotency import IdempotencyContext, get_idempotency_context
@@ -294,17 +295,23 @@ async def campaign_schedule_social(
     body: CampaignSocialScheduleRequest,
     db: AsyncSession = Depends(get_db),  # noqa: B008
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
-    idem: IdempotencyContext = Depends(get_idempotency_context),  # noqa: B008
+    idem: CampaignReceipt = Depends(get_campaign_receipt),  # noqa: B008
 ) -> ScheduledActionBatchResponse:
     """Schedule campaign social posts for worker drain (Phase 2.5)."""
-    cached = getattr(idem, "cached", None)
-    if getattr(idem, "is_replay", False) and cached is not None:
-        return ScheduledActionBatchResponse.model_validate(cached)
+    cached = await idem.begin(tenant.org_id, body, ScheduledActionBatchResponse)
+    if cached is not None:
+        return cached
 
-    created = await enqueue_campaign_social_schedule(db, org_id=tenant.org_id, body=body)
+    try:
+        created = await enqueue_campaign_social_schedule(db, org_id=tenant.org_id, body=body)
+    except HTTPException as exc:
+        if exc.status_code == 422:
+            # The request transaction rolls back rejected post batches.
+            await idem.finish(None)
+        raise
     await db.commit()
     response = ScheduledActionBatchResponse(created=created, count=len(created))
-    await idem.save(response.model_dump(mode="json"))
+    await idem.finish(response)
     return response
 
 
@@ -318,19 +325,19 @@ async def tulana_campaign_feedback(
     request: Request,
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
     user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
-    idem: IdempotencyContext = Depends(get_idempotency_context),  # noqa: B008
+    idem: CampaignReceipt = Depends(get_campaign_receipt),  # noqa: B008
 ) -> TulanaFeedbackResponse:
     """Push validated campaign outcomes to Tulana buyer-signal API (Phase 2.6)."""
-    cached = getattr(idem, "cached", None)
-    if getattr(idem, "is_replay", False) and cached is not None:
-        return TulanaFeedbackResponse.model_validate(cached)
+    cached = await idem.begin(tenant.org_id, body, TulanaFeedbackResponse)
+    if cached is not None:
+        return cached
 
     response = await push_tulana_buyer_signal(
         org_id=tenant.org_id,
         body=body,
         actor_sub=user.get("sub"),
     )
-    await idem.save(response.model_dump(mode="json"))
+    await idem.finish(response)
     logger.info(
         "Tulana feedback org=%s sku=%s event=%s",
         tenant.org_id,
