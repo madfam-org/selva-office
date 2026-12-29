@@ -334,7 +334,7 @@ def create_app() -> FastAPI:
                 await db.commit()
                 return str(task.id)
 
-        async def _get_a2a_task_status(task_id: str) -> A2ATaskResponse:
+        async def _get_a2a_task_status(task_id: str) -> A2ATaskResponse | None:
             """Look up internal task status for an A2A caller.
 
             Same RLS Phase 1.5 fix as ``_dispatch_a2a_task`` — A2A tasks
@@ -363,11 +363,8 @@ def create_app() -> FastAPI:
                 task = result.scalar_one_or_none()
 
             if task is None:
-                return A2ATaskResponse(
-                    task_id=task_id,
-                    status=A2ATaskStatus.FAILED,
-                    error="Task not found",
-                )
+                # A missing observation must not end a live subscription.
+                return None
 
             status_map = {
                 "queued": A2ATaskStatus.PENDING,
@@ -375,7 +372,7 @@ def create_app() -> FastAPI:
                 "running": A2ATaskStatus.RUNNING,
                 "completed": A2ATaskStatus.COMPLETED,
                 "failed": A2ATaskStatus.FAILED,
-                "cancelled": A2ATaskStatus.FAILED,
+                "cancelled": A2ATaskStatus.CANCELLED,
             }
             return A2ATaskResponse(
                 task_id=task_id,

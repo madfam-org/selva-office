@@ -77,3 +77,40 @@ def test_verified_callers_pass_the_gate_when_intake_is_on(
     )
     assert resp.status_code == 200
     assert resp.json()["error"] == "Invalid task ID"
+
+
+@pytest.mark.parametrize("state", ["cancelled", "missing"])
+def test_existing_task_observation(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from nexus_api import database
+
+    row = SimpleNamespace(status=state, payload=None, error_message=None)
+    record = None if state == "missing" else row
+    query = Mock()
+    query.scalar_one_or_none.return_value = record
+    session = SimpleNamespace(execute=AsyncMock(return_value=query))
+
+    @asynccontextmanager
+    async def read_session(*, org_id: str) -> AsyncIterator[SimpleNamespace]:
+        assert org_id == "a2a-external"
+        yield session
+
+    client = _client(monkeypatch, enabled=True)
+    monkeypatch.setattr(database, "tenant_session", read_session)
+    key = "00000000-0000-0000-0000-000000000001"
+    response = client.get(
+        f"/api/v1/a2a/tasks/{key}",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    session.execute.assert_awaited_once()
+    assert response.status_code == 200
+    assert response.json() == {
+        "task_id": key,
+        "status": "failed" if state == "missing" else "cancelled",
+        "result": None,
+        "error": "Task not found" if state == "missing" else None,
+    }
