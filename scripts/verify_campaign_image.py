@@ -14,8 +14,12 @@ from pathlib import Path
 IMAGE = "ghcr.io/madfam-org/selva-nexus-api"
 DIGEST = r"sha256:(?!0{64}$)[0-9a-f]{64}"
 PROBE = Path(__file__).with_name("verify_crm_handoff.py")
-PROBE_SHA256 = "dcf37af83395e4db153263cc5375e8f316fb15b81a87137e1bef2106c4ab251c"
+PROBE_SHA256 = "22bd91abd2640f7f9b331fa900abca1ae3b8b2cfde52604fb0c83f2e96b5d07f"
 SUCCESS = b"SELVA_CRM_HANDOFF_OFFLINE_V1_OK\n"
+
+
+PROFILE = ["--profile", "campaign-receipts"]
+RECEIPT_SUCCESS = b"SELVA_CRM_HANDOFF_CAMPAIGN_RECEIPTS_V1_OK\n"
 
 
 class UnverifiedError(Exception):
@@ -27,7 +31,7 @@ def require(condition):
         raise UnverifiedError
 
 
-def verify(reference):
+def verify(reference, *, with_receipts=False):
     require(re.fullmatch(re.escape(IMAGE) + "@" + DIGEST, reference))
     require(PROBE.is_file() and not PROBE.is_symlink())
     probe = PROBE.read_bytes()
@@ -99,6 +103,7 @@ def verify(reference):
                     "-I",
                     "-B",
                     "-",
+                    *(PROFILE if with_receipts else []),
                 ],
                 probe,
             )
@@ -121,20 +126,27 @@ def verify(reference):
                 require(actual.strip() == f"{cid} {image_id} {tag}".encode("ascii"))
                 local(["container", "rm", "--force", cid])
             raise
-        require(response == SUCCESS)
+        require(response == (RECEIPT_SUCCESS if with_receipts else SUCCESS))
         return image_id
 
 
 def main(args):
-    if len(args) != 2 or args[0] != "--image":
-        print(f"Usage: verify_campaign_image.py --image {IMAGE}@sha256:<digest>", file=sys.stderr)
+    if len(args) < 2 or args[0] != "--image" or args[2:] not in ([], PROFILE):
+        print(
+            f"Usage: verify_campaign_image.py --image {IMAGE}@sha256:<digest> "
+            "[--profile campaign-receipts]",
+            file=sys.stderr,
+        )
         return 2
+    with_receipts = args[2:] == PROFILE
     try:
-        image_id = verify(args[1])
+        image_id = verify(args[1], with_receipts=with_receipts)
     except (UnverifiedError, OSError, ValueError, subprocess.SubprocessError):
         print("UNVERIFIED: isolated image check failed. No live fallback.", file=sys.stderr)
         return 1
     print(f"Offline CRM handoff checks passed for {args[1]} ({image_id}).")
+    if with_receipts:
+        print("Checked the campaign-receipts source profile for CRM only.")
     print("Live behavior and release approval remain unverified.")
     return 0
 

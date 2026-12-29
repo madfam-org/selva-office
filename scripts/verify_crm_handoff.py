@@ -1,7 +1,8 @@
 """Offline CRM refusal check for a separately reviewed Nexus API image.
 
 Run in /app with /app/.venv/bin/python -I -B - and the script on stdin.
-The launcher owns digest verification, filesystem isolation and network denial.
+The launcher selects a single source profile and verifies the image digest.
+It also owns filesystem isolation and network denial.
 Exercise pinned image sources without starting Nexus, Redis or any worker.
 """
 
@@ -18,10 +19,9 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
-# Source from Selva db08e0287a217eee271178a69d81ef6d808495a2.
-# The minimum review includes explicit execution and CRM together. The
-# six-review integration also changes the application entry point. In both
-# cases the handler, validation, schema and idempotency code must be identical.
+# The default covers #456 plus #459 and the integrated #454 through #459.
+# The receipt profile also requires the reviewed API changes in #464, #465
+# and #467. The two extra source checks never execute a scheduling path.
 INTEGRATED_MAIN = "131a03fec40d42a785683e0cc6ca2d97b68d4603b3cde3458f03cc98d56f2759"
 PINS = {
     "main": "cbc8b92f56b928339d870fc1abb396ff52911c0be5da6ff70df859d9d2662cb6",
@@ -29,7 +29,17 @@ PINS = {
     "schemas.tulana_campaign": "62d3876b57ba091eea56e43353f205e03d9826f0a8535097f29841996ba01458",
     "services.tulana_campaign": "2b763f902290154a77e9ffff16949f727da8a937902ee9aa26674cb699926683",
     "idempotency": "de025922cd4d63dfd9add8e9c6f8e93dc8a6fbd1b7d6031778a6c39410412799",
+    "routers.scheduled_actions": "6424422d7cec2e5854d3283f9784a5ecbf8ce1d13e347373eb4b47b3776143ab",
 }
+RECEIPT_PINS = {
+    **PINS,
+    "main": INTEGRATED_MAIN,
+    "routers.campaigns": "73b3d24172a71570ed9d45a49acc087b388958d6a07e94b735b340f9546ffbf2",
+    "schemas.tulana_campaign": "d8bf5cd454e318a53c66ae301c27b9e09e4f907b9a9b0fa6755da94ebdec2ab8",
+    "campaign_receipts": "6f51f6c95e2b1ea66d7ec17f4ec432413174f2beae30cc97e50a668d12756872",
+    "routers.scheduled_actions": "b497488fbad0d4d586fb46a6f55c06bf18f47ab7e715f7e4ac7982122eecdb61",
+}
+PROFILE = ["--profile", "campaign-receipts"]
 PATH = "/api/v1/campaigns/crm-handoff"
 REFUSAL = {
     "detail": [
@@ -56,16 +66,33 @@ def require(value):
         raise RuntimeError("check failed")
 
 
-def sources():
+def check_profile(digests, *, with_receipts):
+    # Compare complete profiles. Approval for individual files from different
+    # reviews cannot establish that this combination was reviewed.
+    if with_receipts:
+        require(digests == RECEIPT_PINS)
+    else:
+        require(digests in (PINS, {**PINS, "main": INTEGRATED_MAIN}))
+
+
+def sources(*, with_receipts):
     root = Path("apps/nexus-api/nexus_api")
     result = {}
-    for name, expected in PINS.items():
+    for name in RECEIPT_PINS:
         path = root / (name.replace(".", "/") + ".py")
+        if name == "campaign_receipts" and not with_receipts:
+            # Even a dangling helper would be unexpected on the older trees.
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            raise RuntimeError("unexpected receipt module")
         require(path.is_file() and path.resolve() == Path.cwd() / path)
-        data = path.read_bytes()
-        allowed = (expected, INTEGRATED_MAIN) if name == "main" else (expected,)
-        require(hashlib.sha256(data).hexdigest() in allowed)
-        result[name] = data
+        result[name] = path.read_bytes()
+    check_profile(
+        {k: hashlib.sha256(data).hexdigest() for k, data in result.items()},
+        with_receipts=with_receipts,
+    )
     require(result["main"].count(b'app.include_router(campaigns.router, prefix="/api/v1")') == 1)
     return result
 
@@ -104,7 +131,8 @@ def make_app(verified, reads):
     from pydantic import BaseModel
 
     # Never resolve the application package, its startup code or a .pyc.
-    # Only execute the four verified modules. The entry point is read only.
+    # Only execute the four CRM modules. The entry point, scheduling router
+    # and receipt helper are checked as bytes only.
     def install(name, **bindings):
         module = ModuleType(name)
         vars(module).update(bindings)
@@ -165,6 +193,12 @@ def make_app(verified, reads):
     install("probe.services.scheduled_actions", enqueue_campaign_social_schedule=forbidden)
     install("probe.services.tulana_feedback", push_tulana_buyer_signal=forbidden)
     load("idempotency").IdempotencyContext.save = forbidden
+    if "campaign_receipts" in verified:
+        # The scheduling and feedback handlers share this router. The CRM
+        # request must never try to use their separate receipt protocol.
+        install(
+            "probe.campaign_receipts", CampaignReceipt=forbidden, get_campaign_receipt=forbidden
+        )
     load("schemas.tulana_campaign")
     validation = load("services.tulana_campaign")
     validation.import_tulana_packs = forbidden
@@ -174,9 +208,9 @@ def make_app(verified, reads):
     return app, campaigns, validation
 
 
-async def check():
+async def check(*, with_receipts):
     reads = []
-    app, campaigns, validation = make_app(sources(), reads)
+    app, campaigns, validation = make_app(sources(with_receipts=with_receipts), reads)
     body = {
         "sku_key": "fixture",
         "audience": "sample",
@@ -252,13 +286,17 @@ async def check():
 if __name__ == "__main__":
     try:
         require(sys.version_info[:2] == (3, 12) and sys.flags.isolated and sys.dont_write_bytecode)
-        require(sys.argv == ["-"])
+        require(sys.argv in (["-"], ["-", *PROFILE]))
+        with_receipts = sys.argv[1:] == PROFILE
         signal.alarm(30)
         logging.disable(logging.CRITICAL)
         sys.addaudithook(deny_io)
-        asyncio.run(check())
+        asyncio.run(check(with_receipts=with_receipts))
         require(not blocked)
     except BaseException:
         print("SELVA_CRM_HANDOFF_OFFLINE_V1_FAILED", file=sys.stderr)
         raise SystemExit(1) from None
-    print("SELVA_CRM_HANDOFF_OFFLINE_V1_OK")
+    if with_receipts:
+        print("SELVA_CRM_HANDOFF_CAMPAIGN_RECEIPTS_V1_OK")
+    else:
+        print("SELVA_CRM_HANDOFF_OFFLINE_V1_OK")

@@ -19,10 +19,22 @@ provenance of a build. Do not use a shared runtime or a deployed container.
 
 Set `REVIEWED_IMAGE` to the full reference from that record, in the form
 `ghcr.io/madfam-org/selva-nexus-api@sha256:<64 lowercase hex digits>`. From the
-root of this checkout run
+root of this checkout, choose one invocation from the approved source record.
+Do not try several profiles to obtain a passing result.
+
+For the earlier combination of #456 and #459 or the integrated #454 through
+#459, use the default.
 
 ```sh
 python3 -I -B scripts/verify_campaign_image.py --image "$REVIEWED_IMAGE"
+```
+
+For the integrated entry point with the planning and receipt changes from
+#464, #465 and #467, explicitly select the campaign receipt profile.
+
+```sh
+python3 -I -B scripts/verify_campaign_image.py --image "$REVIEWED_IMAGE" \
+  --profile campaign-receipts
 ```
 
 The launcher uses the local Docker socket and an empty CLI configuration. It
@@ -39,12 +51,19 @@ this run, image ID and unique run label before removing the disposable test
 container. If identification or cleanup fails, leave the result unverified
 and check the disposable machine before reuse.
 
-The checker verifies the router, request schema, validation service and
-idempotency helper against their reviewed contents. It also checks the router
-registration in one of two known versions of the entry point. These versions
-cover the joint review of #456 and #459 and the combined review of #454 through
-#459. The CRM change alone lacks the required execution changes. A different
-source hash requires fresh review. Never update a pin just to clear a failure.
+The checker matches one complete set of files. Both profiles check the
+registered entry point and scheduling router, then exercise the same CRM
+handler, request schema, validation service and idempotency helper. The
+receipt profile also pins the separate receipt module. The default requires
+that module to be absent. Each invocation requires its own exact response.
+There is no automatic fallback.
+
+The receipt module and scheduling router are read as bytes only. Attempting
+to use the scheduling or feedback receipt dependency during CRM handling
+fails the check. The dashboard in #466 is outside this API image. A passing
+result cannot verify dashboard behavior or the two scheduling routes.
+The CRM change alone lacks the required execution changes. Review any new
+source combination separately. Never update a pin just to clear a failure.
 
 ## What the result demonstrates
 
@@ -60,7 +79,7 @@ organization, a synthetic pack and read-only substitutes for external services.
 - Any attempted enqueue, cache write, outbox creation or import fails the check.
 
 Record the returned image reference, local image ID, build revision, verifier
-revision, time and outcome with the private review. Exit 0 establishes the
+revision, source profile, time and outcome with the private review. Exit 0 establishes the
 isolated result for that image only. On any failure, leave verification open
 and investigate the artifact. Do not send a live request, replay a receipt or
 retry a campaign to obtain evidence.

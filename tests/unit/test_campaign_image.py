@@ -18,18 +18,25 @@ spec = importlib.util.spec_from_file_location(
 )
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
+probe_spec = importlib.util.spec_from_file_location(
+    "verify_crm_handoff", HERE / "verify_crm_handoff.py"
+)
+probe = importlib.util.module_from_spec(probe_spec)
+probe_spec.loader.exec_module(probe)
 
 IMAGE = "ghcr.io/madfam-org/selva-nexus-api"
 DIGEST = "sha256:" + "1" * 64
 REFERENCE = f"{IMAGE}@{DIGEST}"
 ID = "sha256:" + "2" * 64
 OK = b"SELVA_CRM_HANDOFF_OFFLINE_V1_OK\n"
+RECEIPT_OK = b"SELVA_CRM_HANDOFF_CAMPAIGN_RECEIPTS_V1_OK\n"
 SOURCE = "https://github.com/madfam-org/selva-office"
 
 
 class CampaignVerificationTests(unittest.TestCase):
     def setUp(self):
         self.metadata = [ID, "linux", "amd64", None, [REFERENCE], SOURCE]
+        self.profile = []
         self.stdout = OK
         self.stderr = b""
         self.calls = []
@@ -82,7 +89,8 @@ class CampaignVerificationTests(unittest.TestCase):
             raw = value if isinstance(value, bytes) else json.dumps(value).encode()
             return subprocess.CompletedProcess(args, 0, raw, b"")
         self.assertEqual(self.calls, ["image", "run"])
-        self.assertEqual(args[-4:], [REFERENCE, "-I", "-B", "-"])
+        tail = [REFERENCE, "-I", "-B", "-", *self.profile]
+        self.assertEqual(args[-len(tail) :], tail)
         flags = [
             "--rm",
             "--init",
@@ -105,7 +113,7 @@ class CampaignVerificationTests(unittest.TestCase):
             "--workdir=/app",
             "--entrypoint=/app/.venv/bin/python",
         ]
-        self.assertCountEqual(args[6:-4], flags)
+        self.assertCountEqual(args[6 : -len(tail)], flags)
         self.assertEqual(opts["input"], (HERE / "verify_crm_handoff.py").read_bytes())
         self.assertEqual(hashlib.sha256(opts["input"]).hexdigest(), check.PROBE_SHA256)
         return subprocess.CompletedProcess(args, 0, self.stdout, self.stderr)
@@ -135,12 +143,80 @@ class CampaignVerificationTests(unittest.TestCase):
         self.launch(["--image", REFERENCE], 0)
         self.assertEqual(self.calls, ["image", "run"])
 
+    def test_receipt_profile_requires_its_own_success_and_never_retries(self):
+        self.profile = ["--profile", "campaign-receipts"]
+        args = ["--image", REFERENCE, *self.profile]
+        self.stdout = RECEIPT_OK
+        self.launch(args, 0)
+        self.assertEqual(self.calls, ["image", "run"])
+        for output in (OK, OK + RECEIPT_OK, RECEIPT_OK + b" "):
+            with self.subTest(output=output):
+                self.stdout = output
+                self.launch(args)
+                self.assertEqual(self.calls, ["image", "run"])
+        self.profile = []
+        self.stdout = RECEIPT_OK
+        self.launch(["--image", REFERENCE])
+        self.assertEqual(self.calls, ["image", "run"])
+
+    def test_profiles_match_whole_source_sets_only(self):
+        old = probe.PINS
+        joined = {**old, "main": probe.INTEGRATED_MAIN}
+        recent = probe.RECEIPT_PINS
+        self.assertEqual(set(recent), set(old) | {"campaign_receipts"})
+        self.assertEqual(recent["main"], joined["main"])
+        self.assertEqual(
+            {key for key in joined if joined[key] != recent[key]},
+            {"routers.campaigns", "routers.scheduled_actions", "schemas.tulana_campaign"},
+        )
+        for recorded in (old, joined, recent):
+            flag = recorded is recent
+            probe.check_profile(recorded, with_receipts=flag)
+            with self.assertRaises(RuntimeError):
+                probe.check_profile(recorded, with_receipts=not flag)
+            for key in recorded:
+                with self.subTest(key=key, combined=flag):
+                    missing = dict(recorded)
+                    del missing[key]
+                    for changed in (missing, {**recorded, key: "0" * 64}):
+                        with self.assertRaises(RuntimeError):
+                            probe.check_profile(changed, with_receipts=flag)
+        for mask in range(16):
+            combined = dict(joined)
+            for bit, name in enumerate(
+                (
+                    "routers.campaigns",
+                    "routers.scheduled_actions",
+                    "schemas.tulana_campaign",
+                    "campaign_receipts",
+                )
+            ):
+                if mask & (1 << bit):
+                    combined[name] = recent[name]
+            for flag in (False, True):
+                if mask == (15 if flag else 0):
+                    continue
+                with self.subTest(mask=mask, combined=flag), self.assertRaises(RuntimeError):
+                    probe.check_profile(combined, with_receipts=flag)
+
     def test_bad_arguments_stop_before_the_runtime(self):
         for args in [
             [],
             [REFERENCE],
             ["--staging", REFERENCE],
             ["--image", REFERENCE, "--staging"],
+            ["--image", REFERENCE, "--profile"],
+            ["--image", REFERENCE, "--profile", "auto"],
+            ["--image", REFERENCE, "--profile", "campaign-receipts", "--staging"],
+            [
+                "--image",
+                REFERENCE,
+                "--profile",
+                "campaign-receipts",
+                "--profile",
+                "campaign-receipts",
+            ],
+            ["--profile", "campaign-receipts", "--image", REFERENCE],
         ]:
             with self.subTest(args=args):
                 self.launch(args, 2)
