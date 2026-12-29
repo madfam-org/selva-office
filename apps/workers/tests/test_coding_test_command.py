@@ -71,10 +71,12 @@ def test_test_node_runs_pytest_in_worktree(tmp_path: Path, monkeypatch: pytest.M
 
     worktree = _worktree_with_passing_test(tmp_path)
     _wrong_python_first_on_path(monkeypatch, tmp_path)
-    tool = BashTool(timeout_seconds=120)
+
+    def make_runner(*, allowed_cwd: str) -> BashTool:
+        return BashTool(allowed_cwd=allowed_cwd, timeout_seconds=120)
 
     with (
-        patch.object(coding, "_bash_tool", tool),
+        patch.object(coding, "BashTool", side_effect=make_runner) as tool,
         patch("selva_workers.event_emitter.emit_event", new_callable=AsyncMock),
         patch(
             "selva_workers.config.get_settings",
@@ -91,7 +93,7 @@ def test_test_node_runs_pytest_in_worktree(tmp_path: Path, monkeypatch: pytest.M
             }
         )
 
-    assert tool.allowed_cwd == str(worktree)
+    tool.assert_called_once_with(allowed_cwd=str(worktree))
     assert result["test_results"]["source"] == "pytest"
     assert result["test_results"]["passed"] is True
     assert "1 passed" in result["test_results"]["raw_output"]

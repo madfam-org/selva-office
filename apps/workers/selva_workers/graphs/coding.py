@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json as _json
 import logging
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ from langgraph.graph import END, StateGraph
 from langgraph.types import interrupt
 
 from ..event_emitter import instrumented_node
-from ..tools.bash_tool import BashTool
+from ..tools.bash_tool import BashResult, BashTool
 from ..ui_audit import (
     approval_summary,
     finalize_after_review,
@@ -26,9 +27,6 @@ from .base import BaseGraphState, check_permission
 from .base import run_async as _run_async
 
 logger = logging.getLogger(__name__)
-
-# Shared BashTool instance for test execution.
-_bash_tool = BashTool()
 
 # The test node's command. It runs in the worktree via BashTool's working
 # directory, so it carries no ``cd`` or shell operators. It names the
@@ -147,12 +145,10 @@ def plan(state: CodingState) -> CodingState:
 
             git_tool = GitTool()
             task_id = state.get("task_id", "unknown")
-            worktree_path = _run_async(
-                git_tool.create_worktree(repo_path, f"selva/task-{task_id}")
-            )
+            worktree_path = _run_async(git_tool.create_worktree(repo_path, f"selva/task-{task_id}"))
             logger.info("Created worktree at %s", worktree_path)
         except Exception:
-            logger.warning("Failed to create worktree; working in-place", exc_info=True)
+            logger.warning("Failed to create coding worktree")
 
     task_id = state.get("task_id", "unknown")
     branch = state.get("branch_name") or f"selva/task-{task_id}"
@@ -173,16 +169,11 @@ def implement(state: CodingState) -> CodingState:
     """Write code changes based on the implementation plan.
 
     Calls the inference router with the current plan step context.
-    Falls back to a placeholder change record when no LLM is available.
-    Commands execute inside the worktree when available.
+    Only apply actual generated files inside the task's worktree.
     """
     messages = state.get("messages", [])
     iteration = state.get("iteration", 0) + 1
-
-    # Constrain BashTool to the worktree directory if available.
     worktree_path = state.get("worktree_path")
-    if worktree_path:
-        _bash_tool.allowed_cwd = worktree_path
 
     # Permission check before writing files.
     from selva_permissions.types import PermissionLevel
@@ -196,14 +187,14 @@ def implement(state: CodingState) -> CodingState:
             "status": "blocked",
         }
 
-    code_output: str | None = None
-    llm_available = False
+    if not worktree_path:
+        return _failed(state, "No coding worktree available.")
+
     max_retries = 2
     try:
         from ..inference import call_llm, get_model_router
 
         router = get_model_router()
-        llm_available = True
         plan_msg = next(
             (
                 m
@@ -252,7 +243,7 @@ def implement(state: CodingState) -> CodingState:
 
             try:
                 parsed = _json.loads(raw)
-                if isinstance(parsed.get("files"), list):
+                if isinstance(parsed, dict) and isinstance(parsed.get("files"), list):
                     code_output = raw
                     break
                 last_error = "Response missing 'files' array"
@@ -265,52 +256,30 @@ def implement(state: CodingState) -> CodingState:
                     last_error,
                 )
         else:
-            # All retries exhausted — fail the node
-            if llm_available:
-                error_msg = AIMessage(
-                    content=(
-                        f"LLM failed to produce valid JSON after "
-                        f"{1 + max_retries} attempts: {last_error}"
-                    ),
-                )
-                return {
-                    **state,
-                    "messages": [*messages, error_msg],
-                    "status": "error",
-                }
-
+            return _failed(state, "No valid implementation after bounded refinement.")
     except Exception:
-        logger.warning(
-            "Failed to generate code via LLM; falling through to placeholder path",
-            exc_info=True,
+        return _failed(state, "Implementation unavailable.")
+
+    # A missing content field must not become an empty write.
+    files = parsed["files"]
+    if not files or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("path"), str)
+        or not item["path"].strip()
+        or not isinstance(item.get("content"), str)
+        for item in files
+    ):
+        return _failed(state, "Incomplete implementation.")
+    try:
+        files_written = _write_files_to_worktree(
+            worktree_path, code_output, state, placeholder_ok=False
         )
+    except (OSError, ValueError):
+        return _failed(state, "Implementation write failed.")
+    if len(files_written) != len(files):
+        return _failed(state, "Incomplete implementation.")
 
-    # Guard: if LLM was available but call_llm raised mid-loop (or any other
-    # path left code_output unset), do NOT fall through to a silent placeholder
-    # write — that would report success despite producing nothing usable.
-    # The conditional edge `_route_after_implement` short-circuits to END on
-    # status == "error"; downstream nodes (push_gate) also check for it.
-    if code_output is None and llm_available:
-        error_msg = AIMessage(
-            content="LLM call failed after retries; aborting implement node.",
-        )
-        return {
-            **state,
-            "messages": [*messages, error_msg],
-            "status": "error",
-            "result": {"error": "LLM call failed after retries"},
-            "iteration": iteration,
-        }
-
-    # Write files to worktree from LLM output or placeholder.
-    files_written = _write_files_to_worktree(
-        worktree_path,
-        code_output,
-        state,
-        placeholder_ok=not llm_available,
-    )
-
-    summary = code_output[:500] if code_output else f"Implementation iteration {iteration}"
+    summary = code_output[:500]
 
     change_record: dict[str, Any] = {
         "iteration": iteration,
@@ -330,6 +299,7 @@ def implement(state: CodingState) -> CodingState:
         **state,
         "messages": [*messages, impl_message],
         "status": "implementing",
+        "test_results": None,
         "code_changes": [*existing_changes, change_record],
         "iteration": iteration,
     }
@@ -387,81 +357,87 @@ def _write_files_to_worktree(
     return files_written
 
 
-@instrumented_node
-def test(state: CodingState) -> CodingState:
-    """Run the test suite against the current code changes.
-
-    Returns test results that drive the conditional edge: pass goes to
-    review, fail loops back to implement.
-
-    Attempts to run ``pytest`` via BashTool for real test execution.
-    Falls back to simulated (deterministic) results if pytest is
-    unavailable or the subprocess fails.
-    """
-    messages = state.get("messages", [])
-    iteration = state.get("iteration", 0)
-
-    # -- Attempt real test execution via BashTool -----------------------------
-    # BashTool runs without a shell, so the worktree is set as the working
-    # directory rather than chained into the command.
-    worktree_path = state.get("worktree_path")
-    if worktree_path:
-        _bash_tool.allowed_cwd = worktree_path
-
-    try:
-        bash_result = _run_async(_bash_tool.execute(TEST_COMMAND))
-
-        if bash_result.success:
-            # Parse basic pass/fail from pytest output.
-            output = bash_result.stdout
-            passed = "failed" not in output.lower() or "passed" in output.lower()
-            test_results: dict[str, Any] = {
-                "passed": passed,
-                "raw_output": output,
-                "iteration": iteration,
-                "source": "pytest",
-            }
-        else:
-            # pytest ran but returned a non-zero exit code (test failures).
-            test_results = {
-                "passed": False,
-                "raw_output": bash_result.stdout,
-                "stderr": bash_result.stderr,
-                "iteration": iteration,
-                "source": "pytest",
-            }
-
-        logger.info(
-            "pytest execution completed (return_code=%d, passed=%s)",
-            bash_result.return_code,
-            test_results["passed"],
-        )
-
-    except Exception as exc:
-        # -- Fallback: simulated results when BashTool / pytest unavailable ---
-        logger.warning(
-            "BashTool pytest execution failed (%s); falling back to simulated results.",
-            exc,
-        )
-        passed = iteration >= 1  # first attempt passes for deterministic behavior
-        test_results = {
-            "passed": passed,
-            "total": 10,
-            "failures": 0 if passed else 2,
-            "iteration": iteration,
-            "source": "simulated",
-        }
-
-    test_message = AIMessage(
-        content=f"Tests {'passed' if test_results['passed'] else 'failed'} "
-        f"(iteration {iteration}, source={test_results.get('source', 'unknown')}).",
-        additional_kwargs={"action_category": "bash_execute", "test_results": test_results},
-    )
-
+def _failed(state: CodingState, reason: str) -> CodingState:
     return {
         **state,
-        "messages": [*messages, test_message],
-        "test_results": test_results,
+        "status": "error",
+        "messages": [*state.get("messages", []), AIMessage(content=reason)],
+        "result": {"error": reason},
+    }
+
+
+def _succeeded(outcome: BashResult) -> bool:
+    return (
+        type(outcome.return_code) is int
+        and outcome.return_code == 0
+        and outcome.timed_out is False
+        and outcome.success is True
+    )
+
+
+def _verified_tests(state: CodingState) -> bool:
+    results = state.get("test_results") or {}
+    return (
+        results.get("source") == "pytest"
+        and type(results.get("iteration")) is int
+        and results["iteration"] == state.get("iteration")
+        and type(results.get("return_code")) is int
+        and results["return_code"] == 0
+        and results.get("passed") is True
+        and results.get("timed_out") is False
+    )
+
+
+@instrumented_node
+def test(state: CodingState) -> CodingState:
+    """Require actual pytest evidence, scoped to this task and iteration."""
+    iteration = state.get("iteration", 0)
+    worktree_path = state.get("worktree_path")
+    if not worktree_path:
+        return _failed({**state, "test_results": None}, "No test worktree available.")
+
+    try:
+        # A shared mutable cwd can attribute one concurrent job's tests to another.
+        runner = BashTool(allowed_cwd=worktree_path)
+        outcome = _run_async(runner.execute(TEST_COMMAND))
+        summary = outcome.stdout.rstrip().rsplit("\n", 1)[-1].strip("= ")
+        failed = bool(re.search(r"\b[1-9]\d* (?:failed|errors?)\b", summary))
+        passed = (
+            _succeeded(outcome)
+            and not failed
+            and bool(re.search(r"(?:^|, )[1-9]\d* passed\b", summary))
+        )
+        results = {
+            "source": "pytest",
+            "iteration": iteration,
+            "return_code": outcome.return_code,
+            "timed_out": outcome.timed_out,
+            "passed": passed,
+            "raw_output": outcome.stdout,
+        }
+        if not passed:
+            results["stderr"] = outcome.stderr
+    except Exception:
+        unavailable = {"source": "unavailable", "iteration": iteration, "passed": False}
+        return _failed({**state, "test_results": unavailable}, "Test runner unavailable.")
+
+    updated: CodingState = {**state, "test_results": results}
+    # A missing executable/module can also exit 1. Only refine a genuine failure.
+    if not passed and not (
+        failed
+        and type(outcome.return_code) is int
+        and outcome.return_code == 1
+        and outcome.timed_out is False
+        and iteration < 3
+    ):
+        return _failed(updated, "No passing test evidence.")
+    test_message = AIMessage(
+        content=f"Tests {'passed' if passed else 'failed'} (iteration {iteration}, source=pytest).",
+        additional_kwargs={"action_category": "bash_execute", "test_results": results},
+    )
+    return {
+        **updated,
+        "messages": [*state.get("messages", []), test_message],
         "status": "testing",
     }
 
@@ -538,7 +514,12 @@ def push_gate(state: CodingState) -> CodingState:
     Uses LangGraph's ``interrupt()`` to pause the graph.  The Tactician
     must walk to the agent's Review Station and press 'A' to approve.
     """
-    branch: str = state.get("branch_name") or "feature/auto-changes"
+    worktree_path = state.get("worktree_path")
+    branch = state.get("branch_name")
+    if not (
+        worktree_path and branch and state.get("status") == "reviewed" and _verified_tests(state)
+    ):
+        return _failed(state, "Missing current review, tests or push target.")
     code_changes = state.get("code_changes", [])
 
     approval_context = {
@@ -554,83 +535,80 @@ def push_gate(state: CodingState) -> CodingState:
     # This call pauses graph execution and emits an interrupt event.
     decision = interrupt(approval_context)
 
-    # Execution resumes here after the human responds.
-    worktree_path = state.get("worktree_path")
-
-    if decision.get("approved", False):
-        push_message = AIMessage(
-            content=f"Push approved. Pushing to branch '{branch}'.",
+    if not isinstance(decision, dict) or decision.get("approved") is not True:
+        feedback = decision.get("feedback") if isinstance(decision, dict) else None
+        deny_message = AIMessage(
+            content=f"Push denied. Feedback: {feedback or 'No feedback provided'}",
             additional_kwargs={"action_category": "git_push"},
         )
-        # Commit and push before cleaning up the worktree.
-        if worktree_path:
-            try:
-                from ..config import get_settings as _get_worker_settings
-                from ..tools.git_tool import GitTool
-
-                settings = _get_worker_settings()
-                git_tool = GitTool()
-                _run_async(
-                    git_tool.configure_identity(
-                        worktree_path,
-                        settings.git_author_name,
-                        settings.git_author_email,
-                    )
-                )
-                commit_msg = f"selva: {state.get('description', 'agent changes')[:200]}"
-                commit_result = _run_async(git_tool.commit(worktree_path, commit_msg))
-                if commit_result.return_code == 0:
-                    push_result = _run_async(
-                        git_tool.push(worktree_path, branch, token=settings.github_token)
-                    )
-                    if push_result.return_code != 0:
-                        logger.error("Git push failed: %s", push_result.stderr)
-                    else:
-                        # Create a PR (fire-and-forget).
-                        _create_pr_after_push(git_tool, worktree_path, branch, state)
-                else:
-                    logger.warning(
-                        "Git commit failed (no changes?): %s",
-                        commit_result.stderr,
-                    )
-            except Exception:
-                logger.warning("Failed to commit/push", exc_info=True)
-
-            # Cleanup worktree after commit+push.
-            try:
-                git_tool_cleanup = GitTool()
-                _run_async(git_tool_cleanup.cleanup_worktree(worktree_path))
-                logger.info("Cleaned up worktree at %s", worktree_path)
-            except Exception:
-                logger.warning("Failed to cleanup worktree", exc_info=True)
         return {
             **state,
-            "messages": [*state.get("messages", []), push_message],
-            "status": "pushed",
-            "worktree_path": None,
+            "messages": [*state.get("messages", []), deny_message],
+            "status": "denied",
+            "result": {"error": "Push denied."},
         }
 
-    # Denied -- cleanup worktree and record feedback.
-    if worktree_path:
+    # Never replay a failed or ambiguous operation, or discard its worktree.
+    try:
+        from ..config import get_settings as _get_worker_settings
+        from ..tools.git_tool import GitTool
+
+        settings = _get_worker_settings()
+        git_tool = GitTool()
+        identity = (settings.git_author_name, settings.git_author_email)
+        if (
+            git_tool.prepare_publication(
+                worktree_path, branch, identity, approved=decision["approved"]
+            )
+            is not True
+        ):
+            return _failed(
+                state, "Dedicated worker Git integration unavailable. Worktree retained."
+            )
+        commit_msg = f"selva: {state.get('description', 'agent changes')[:200]}"
+        commit_result = _run_async(
+            git_tool.commit(
+                worktree_path,
+                commit_msg,
+                identity=identity,
+            )
+        )
+        if not _succeeded(commit_result):
+            return _failed(state, "Git commit failed.")
+        push_result = _run_async(git_tool.push(worktree_path, branch))
+        if not _succeeded(push_result):
+            return _failed(state, "Git push not confirmed.")
+    except Exception:
+        return _failed(state, "Git operation not confirmed.")
+
+    # A PR is best effort and is not part of the push acknowledgement.
+    retained: str | None = worktree_path
+    if _create_pr_after_push(git_tool, worktree_path, branch, state):
         try:
-            from ..tools.git_tool import GitTool
-
-            git_tool = GitTool()
-            _run_async(git_tool.cleanup_worktree(worktree_path))
-            logger.info("Cleaned up worktree at %s (push denied)", worktree_path)
+            if _succeeded(_run_async(git_tool.cleanup_worktree(worktree_path))):
+                retained = None
         except Exception:
-            logger.warning("Failed to cleanup worktree", exc_info=True)
-
-    feedback = decision.get("feedback", "No feedback provided")
-    deny_message = AIMessage(
-        content=f"Push denied. Feedback: {feedback}",
+            logger.warning("Worktree cleanup not confirmed.")
+    push_message = AIMessage(
+        content=f"Push approved and acknowledged for branch '{branch}'.",
         additional_kwargs={"action_category": "git_push"},
     )
     return {
         **state,
-        "messages": [*state.get("messages", []), deny_message],
-        "status": "denied",
-        "worktree_path": None,
+        "messages": [*state.get("messages", []), push_message],
+        "status": "pushed",
+        "worktree_path": retained,
+        "result": {
+            "coding": {
+                "test_source": "pytest",
+                "test_exit": 0,
+                "tests_passed": True,
+                "approved": True,
+                "commit_exit": commit_result.return_code,
+                "push_exit": push_result.return_code,
+                "pushed": True,
+            },
+        },
     }
 
 
@@ -639,16 +617,12 @@ def _create_pr_after_push(
     worktree_path: str,
     branch: str,
     state: CodingState,
-) -> None:
+) -> bool:
     """Create a GitHub PR after a successful push (fire-and-forget).
 
     Failures are logged but never raised — PR creation is best-effort.
     """
     try:
-        from ..config import get_settings as _get_worker_settings
-
-        settings = _get_worker_settings()
-
         description = state.get("description", "Agent changes")
         code_changes = state.get("code_changes", [])
         file_count = sum(len(c.get("files_modified", [])) for c in code_changes)
@@ -665,39 +639,43 @@ def _create_pr_after_push(
                 branch,
                 title,
                 body,
-                token=settings.github_token,
             )
         )
-        if pr_result.return_code == 0:
-            logger.info("PR created for branch %s: %s", branch, pr_result.stdout.strip())
-        else:
-            logger.warning("PR creation failed: %s", pr_result.stderr)
+        if _succeeded(pr_result):
+            return True
     except Exception:
-        logger.warning("Failed to create PR for branch %s", branch, exc_info=True)
+        logger.warning("PR creation raised after push.")
+    logger.warning("PR creation not confirmed. Keeping worktree for review.")
+    return False
 
 
 # -- Conditional edge routing -------------------------------------------------
 
 
 def _route_after_implement(state: CodingState) -> str:
-    """Route after implement: error goes to END, otherwise test."""
-    if state.get("status") == "error":
+    """Stop on a missing implementation or denied write."""
+    if state.get("status") != "implementing":
         return END
     return "test"
 
 
 def _route_after_test(state: CodingState) -> str:
     """Decide whether to proceed to review or loop back to implement."""
-    test_results = state.get("test_results")
-    if test_results and test_results.get("passed"):
+    if state.get("status") != "testing":
+        return END
+    if _verified_tests(state):
         return "ui_audit"
-
-    # Guard against infinite loops.
-    if state.get("iteration", 0) >= 3:
-        logger.warning("Max implementation iterations reached; proceeding to review anyway.")
-        return "ui_audit"
-
-    return "implement"
+    results = state.get("test_results") or {}
+    if (
+        results.get("source") == "pytest"
+        and results.get("return_code") == 1
+        and results.get("passed") is False
+        and results.get("timed_out") is False
+        and results.get("iteration") == state.get("iteration")
+        and state.get("iteration", 0) < 3
+    ):
+        return "implement"
+    return END
 
 
 def _route_after_ui_audit(state: CodingState) -> str:
@@ -725,6 +703,7 @@ def build_coding_graph() -> StateGraph:
                    +--- (fail) --------+            |              +-> END (UI gate
                    +--- (impeccable findings, once) +                   blocked)
 
+    Unavailable or exhausted tests stop at END without seeking push approval.
     ``ui_audit`` is a no-op unless the task is UI/UX or changed UI files.
     """
     graph = StateGraph(CodingState)
@@ -746,7 +725,7 @@ def build_coding_graph() -> StateGraph:
     graph.add_conditional_edges(
         "test",
         _route_after_test,
-        {"ui_audit": "ui_audit", "implement": "implement"},
+        {"ui_audit": "ui_audit", "implement": "implement", END: END},
     )
     graph.add_conditional_edges(
         "ui_audit",
