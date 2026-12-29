@@ -43,7 +43,7 @@ export interface TulanaSkuCampaignPack {
 export interface TulanaImportRequest {
   packs: TulanaSkuCampaignPack[];
   allow_blocked?: boolean;
-  dispatch_tasks?: boolean;
+  planning_mode?: 'review_only';
 }
 
 export interface TulanaPackValidation {

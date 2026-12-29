@@ -77,11 +77,13 @@ not `CLAUDE.md`.
 
 ## Nexus API surfaces (campaign orchestration)
 
-Phase 2 Tulana import (shipped):
+Tulana import contract:
 
-- `POST /api/v1/campaigns/import-tulana-pack` — validate/rank Tulana SKU packs;
-  optional `dispatch_tasks` enqueues `intelligence` graph tasks with
-  `campaign_category: sku_campaign_planning`.
+- `POST /api/v1/campaigns/import-tulana-pack` validates and ranks SKU packs.
+  Import alone creates no task. Only send `"planning_mode": "review_only"` for
+  an explicit human choice to request drafts. Scheduling is a separate action.
+  Legacy `dispatch_tasks` accepts only false on import-only requests. Never
+  upgrade or retry a legacy planning request automatically.
 - Router: `apps/nexus-api/nexus_api/routers/campaigns.py`
 - Contract tests: `apps/nexus-api/tests/test_tulana_campaign_import.py`
 - Human doc: `docs/TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md`

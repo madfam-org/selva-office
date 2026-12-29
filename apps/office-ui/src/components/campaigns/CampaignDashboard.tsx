@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FC } from 'react';
 import { CloseButton } from '@selva/ui';
 import type { TaskBoardItem } from '@selva/shared-types';
 
@@ -57,8 +57,13 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   const [tab, setTab] = useState<TabId>('import');
   const [importJson, setImportJson] = useState('');
   const [allowBlocked, setAllowBlocked] = useState(false);
-  const [dispatchTasks, setDispatchTasks] = useState(true);
-  const [selectedPack, setSelectedPack] = useState<TulanaSkuCampaignPack | null>(null);
+  const [requestPlanning, setRequestPlanning] = useState(false);
+  const planningHint = useId();
+  const exportHint = useId();
+  const skuRef = useRef<HTMLSelectElement>(null);
+  const textHint = useId();
+  const [selectedSku, setSelectedSku] = useState<string>();
+  const [textOwner, setTextOwner] = useState<TulanaSkuCampaignPack | null>(null);
   const [draftVariants, setDraftVariants] = useState('');
   const [socialPlatform, setSocialPlatform] = useState<SocialPlatform>('reddit');
   const [redditSubreddit, setRedditSubreddit] = useState('selva');
@@ -74,6 +79,14 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     submitFeedback,
     reset: resetCampaigns,
   } = useCampaigns();
+
+  // Never resolve a previous selection against a replacement import by SKU alone.
+  const accepted = lastImport?.accepted ?? [];
+  const activeSku = selectedSku ?? accepted[0]?.sku_key ?? '';
+  const matches = accepted.filter((pack) => pack.sku_key === activeSku);
+  const selectedPack = matches.length === 1 ? matches[0] : null;
+  const previousText = Boolean(draftVariants || feedbackSummary) && textOwner !== selectedPack;
+  const actionBlocked = !selectedPack || previousText || campaignStatus === 'loading';
 
   const { board, refresh: refreshBoard } = useTaskBoard();
   const {
@@ -117,48 +130,64 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     if (!open) {
       setTab('import');
       setImportJson('');
-      setSelectedPack(null);
+      setRequestPlanning(false);
+      setSelectedSku(undefined);
+      setTextOwner(null);
       setDraftVariants('');
       setFeedbackSummary('');
       resetCampaigns();
     }
   }, [open, resetCampaigns]);
 
-  useEffect(() => {
-    if (lastImport?.accepted.length && !selectedPack) {
-      setSelectedPack(lastImport.accepted[0] ?? null);
-    }
-  }, [lastImport, selectedPack]);
-
   const handleImport = useCallback(async () => {
+    setRequestPlanning(false);
+    let packs: TulanaSkuCampaignPack[];
     try {
-      const packs = parseTulanaImportJson(importJson);
-      const result = await importPacks(
-        { packs, allow_blocked: allowBlocked, dispatch_tasks: dispatchTasks },
-        `tulana-import-ui:${Date.now()}`,
+      packs = parseTulanaImportJson(importJson);
+    } catch {
+      addToast('Paste a JSON array of Tulana packs or an object with a packs array.', 'error');
+      return;
+    }
+    const result = await importPacks(
+      {
+        packs,
+        allow_blocked: allowBlocked,
+        ...(requestPlanning ? { planning_mode: 'review_only' as const } : {}),
+      },
+      `tulana-import-ui:${Date.now()}`,
+    );
+    if (!result) return;
+    if (lastImport) setSelectedSku('');
+    const tasks = result.dispatched_task_ids.length;
+    const expected = requestPlanning ? result.accepted.length : 0;
+    const summary = `Accepted ${result.accepted.length}. Rejected ${result.rejected.length}.`;
+    if (tasks !== expected) {
+      addToast(
+        `${summary} Planning task count differs from the request. Check Campaign Tasks before retrying.`,
+        'warning',
       );
-      if (result) {
-        addToast(
-          `Imported ${result.accepted.length} SKU(s); dispatched ${result.dispatched_task_ids.length}`,
-          'success',
-        );
-        await refreshBoard();
-        setTab('tasks');
-      }
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Invalid JSON', 'error');
+    } else {
+      addToast(
+        `${summary} Planning tasks requested ${tasks}.`,
+        result.rejected.length ? 'warning' : 'success',
+      );
+    }
+    if (tasks) {
+      void refreshBoard();
+      setTab((current) => (current === 'import' ? 'tasks' : current));
     }
   }, [
     importJson,
     allowBlocked,
-    dispatchTasks,
+    requestPlanning,
     importPacks,
+    lastImport,
     addToast,
     refreshBoard,
   ]);
 
   const handleScheduleSocial = useCallback(async () => {
-    if (!selectedPack) {
+    if (!selectedPack || actionBlocked) {
       addToast('Select a Tulana pack first', 'warning');
       return;
     }
@@ -202,6 +231,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     }
   }, [
     selectedPack,
+    actionBlocked,
     draftVariants,
     socialPlatform,
     redditSubreddit,
@@ -211,7 +241,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   ]);
 
   const handleFeedback = useCallback(async () => {
-    if (!selectedPack || !feedbackSummary.trim()) {
+    if (!selectedPack || actionBlocked || !feedbackSummary.trim()) {
       addToast('Pack + summary required for Tulana feedback', 'warning');
       return;
     }
@@ -227,7 +257,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     if (result) {
       addToast(result.message || 'Feedback sent to Tulana', 'success');
     }
-  }, [selectedPack, feedbackSummary, submitFeedback, addToast]);
+  }, [selectedPack, actionBlocked, feedbackSummary, submitFeedback, addToast]);
 
   if (!open) return null;
 
@@ -244,16 +274,19 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
         ref={trapRef}
         className="absolute inset-4 sm:inset-6 lg:inset-8 retro-panel pixel-border-accent animate-pop-in flex flex-col overflow-hidden"
       >
-        <div className="flex flex-col gap-3 border-b border-slate-700 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="pixel-text text-[11px] uppercase tracking-wider text-indigo-400">
+        <div className="flex items-center justify-between gap-2 border-b border-edge px-4 py-3">
+          <div className="min-w-0">
+            <h2 className="pixel-text text-xs uppercase leading-relaxed tracking-wider text-ink">
               Campaign Dashboard
             </h2>
-            <p className="font-mono text-[8px] text-slate-500 mt-1">
-              Tulana packs · lanes · drafts · HITL social · feedback
-            </p>
+            <p className="mt-1 text-sm text-ink-muted">Tulana packs, plans and approvals</p>
           </div>
-          <CloseButton onClick={onClose} label="Close campaigns" shortcut="ESC" />
+          <CloseButton
+            onClick={onClose}
+            label="Close campaigns"
+            shortcut="ESC"
+            className="size-11 shrink-0"
+          />
         </div>
 
         <div className="flex gap-1 overflow-x-auto border-b border-slate-800 px-3 py-2">
@@ -261,7 +294,10 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => {
+                if (t.id !== 'import') setRequestPlanning(false);
+                setTab(t.id);
+              }}
               aria-current={tab === t.id ? 'page' : undefined}
               className={`min-h-11 whitespace-nowrap px-3 font-mono text-xs transition-colors md:min-h-8 ${
                 tab === t.id
@@ -277,67 +313,88 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
 
         <div key={tab} className="flex-1 overflow-y-auto px-4 py-4">
           {campaignError && (
-            <p className="mb-3 rounded border border-red-800 bg-red-950/40 px-3 py-2 font-mono text-[9px] text-red-300">
+            <p role="alert" className="mb-3 rounded border border-red-800 bg-red-950 px-3 py-2 text-sm text-red-100">
               {campaignError}
             </p>
           )}
 
           {tab === 'import' && (
-            <div className="space-y-3 max-w-3xl">
-              <p className="font-mono text-[9px] text-slate-400">
-                Paste a Tulana SKU export (JSON array or {'{ "packs": [...] }'}). Accepted SKUs
-                can auto-dispatch campaign planning tasks.
+            <div className="max-w-3xl space-y-4 text-sm text-ink">
+              <label className="block space-y-1">
+                <span className="font-medium">Tulana export (JSON)</span>
+                <textarea
+                  value={importJson}
+                  onChange={(e) => {
+                    setImportJson(e.target.value);
+                    setRequestPlanning(false);
+                  }}
+                  disabled={campaignStatus === 'loading'}
+                  aria-describedby={exportHint}
+                  rows={6}
+                  placeholder='[{ "sku_key": "…" }]'
+                  className="block w-full resize-y rounded border border-edge bg-surface px-3 py-2 font-mono text-base text-ink placeholder:text-ink-muted"
+                />
+              </label>
+              <p id={exportHint} className="text-ink-muted">
+                Paste an array of packs or an object with a <code>packs</code> array.
               </p>
-              <textarea
-                value={importJson}
-                onChange={(e) => setImportJson(e.target.value)}
-                rows={12}
-                placeholder='[{ "sku_key": "...", "audience": "...", "ga_readiness": "near_ready", "last_verified_at": "2026-05-29T00:00:00Z" }]'
-                className="w-full resize-y rounded border border-slate-700 bg-slate-800/80 px-3 py-2 font-mono text-[9px] text-slate-200 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-              />
-              <div className="flex flex-wrap gap-4 font-mono text-[8px] text-slate-300">
-                <label className="flex items-center gap-2">
+              <div>
+                <label className="flex min-h-11 items-center gap-3">
                   <input
                     type="checkbox"
+                    className="size-5 shrink-0 accent-accent"
                     checked={allowBlocked}
-                    onChange={(e) => setAllowBlocked(e.target.checked)}
+                    disabled={campaignStatus === 'loading'}
+                    onChange={(e) => {
+                      setAllowBlocked(e.target.checked);
+                      setRequestPlanning(false);
+                    }}
                   />
-                  Allow blocked SKUs (waitlist lane)
+                  Allow blocked SKUs for the waitlist
                 </label>
-                <label className="flex items-center gap-2">
+                <label className="flex min-h-11 items-center gap-3 font-medium">
                   <input
                     type="checkbox"
-                    checked={dispatchTasks}
-                    onChange={(e) => setDispatchTasks(e.target.checked)}
+                    className="size-5 shrink-0 accent-accent"
+                    checked={requestPlanning}
+                    disabled={campaignStatus === 'loading' || !importJson.trim()}
+                    aria-describedby={planningHint}
+                    onChange={(e) => setRequestPlanning(e.target.checked)}
                   />
-                  Dispatch planning tasks
+                  Request campaign planning for review only
                 </label>
+                <p id={planningHint} className="max-w-prose pl-8 text-ink-muted">
+                  Request one task per accepted SKU. AI drafting may incur charges.
+                  Drafts stop for human review. Schedule posts separately.
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleImport()}
                 disabled={campaignStatus === 'loading' || !importJson.trim()}
-                className="rounded bg-indigo-600 px-4 py-2 font-mono text-[9px] text-accent-fg retro-btn hover:bg-accent-hover disabled:opacity-50"
+                className="retro-btn min-h-11 rounded bg-accent px-4 py-2 font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
               >
-                {campaignStatus === 'loading' ? 'Importing…' : 'Import Tulana Pack'}
+                {campaignStatus === 'loading'
+                  ? 'Importing…'
+                  : requestPlanning ? 'Import and request planning' : 'Import Tulana Pack'}
               </button>
 
               {lastImport && (
                 <div className="space-y-2 pt-2">
-                  <h3 className="pixel-text text-[8px] uppercase text-slate-500">Last import</h3>
-                  {lastImport.accepted.map((pack) => (
+                  <h3 className="font-medium">Last import</h3>
+                  {lastImport.accepted.map((pack, index) => (
                     <div
-                      key={pack.sku_key}
+                      key={`${index}-${pack.sku_key}`}
                       className="retro-panel flex items-center justify-between gap-2 p-2"
                     >
-                      <span className="font-mono text-[9px] text-slate-200">{pack.sku_key}</span>
+                      <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{pack.sku_key}</span>
                       <TulanaReadinessBadge readiness={pack.ga_readiness} />
                     </div>
                   ))}
                   {lastImport.rejected.map((row) => (
                     <div
                       key={row.sku_key}
-                      className="rounded border border-red-900/50 bg-red-950/20 p-2 font-mono text-[8px] text-red-300"
+                      className="rounded border border-red-800 bg-red-950 p-2 text-red-100 [overflow-wrap:anywhere]"
                     >
                       Rejected {row.sku_key}: {row.errors.join(', ')}
                     </div>
@@ -350,8 +407,8 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
           {tab === 'tasks' && (
             <div className="space-y-2">
               {campaignTasks.length === 0 ? (
-                <p className="font-mono text-[9px] text-slate-500 italic">
-                  No campaign tasks yet — import a Tulana pack with dispatch enabled.
+                <p className="text-sm text-ink-muted">
+                  No campaign tasks to show yet. Recent requests may take a moment to appear.
                 </p>
               ) : (
                 campaignTasks.map((task) => (
@@ -408,22 +465,29 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                 <label className="block min-w-0 space-y-1">
                   <span className="block text-sm font-medium text-ink">Active SKU</span>
                   <select
-                    value={selectedPack?.sku_key ?? ''}
-                    onChange={(e) => {
-                      const pack =
-                        lastImport?.accepted.find((p) => p.sku_key === e.target.value) ?? null;
-                      setSelectedPack(pack);
-                    }}
+                    ref={skuRef}
+                    value={activeSku}
+                    disabled={campaignStatus === 'loading'}
+                    onChange={(e) => setSelectedSku(e.target.value)}
                     className="h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink font-mono"
                   >
                     <option value="">Select imported SKU…</option>
-                    {(lastImport?.accepted ?? []).map((pack) => (
-                      <option key={pack.sku_key} value={pack.sku_key}>
+                    {accepted.map((pack, index) => (
+                      <option key={`${index}-${pack.sku_key}`} value={pack.sku_key}>
                         {pack.sku_key} ({pack.audience})
                       </option>
                     ))}
                   </select>
                 </label>
+                {!selectedPack && (
+                  <p role="status" className="text-sm text-ink-muted">
+                    {matches.length > 1
+                      ? 'This SKU appears more than once. Import a single pack for it to continue.'
+                      : accepted.length
+                        ? 'Choose a SKU from the latest import to work with drafts and feedback.'
+                        : 'Import a Tulana pack to work with drafts and feedback.'}
+                  </p>
+                )}
                 {selectedPack && (
                   <div className="retro-panel space-y-2 p-4 [overflow-wrap:anywhere]">
                     <div className="flex flex-wrap items-center gap-2">
@@ -437,13 +501,40 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   </div>
                 )}
 
+                {previousText && (
+                  <div className="space-y-2">
+                    <p id={textHint} role="status" className="max-w-prose text-sm text-ink">
+                      Drafts and feedback from a previous selection are read-only.
+                      Copy any text you need before clearing both fields.
+                    </p>
+                    <button
+                      type="button"
+                      className="min-h-11 rounded border border-edge px-3 text-sm font-medium text-ink"
+                      disabled={campaignStatus === 'loading'}
+                      onClick={() => {
+                        setDraftVariants('');
+                        setFeedbackSummary('');
+                        setTextOwner(null);
+                        skuRef.current?.focus();
+                      }}
+                    >
+                      Clear previous text
+                    </button>
+                  </div>
+                )}
                 <label className="block">
                   <span className="text-sm font-medium text-ink">
                     Draft variants (separate with ---)
                   </span>
                   <textarea
                     value={draftVariants}
-                    onChange={(e) => setDraftVariants(e.target.value)}
+                    readOnly={actionBlocked}
+                    aria-describedby={previousText ? textHint : undefined}
+                    onChange={(e) => {
+                      if (actionBlocked) return;
+                      setTextOwner(selectedPack);
+                      setDraftVariants(e.target.value);
+                    }}
                     rows={6}
                     className="mt-1 min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink placeholder:text-ink-faint"
                     placeholder="Variant A…&#10;---&#10;Variant B…"
@@ -498,7 +589,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   <button
                     type="button"
                     onClick={() => void handleScheduleSocial()}
-                    disabled={campaignStatus === 'loading'}
+                    disabled={actionBlocked}
                     className="rounded bg-cyan-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Schedule Post (HITL)
@@ -513,7 +604,13 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                     </span>
                     <textarea
                       value={feedbackSummary}
-                      onChange={(e) => setFeedbackSummary(e.target.value)}
+                      readOnly={actionBlocked}
+                      aria-describedby={previousText ? textHint : undefined}
+                      onChange={(e) => {
+                        if (actionBlocked) return;
+                        setTextOwner(selectedPack);
+                        setFeedbackSummary(e.target.value);
+                      }}
                       rows={3}
                       placeholder="Describe the result for Tulana…"
                       className="min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink placeholder:text-ink-faint"
@@ -522,7 +619,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   <button
                     type="button"
                     onClick={() => void handleFeedback()}
-                    disabled={campaignStatus === 'loading'}
+                    disabled={actionBlocked}
                     className="rounded bg-purple-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Push to Tulana

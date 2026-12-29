@@ -240,7 +240,7 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
 
 | Endpoint | Auth | Purpose |
 |----------|------|---------|
-| `POST /api/v1/campaigns/import-tulana-pack` | Bearer (Janua JWT) | Validate Tulana export JSON, rank SKUs, optional `dispatch_tasks` |
+| `POST /api/v1/campaigns/import-tulana-pack` | Bearer (Janua JWT) | Validate packs and rank SKUs. Only an explicit `planning_mode` of `review_only` requests drafts. Scheduling is separate. |
 | `POST /api/v1/campaigns/crm-handoff` | Bearer, non-guest | A valid new request returns 422. A complete historical queue receipt can replay with 201. |
 | `POST /api/v1/campaigns/schedule-social` | Bearer (organization member) | Queue Tulana social cadence posts (`scheduled_actions`); each waits for approval |
 | `POST /api/v1/campaigns/tulana-feedback` | Bearer | Push campaign outcomes to Tulana buyer-signal API |
