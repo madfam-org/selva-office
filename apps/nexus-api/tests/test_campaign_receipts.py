@@ -16,7 +16,7 @@ from fastapi import HTTPException, Request
 
 from nexus_api import campaign_receipts as receipts
 from nexus_api.idempotency import _build_redis_key
-from nexus_api.routers import campaigns
+from nexus_api.routers import campaigns, scheduled_actions
 from nexus_api.schemas.scheduled_actions import (
     CampaignSocialScheduleRequest,
     ScheduledActionResponse,
@@ -28,6 +28,7 @@ from selva_redis_pool import RedisPool
 pytestmark = pytest.mark.asyncio
 
 _SOCIAL = "/api/v1/campaigns/schedule-social"
+_ALTERNATE = "/api/v1/scheduled-actions/campaign-social"
 _FEEDBACK = "/api/v1/campaigns/tulana-feedback"
 _KEY = "example"
 _USER = {"org_id": "example-org", "sub": "example-subject"}
@@ -89,6 +90,7 @@ async def harness(monkeypatch):
         return_value=TulanaFeedbackResponse(status="accepted", message="Example receipt")
     )
     monkeypatch.setattr(campaigns, "enqueue_campaign_social_schedule", schedule)
+    monkeypatch.setattr(scheduled_actions, "enqueue_campaign_social_schedule", schedule)
     monkeypatch.setattr(campaigns, "push_tulana_buyer_signal", feedback)
 
     async def submit(path, *, key=_KEY, user=None, tenant=None, **changes):
@@ -96,8 +98,11 @@ async def harness(monkeypatch):
         request = Request({"type": "http", "method": "POST", "path": path, "headers": []})
         tenant = TenantContext(org_id=tenant or actor.get("org_id") or "default")
         idem = receipts.get_campaign_receipt(request, key, actor)
-        if path == _SOCIAL:
+        if path in (_SOCIAL, _ALTERNATE):
             body = CampaignSocialScheduleRequest.model_validate({**_SCHEDULE, **changes})
+            if path == _ALTERNATE:
+                submit_posts = scheduled_actions.schedule_campaign_social_posts
+                return await submit_posts(body, db, tenant, idem)
             return await campaigns.campaign_schedule_social(body, db, tenant, idem)
         signal = TulanaFeedbackRequest.model_validate({**_SIGNAL, **changes})
         return await campaigns.tulana_campaign_feedback(signal, request, tenant, actor, idem)
@@ -173,6 +178,26 @@ async def test_schedule_fields_and_order_are_bound_even_when_projection_is_ident
     h.db.commit.assert_awaited_once()
 
 
+async def test_alternate_schedule_keeps_independent_path_receipts(harness):
+    h = harness
+    primary = await h.submit(_SOCIAL)
+    posts = list(reversed(_SCHEDULE["posts"]))
+    alternate = await h.submit(_ALTERNATE, posts=posts)
+    assert alternate != primary
+    slot = _slot(_ALTERNATE)
+    assert 86_395 <= await h.store.ttl(slot) <= 86_400
+    assert await h.store.expire(slot, 60)
+    assert await h.submit(_ALTERNATE, posts=posts) == alternate
+    await _conflict(h.submit(_ALTERNATE))
+    assert 0 < await h.store.ttl(slot) <= 60
+    legacy = alternate.model_dump_json()
+    await h.store.set(slot, legacy, ex=60)
+    await _conflict(h.submit(_ALTERNATE, posts=posts))
+    assert await h.store.get(slot) == legacy
+    assert await h.submit(_SOCIAL) == primary
+    assert h.schedule.await_count == h.db.commit.await_count == 2
+
+
 async def test_feedback_fields_and_order_are_bound(harness):
     h = harness
     original = await h.submit(_FEEDBACK)
@@ -224,16 +249,17 @@ async def test_old_unreadable_or_crossed_receipts_are_preserved(harness, path):
     assert h.schedule.await_count + h.feedback.await_count == 1
 
 
-@pytest.mark.parametrize("path", [_SOCIAL, _FEEDBACK])
+@pytest.mark.parametrize("path", [_SOCIAL, _ALTERNATE, _FEEDBACK])
 async def test_two_simultaneous_requests_can_only_start_one_action(harness, path):
     h = harness
     started, release = asyncio.Event(), asyncio.Event()
-    operation = h.schedule if path == _SOCIAL else h.feedback
+    operation = h.feedback if path == _FEEDBACK else h.schedule
 
     async def wait_for_other(*args, **kw):
+        assert not started.is_set(), "a second submission began"
         started.set()
         await release.wait()
-        return _pending(**kw) if path == _SOCIAL else operation.return_value
+        return operation.return_value if path == _FEEDBACK else _pending(**kw)
 
     operation.side_effect = wait_for_other
     first = asyncio.create_task(h.submit(path))
@@ -367,6 +393,7 @@ async def test_lost_acknowledgement_never_repeats_successful_feedback(harness, m
     ("path", "body", "edit", "status"),
     [
         (_SOCIAL, _SCHEDULE, {"posts": list(reversed(_SCHEDULE["posts"]))}, 201),
+        (_ALTERNATE, _SCHEDULE, {"posts": list(reversed(_SCHEDULE["posts"]))}, 201),
         (_FEEDBACK, _SIGNAL, {"summary": "Revised example"}, 200),
     ],
 )
@@ -397,5 +424,5 @@ async def test_registered_route_checks_the_caller_and_body_before_replay(
     restored = await client.post(path, json=body, headers=headers)
     assert restored.status_code == status
     assert restored.json() == first.json()
-    assert harness.schedule.await_count == int(path == _SOCIAL)
+    assert harness.schedule.await_count == int(path in (_SOCIAL, _ALTERNATE))
     assert harness.feedback.await_count == int(path == _FEEDBACK)

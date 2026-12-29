@@ -6,12 +6,12 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import get_current_user, require_non_guest, require_org_admin, require_org_caller
+from ..campaign_receipts import CampaignReceipt, get_campaign_receipt
 from ..database import get_db
-from ..idempotency import IdempotencyContext, get_idempotency_context
 from ..schemas.scheduled_actions import (
     CampaignSocialScheduleRequest,
     ScheduledActionBatchCreate,
@@ -124,15 +124,21 @@ async def schedule_campaign_social_posts(
     body: CampaignSocialScheduleRequest,
     db: AsyncSession = Depends(get_db),  # noqa: B008
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
-    idem: IdempotencyContext = Depends(get_idempotency_context),  # noqa: B008
+    idem: CampaignReceipt = Depends(get_campaign_receipt),  # noqa: B008
 ) -> ScheduledActionBatchResponse:
     """Schedule a Tulana campaign social cadence (Phase 2.5)."""
-    cached = getattr(idem, "cached", None)
-    if getattr(idem, "is_replay", False) and cached is not None:
-        return ScheduledActionBatchResponse.model_validate(cached)
+    cached = await idem.begin(tenant.org_id, body, ScheduledActionBatchResponse)
+    if cached is not None:
+        return cached
 
-    created = await enqueue_campaign_social_schedule(db, org_id=tenant.org_id, body=body)
+    try:
+        created = await enqueue_campaign_social_schedule(db, org_id=tenant.org_id, body=body)
+    except HTTPException as exc:
+        if exc.status_code == 422:
+            # The request transaction rolls back rejected post batches.
+            await idem.finish(None)
+        raise
     await db.commit()
     response = ScheduledActionBatchResponse(created=created, count=len(created))
-    await idem.save(response.model_dump(mode="json"))
+    await idem.finish(response)
     return response
