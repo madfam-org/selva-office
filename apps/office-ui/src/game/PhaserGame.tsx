@@ -148,7 +148,7 @@ export default function PhaserGame({
   const initGame = useCallback(async () => {
     if (gameRef.current || !containerRef.current) return;
 
-    const Phaser = (await import('phaser')).default;
+    const Phaser = await import('phaser');
     const { BootScene } = await import('./scenes/BootScene');
     const { OfficeScene } = await import('./scenes/OfficeScene');
 

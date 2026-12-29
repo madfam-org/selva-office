@@ -1,4 +1,4 @@
-import Phaser from 'phaser';
+import * as Phaser from 'phaser';
 import { GamepadManager } from '../GamepadManager';
 import { gameEventBus } from '../PhaserGame';
 import { loadTiledMap } from '../TiledMapLoader';
