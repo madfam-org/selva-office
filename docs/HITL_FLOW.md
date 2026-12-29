@@ -47,6 +47,21 @@ worker graph `check_permission()` helper:
   creates a `PermissionEngine` with skill-based overrides that can ALLOW actions
   that would otherwise require approval.
 
+### Reviewing a CRM email
+
+For a new CRM email task, supply exactly one address in `payload.recipient`. A contact record, description or `contact_email` alone cannot supply it. If present, `contact_email` must match. The dispatch API checks the destination and assigned agent before recording compute usage. An existing idempotent response still returns its saved result. Keep description-only clients and unconfigured webhooks out of new CRM dispatch.
+
+A playbook can start a CRM task. Every outbound email still requires a human decision. The worker stops before drafting if the task lacks its own organization, task ID or single explicit recipient. It does not infer an address from a lead, invent prior meetings, or substitute a template after drafting fails.
+
+1. Open a pending request in the approval queue, simplified view or review dialog. Shared feeds carry a notice. The signed-in client reads the private draft in the same tenant.
+2. Check **To**, **Subject** and **Message**. The preview shows the draft source before sanitization, branding and signature. A replacement invalidates the open review. An incomplete or legacy request can be denied.
+3. Approve only the complete draft. Use **Deny** with feedback to request changes. Resolve an uncertain decision by checking the stored status before acting again. The client includes `reviewed_crm_email` with the decision. A guest, demo, service or worker identity cannot approve it. The worker reads back the saved decision and matches the task, agent, recipient and draft. A notification alone cannot authorize a send.
+4. The existing permission, sender identity, consent and opt-out rules still apply. Only a matching mail-tool acknowledgement with a provider ID can produce a successful result, activity and attribution. The message ID now comes from the provider. Acceptance for sending does not verify inbox delivery.
+
+Review ends before the task or approval timeout. A stopped, replaced or expired task cannot authorize a new send. A saved checkpoint cannot reuse an approval. The worker waits for an outstanding submission to settle. An accepted result requires a matching provider receipt. An unconfirmed result gives no delivery verdict and cannot authorize a retry.
+
+**Deployment remains on hold.** Require the reviewed task admission and terminal-state changes first. Before any rollout, pause CRM dispatch and review in-flight jobs. Deploy the approval API, generated client and review screens before the worker. Keep old workers away from CRM tasks. Test the matched versions with synthetic contacts and an inert mail adapter, including cross-tenant rejection and a denied decision. Do not replay pending jobs or approvals. A rollback requires the same pause. For an uncertain send, reconcile the provider record before considering any further action.
+
 ## Interrupt Mechanism
 
 When an agent attempts an action classified as `ask`, the following occurs inside

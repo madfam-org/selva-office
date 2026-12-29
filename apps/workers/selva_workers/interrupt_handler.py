@@ -146,8 +146,23 @@ class InterruptHandler:
             await pubsub.unsubscribe(channel_name)
             await pubsub.close()
 
+    async def wait_for_crm_review(
+        self, request_id: str, agent_id: str, payload: dict[str, Any]
+    ) -> ApprovalResponse:
+        """Read a committed human review. A pub/sub event can precede commit."""
+        if not self.org_id or not request_id or not agent_id:
+            raise ValueError("Missing CRM review scope")
+        return await self._wait_via_polling(
+            request_id, self.default_timeout, 2.0, crm_review=(agent_id, payload)
+        )
+
     async def _wait_via_polling(
-        self, request_id: str, timeout: int, poll_interval: float
+        self,
+        request_id: str,
+        timeout: int,
+        poll_interval: float,
+        *,
+        crm_review: tuple[str, dict[str, Any]] | None = None,
     ) -> ApprovalResponse:
         """Fallback: poll the Nexus API until the approval request is resolved."""
         url = f"{self.nexus_api_url.rstrip('/')}/api/v1/approvals/{request_id}"
@@ -160,7 +175,32 @@ class InterruptHandler:
             data = response.json()
             status = data.get("status", "pending")
 
+            if crm_review is not None and status not in ("pending", "approved", "denied"):
+                raise ValueError("CRM review no longer active")
             if status in ("approved", "denied"):
+                if crm_review is not None:
+                    agent_id, payload = crm_review
+                    actor = data.get("responded_by")
+                    saved = data.get("payload")
+                    if (
+                        data.get("id") != request_id
+                        or data.get("agent_id") != agent_id
+                        or data.get("action_category") != "email_send"
+                        or data.get("action_type") != "email_send"
+                    ):
+                        raise ValueError("CRM review scope mismatch")
+                    if status == "approved" and (
+                        not isinstance(actor, str)
+                        or not actor.strip()
+                        or actor.startswith(("service:", "service-account:"))
+                        or actor in {"anonymous", "dev-user-00000000"}
+                        or not data.get("responded_at")
+                        or bool(str(data.get("feedback") or "").strip())
+                        or not isinstance(saved, dict)
+                        or saved.get("reviewed_crm_email") is not True
+                        or saved != {**payload, "reviewed_crm_email": True}
+                    ):
+                        raise ValueError("Unconfirmed CRM email review")
                 approval = ApprovalResponse(
                     request_id=data["id"],
                     result=status,
