@@ -89,6 +89,11 @@ it.each([other, revised])('keeps earlier text separate from $audience', async (r
   fireEvent.change(draft(), { target: { value: 'Earlier draft' } });
   fireEvent.change(summary(), { target: { value: 'Earlier summary' } });
   await load([row]);
+  expect(active()).toHaveValue('');
+  expect(draft()).toHaveAccessibleDescription(/previous selection/);
+  expect(summary()).toHaveAccessibleDescription(/previous selection/);
+  expect(button('Clear previous text')).toBeEnabled();
+  expect(schedule()).toBeDisabled();
   select(row.sku_key);
   expect(screen.getByText(row.value_prop)).toBeVisible();
   expect(draft()).toHaveValue('Earlier draft');

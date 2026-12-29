@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   crmCampaignHandoff,
@@ -56,59 +56,52 @@ export function useCampaigns(): CampaignsState {
   const [lastSchedule, setLastSchedule] = useState<ScheduledActionBatchResponse | null>(null);
   const [lastFeedback, setLastFeedback] = useState<TulanaFeedbackResponse | null>(null);
 
+  // Reset retires the reply, not the request. The server may have accepted it.
+  const activeRequest = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => {
+    activeRequest.current = null;
+  }, []);
+
   const run = useCallback(
-    async <T,>(fn: () => Promise<T>, onSuccess: (value: T) => void): Promise<T | null> => {
+    async <T,>(
+      fn: () => Promise<T>,
+      onSuccess: (value: T) => void,
+      failure?: string,
+    ): Promise<T | null> => {
+      if (activeRequest.current) return null;
+      const attempt = Symbol();
+      activeRequest.current = attempt;
       setStatus('loading');
       setError(null);
       try {
         const result = await fn();
+        if (activeRequest.current !== attempt) return null;
         onSuccess(result);
         setStatus('success');
         return result;
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Campaign request failed';
-        setError(message);
-        setStatus('error');
+        if (activeRequest.current === attempt) {
+          setError(failure ?? (err instanceof Error ? err.message : 'Campaign request failed'));
+          setStatus('error');
+        }
         return null;
+      } finally {
+        if (activeRequest.current === attempt) activeRequest.current = null;
       }
     },
     [],
   );
 
-  // Closing the dashboard retires the pending reply. An accepted request may still run.
-  const activeImport = useRef<symbol | null>(null);
-  useEffect(() => () => {
-    activeImport.current = null;
-  }, []);
-
   const importPacks = useCallback(
-    async (request: TulanaImportRequest, idempotencyKey?: string) => {
-      if (activeImport.current) return null;
-      const attempt = Symbol();
-      activeImport.current = attempt;
-      setStatus('loading');
-      setError(null);
-      try {
-        const result = await importTulanaPacks(request, idempotencyKey);
-        if (activeImport.current !== attempt) return null;
-        setLastImport(result);
-        setStatus('success');
-        return result;
-      } catch {
-        if (activeImport.current === attempt) {
-          setError(
-            request.planning_mode === 'review_only'
-              ? 'Import unconfirmed. Check Campaign Tasks before requesting another plan.'
-              : 'Import unconfirmed. Check the Tulana export and try again.',
-          );
-          setStatus('error');
-        }
-        return null;
-      } finally {
-        if (activeImport.current === attempt) activeImport.current = null;
-      }
-    },
-    [],
+    (request: TulanaImportRequest, idempotencyKey?: string) =>
+      run(
+        () => importTulanaPacks(request, idempotencyKey),
+        setLastImport,
+        request.planning_mode === 'review_only'
+          ? 'Import unconfirmed. Check Campaign Tasks before requesting another plan.'
+          : 'Import unconfirmed. Check the Tulana export and try again.',
+      ),
+    [run],
   );
 
   const submitHandoff = useCallback(
@@ -130,7 +123,7 @@ export function useCampaigns(): CampaignsState {
   );
 
   const reset = useCallback(() => {
-    activeImport.current = null;
+    activeRequest.current = null;
     setStatus('idle');
     setError(null);
     setLastImport(null);

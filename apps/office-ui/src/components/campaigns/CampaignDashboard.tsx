@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FC } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FC } from 'react';
 import { CloseButton } from '@selva/ui';
 import type { TaskBoardItem } from '@selva/shared-types';
 
@@ -22,6 +22,24 @@ import { useTaskBoard } from '@/hooks/useTaskBoard';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useToast } from '@/hooks/useToast';
 import { EVENT_CHAT_FOCUS } from '@/lib/constants';
+
+function firstReviewDraft(text: string): string | undefined {
+  let start = 0;
+  let hasText = false;
+  for (const { 0: line, index } of text.matchAll(/[^\r\n\u2028\u2029]+/gu)) {
+    // Ignore padding when recognizing separators, but preserve the original draft and joined emoji.
+    const visible = line
+      .replace(/(?!\s)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+      .trim();
+    if (visible === '---') {
+      if (hasText) return text.slice(start, index).trim();
+      start = index + line.length;
+    } else if (visible) {
+      hasText = true;
+    }
+  }
+  return hasText ? text.slice(start).trim() : undefined;
+}
 
 function confirmsReview(
   batch: ScheduledActionBatchResponse,
@@ -109,14 +127,12 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   const activeSku = selectedSku ?? accepted[0]?.sku_key ?? '';
   const matches = accepted.filter((pack) => pack.sku_key === activeSku);
   const selectedPack = matches.length === 1 ? matches[0] : null;
-  const previousText = Boolean(draftVariants || feedbackSummary) && textOwner !== selectedPack;
+  const previousText =
+    Boolean(draftVariants || feedbackSummary) && (!selectedPack || textOwner !== selectedPack);
   const actionBlocked = !selectedPack || previousText || campaignStatus === 'loading';
   const reviewDraft = useMemo(() => {
     if (actionBlocked || textOwner !== selectedPack) return;
-    return draftVariants
-      .split(/^[^\S\r\n]*---[^\S\r\n]*$/m)
-      .map((variant) => variant.trim())
-      .find((variant) => /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(variant));
+    return firstReviewDraft(draftVariants);
   }, [actionBlocked, textOwner, selectedPack, draftVariants]);
 
   const { board, refresh: refreshBoard } = useTaskBoard();
@@ -157,7 +173,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     return () => window.removeEventListener('keydown', handler);
   }, [open, onClose]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setTab('import');
       setImportJson('');
@@ -188,7 +204,10 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       `tulana-import-ui:${Date.now()}`,
     );
     if (!result) return;
-    if (lastImport) setSelectedSku('');
+    if (lastImport) {
+      setSelectedSku('');
+      setTextOwner(null);
+    }
     const tasks = result.dispatched_task_ids.length;
     const expected = requestPlanning ? result.accepted.length : 0;
     const summary = `Accepted ${result.accepted.length}. Rejected ${result.rejected.length}.`;
@@ -256,8 +275,8 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       return;
     }
     addToast('Submitted for human review.', 'success');
-    await refreshActions();
-    setTab('scheduled');
+    setTab((current) => (current === 'actions' ? 'scheduled' : current));
+    void refreshActions();
   }, [
     selectedPack,
     actionBlocked,

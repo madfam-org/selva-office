@@ -367,6 +367,11 @@ describe('Scheduled posts', () => {
   });
 
   async function openReview(platform: string) {
+    await openTab(/^Import$/);
+    return fillReview(platform);
+  }
+
+  async function fillReview(platform: string) {
     const pack = {
       sku_key: 'sku-1',
       audience: 'schools',
@@ -377,13 +382,12 @@ describe('Scheduled posts', () => {
       status: 200,
       body: { accepted: [pack], rejected: [], dispatched_task_ids: [] },
     };
-    await openTab(/^Import$/);
     fireEvent.change(screen.getByPlaceholderText(/sku_key/), {
       target: { value: JSON.stringify([pack]) },
     });
     await press('Import Tulana Pack');
     await press('Handoff & Feedback');
-    fireEvent.change(screen.getByDisplayValue('Reddit'), { target: { value: platform } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Platform' }), { target: { value: platform } });
     return screen.getByLabelText(/Draft variants/);
   }
 
@@ -416,6 +420,83 @@ describe('Scheduled posts', () => {
     scheduled_for: '2026-12-23T20:07:30Z',
     payload: { sku_key: 'sku-1', platform: 'bluesky', text: 'New draft' },
   };
+
+  it.each([201, 409])('ignores a late %s while another visit awaits review', async (status) => {
+    const route = '/api/v1/campaigns/schedule-social';
+    const replies: Array<(response: Response) => void> = [];
+    apiFetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path !== route) return api(path, init);
+      return new Promise<Response>((resolve) => replies.push(resolve));
+    });
+    const visit = (open: boolean) => (
+      <ToastProvider>
+        <CampaignDashboard open={open} onClose={vi.fn()} />
+      </ToastProvider>
+    );
+    const dashboard = render(visit(true));
+    const submit = async (value: string) => {
+      const field = await fillReview('bluesky');
+      fireEvent.change(field, { target: { value } });
+      await press('Submit for scheduling review');
+    };
+
+    await submit('New draft');
+    dashboard.rerender(visit(false));
+    dashboard.rerender(visit(true));
+    await submit('Second draft');
+    expect(replies).toHaveLength(2);
+    const prior = status === 201
+      ? json({ count: 1, created: [post(submitted)] }, 201)
+      : json({ detail: 'Earlier review refused' }, 409);
+    await act(async () => replies[0](prior));
+
+    expect(screen.queryByText('Submitted for human review.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Earlier review refused')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Draft variants/)).toHaveValue('Second draft');
+    expect(screen.getByRole('button', { name: 'Submit for scheduling review' })).toBeDisabled();
+    await press('Submit for scheduling review');
+    expect(calls('POST', route)).toHaveLength(2);
+
+    await act(async () => replies[1](json({ detail: 'Current review refused' }, 409)));
+    expect(screen.getByText('Current review refused')).toHaveAttribute('role', 'alert');
+    expect(screen.getByLabelText(/Draft variants/)).toHaveValue('Second draft');
+    expect(screen.getByRole('button', { name: 'Submit for scheduling review' })).toBeEnabled();
+    expect(calls('POST', route)).toHaveLength(2);
+  });
+
+  it('keeps the chosen tab when the scheduled list finishes refreshing later', async () => {
+    const field = await openReview('bluesky');
+    fireEvent.change(field, { target: { value: 'New draft' } });
+    const reads: Array<(response: Response) => void> = [];
+    apiFetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (!path.startsWith('/api/v1/scheduled-actions')) return api(path, init);
+      return new Promise<Response>((resolve) => reads.push(resolve));
+    });
+    await press('Submit for scheduling review');
+    expect(reads).toHaveLength(2);
+    await press('Import');
+    await act(async () => reads.forEach((resolve) => resolve(json([]))));
+    expect(screen.getByRole('button', { name: 'Import' })).toHaveAttribute('aria-current', 'page');
+    expect(calls('POST', '/api/v1/campaigns/schedule-social')).toHaveLength(1);
+  });
+
+  it.each(['\u200b---\u200b', '\u200d\t---\u2060', '\u034f---\ufe0f', '\u200b---\n---\u200b'])(
+    'ignores invisible padding on separator lines (%#)',
+    async (separator) => {
+      const route = '/api/v1/campaigns/schedule-social';
+      const draft = await openReview('bluesky');
+      fireEvent.change(draft, { target: { value: separator } });
+      expect(screen.getByRole('button', { name: 'Submit for scheduling review' })).toBeDisabled();
+      await press('Submit for scheduling review');
+      expect(calls('POST', route)).toHaveLength(0);
+      const first = 'Join 👩‍🔧\nA---B\n-\t--\n- --\u2028C\u2029D';
+      fireEvent.change(draft, { target: { value: [separator, first, separator, 'Other'].join('\n') } });
+      await press('Submit for scheduling review');
+      const requests = calls('POST', route);
+      expect(requests).toHaveLength(1);
+      expect(JSON.parse(requests[0][1].body).posts[0].payload.text).toBe(first);
+    },
+  );
 
   it.each([
     ['missing rows', { count: 1 }],
