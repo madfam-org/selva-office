@@ -52,7 +52,11 @@ function checkRequest(index: number, plan: boolean) {
   expect(route).toBe('/api/v1/campaigns/import-tulana-pack');
   expect(init.method).toBe('POST');
   expect(init.headers['Idempotency-Key']).toMatch(/^tulana-import-ui:/);
-  expect(JSON.parse(init.body)).toEqual({ packs: [pack], allow_blocked: false, dispatch_tasks: plan });
+  expect(JSON.parse(init.body)).toEqual({
+    packs: [pack],
+    allow_blocked: false,
+    ...(plan ? { planning_mode: 'review_only' } : {}),
+  });
 }
 
 beforeEach(() => {
@@ -63,7 +67,9 @@ it('ignores pasted flags and imports without requesting a plan or switching to t
   request.mockResolvedValueOnce(success());
   open();
   expect(planning()).not.toBeChecked();
-  paste(JSON.stringify({ packs: [pack], dispatch_tasks: true, allow_blocked: true }));
+  paste(JSON.stringify({
+    packs: [pack], dispatch_tasks: true, planning_mode: 'review_only', allow_blocked: true,
+  }));
   fireEvent.click(button('Import Tulana Pack'));
   expect(await screen.findByText('Last import')).toBeVisible();
   expect(request).toHaveBeenCalledTimes(1);
@@ -97,6 +103,7 @@ it('requests tasks once, waits for task IDs, then requires a fresh choice', asyn
   const reply = holdResponse();
   open();
   paste();
+  expect(planning()).toHaveAccessibleName(/for review only/i);
   expect(planning()).toHaveAccessibleDescription(/AI.*human review.*separately/i);
   fireEvent.click(planning());
   const action = button('Import and request planning');
@@ -115,6 +122,21 @@ it('requests tasks once, waits for task IDs, then requires a fresh choice', asyn
   fireEvent.click(button('Import'));
   expect(planning()).not.toBeChecked();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('warns without retrying when an older API accepts an import but ignores the choice', async () => {
+  request.mockResolvedValueOnce(success());
+  open();
+  paste();
+  fireEvent.click(planning());
+  submit();
+  expect(await screen.findByText('Last import')).toBeVisible();
+  expect(toast).toHaveBeenCalledWith(expect.stringMatching(/check Campaign Tasks/i), 'warning');
+  expect(toast).not.toHaveBeenCalledWith(expect.anything(), 'success');
+  expect(request).toHaveBeenCalledTimes(1);
+  checkRequest(0, true);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(planning()).not.toBeChecked();
 });
 
 it('never infers task creation from the request alone', async () => {
@@ -196,7 +218,9 @@ it('keeps the chosen tab if a requested task is confirmed later', async () => {
 it('locks the import before the button can re-render and retires replies on unmount', async () => {
   const reply = holdResponse();
   const { result, unmount } = renderHook(() => useCampaigns());
-  const body = { packs: [{ ...pack, ga_readiness: 'ready' as const }], dispatch_tasks: true };
+  const body = {
+    packs: [{ ...pack, ga_readiness: 'ready' as const }], planning_mode: 'review_only' as const,
+  };
   let pending!: ReturnType<typeof result.current.importPacks>;
   await act(async () => {
     pending = result.current.importPacks(body);

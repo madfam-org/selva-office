@@ -54,7 +54,9 @@ function expectManualImports(count: number) {
   expect(request).toHaveBeenCalledTimes(count);
   for (const [path, init] of request.mock.calls) {
     expect(path).toBe('/api/v1/campaigns/import-tulana-pack');
-    expect(JSON.parse(init.body).dispatch_tasks).toBe(false);
+    const body = JSON.parse(init.body);
+    expect(body).not.toHaveProperty('dispatch_tasks');
+    expect(body).not.toHaveProperty('planning_mode');
   }
   expect(refresh).not.toHaveBeenCalled();
 }

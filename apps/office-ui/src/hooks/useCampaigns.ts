@@ -97,7 +97,7 @@ export function useCampaigns(): CampaignsState {
       } catch {
         if (activeImport.current === attempt) {
           setError(
-            request.dispatch_tasks
+            request.planning_mode === 'review_only'
               ? 'Import unconfirmed. Check Campaign Tasks before requesting another plan.'
               : 'Import unconfirmed. Check the Tulana export and try again.',
           );

@@ -74,6 +74,7 @@ async def _dispatch_planning_tasks(
         }
         payload: dict[str, Any] = {
             "campaign_category": "sku_campaign_planning",
+            "planning_mode": "review_only",
             "tulana_pack": pack.model_dump(mode="json"),
             "_selva_envelope": canonical_envelope,
         }
@@ -165,7 +166,7 @@ async def import_tulana_pack(
 
     result = import_tulana_packs(body)
 
-    if body.dispatch_tasks and result.accepted:
+    if body.planning_mode == "review_only" and result.accepted:
         prefix = request.headers.get("Idempotency-Key") or f"tulana-import:{tenant.org_id}"
         result.dispatched_task_ids = await _dispatch_planning_tasks(
             db=db,

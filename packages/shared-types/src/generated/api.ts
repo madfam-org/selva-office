@@ -7953,11 +7953,10 @@ export interface components {
              */
             allow_blocked: boolean;
             /**
-             * Dispatch Tasks
-             * @description When true, request one campaign planning task per accepted SKU.
-             * @default false
+             * Planning Mode
+             * @description Request a draft for human review per accepted SKU. Omit for import only.
              */
-            dispatch_tasks: boolean;
+            planning_mode?: "review_only" | null;
         };
         /** TulanaImportResponse */
         TulanaImportResponse: {

@@ -57,7 +57,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   const [tab, setTab] = useState<TabId>('import');
   const [importJson, setImportJson] = useState('');
   const [allowBlocked, setAllowBlocked] = useState(false);
-  const [dispatchTasks, setDispatchTasks] = useState(false);
+  const [requestPlanning, setRequestPlanning] = useState(false);
   const planningHint = useId();
   const exportHint = useId();
   const skuRef = useRef<HTMLSelectElement>(null);
@@ -130,7 +130,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     if (!open) {
       setTab('import');
       setImportJson('');
-      setDispatchTasks(false);
+      setRequestPlanning(false);
       setSelectedSku(undefined);
       setTextOwner(null);
       setDraftVariants('');
@@ -140,7 +140,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   }, [open, resetCampaigns]);
 
   const handleImport = useCallback(async () => {
-    setDispatchTasks(false);
+    setRequestPlanning(false);
     let packs: TulanaSkuCampaignPack[];
     try {
       packs = parseTulanaImportJson(importJson);
@@ -149,16 +149,29 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       return;
     }
     const result = await importPacks(
-      { packs, allow_blocked: allowBlocked, dispatch_tasks: dispatchTasks },
+      {
+        packs,
+        allow_blocked: allowBlocked,
+        ...(requestPlanning ? { planning_mode: 'review_only' as const } : {}),
+      },
       `tulana-import-ui:${Date.now()}`,
     );
     if (!result) return;
     if (lastImport) setSelectedSku('');
     const tasks = result.dispatched_task_ids.length;
-    addToast(
-      `Accepted ${result.accepted.length}. Rejected ${result.rejected.length}. Planning tasks requested ${tasks}.`,
-      result.rejected.length ? 'warning' : 'success',
-    );
+    const expected = requestPlanning ? result.accepted.length : 0;
+    const summary = `Accepted ${result.accepted.length}. Rejected ${result.rejected.length}.`;
+    if (tasks !== expected) {
+      addToast(
+        `${summary} Planning task count differs from the request. Check Campaign Tasks before retrying.`,
+        'warning',
+      );
+    } else {
+      addToast(
+        `${summary} Planning tasks requested ${tasks}.`,
+        result.rejected.length ? 'warning' : 'success',
+      );
+    }
     if (tasks) {
       void refreshBoard();
       setTab((current) => (current === 'import' ? 'tasks' : current));
@@ -166,7 +179,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   }, [
     importJson,
     allowBlocked,
-    dispatchTasks,
+    requestPlanning,
     importPacks,
     lastImport,
     addToast,
@@ -282,7 +295,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
               key={t.id}
               type="button"
               onClick={() => {
-                if (t.id !== 'import') setDispatchTasks(false);
+                if (t.id !== 'import') setRequestPlanning(false);
                 setTab(t.id);
               }}
               aria-current={tab === t.id ? 'page' : undefined}
@@ -313,7 +326,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   value={importJson}
                   onChange={(e) => {
                     setImportJson(e.target.value);
-                    setDispatchTasks(false);
+                    setRequestPlanning(false);
                   }}
                   disabled={campaignStatus === 'loading'}
                   aria-describedby={exportHint}
@@ -334,7 +347,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                     disabled={campaignStatus === 'loading'}
                     onChange={(e) => {
                       setAllowBlocked(e.target.checked);
-                      setDispatchTasks(false);
+                      setRequestPlanning(false);
                     }}
                   />
                   Allow blocked SKUs for the waitlist
@@ -343,15 +356,15 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   <input
                     type="checkbox"
                     className="size-5 shrink-0 accent-accent"
-                    checked={dispatchTasks}
+                    checked={requestPlanning}
                     disabled={campaignStatus === 'loading' || !importJson.trim()}
                     aria-describedby={planningHint}
-                    onChange={(e) => setDispatchTasks(e.target.checked)}
+                    onChange={(e) => setRequestPlanning(e.target.checked)}
                   />
-                  Request campaign planning
+                  Request campaign planning for review only
                 </label>
                 <p id={planningHint} className="max-w-prose pl-8 text-ink-muted">
-                  If selected, each accepted SKU gets a task. AI drafting may incur charges.
+                  Request one task per accepted SKU. AI drafting may incur charges.
                   Drafts stop for human review. Schedule posts separately.
                 </p>
               </div>
@@ -363,7 +376,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
               >
                 {campaignStatus === 'loading'
                   ? 'Importing…'
-                  : dispatchTasks ? 'Import and request planning' : 'Import Tulana Pack'}
+                  : requestPlanning ? 'Import and request planning' : 'Import Tulana Pack'}
               </button>
 
               {lastImport && (

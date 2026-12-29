@@ -84,15 +84,30 @@ Selva should reject campaign tasks that lack:
 
 ## Selva import API
 
-`POST /api/v1/campaigns/import-tulana-pack` — validates packs, returns ranked
-accept/reject lists, optional `dispatch_tasks` to enqueue `sku_campaign_planning`
-tasks on the `campaign` graph (`load_tulana_pack` → `plan_lane` → `draft_copy`).
+`POST /api/v1/campaigns/import-tulana-pack` validates packs and returns ranked
+accept and reject lists. Omit `planning_mode` to import without starting any tasks.
+Only a separate choice of `"planning_mode": "review_only"` requests a draft task
+per accepted SKU. Drafting can incur charges. Pasting a pack does not opt in.
 
-## Agent workflow
+Legacy import-only requests with `"dispatch_tasks": false` still work. Sending
+`true`, sending a non-Boolean legacy value or combining the legacy field with
+a review request returns HTTP 422 before ranking or queuing. Never translate a
+legacy opt-in or retry a refused plan automatically.
+
+Keep planning disabled until every campaign worker stops at human review.
+Roll out the compatible API before the dashboard. An older API can ignore
+the new choice. Check the returned task IDs before assuming a plan exists.
+
+## Proposed agent workflow
+
+The import stops after ranking unless someone explicitly requests planning.
+A requested plan stops at human review. The proposed downstream steps do
+not authorize scheduling, a Phynd import, a CRM handoff or a retry.
+Those operations remain closed pending separate review.
 
 1. Import Tulana SKU campaign pack.
 2. Rank SKUs by closest-to-GA and commercial attractiveness.
-3. Create one Selva task per SKU/audience/campaign lane.
+3. Only with an explicit review request, create one planning task per accepted SKU.
 4. Generate draft text variants from Tulana proof points only.
 5. Send drafts to human approval when campaign action is classified as `ask`.
 6. Hand approved drafts to Phynd CRM.

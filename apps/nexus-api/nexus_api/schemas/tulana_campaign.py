@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 GaReadiness = Literal["near_ready", "waived", "blocked", "ready", "discovery"]
 PolicyState = Literal[
@@ -84,11 +85,26 @@ class TulanaImportRequest(BaseModel):
         default=False,
         description="When true, blocked SKUs are accepted for waitlist/discovery lanes.",
     )
-    dispatch_tasks: bool = Field(
-        default=False,
-        strict=True,
-        description="When true, request one campaign planning task per accepted SKU.",
+    planning_mode: Literal["review_only"] | None = Field(
+        default=None,
+        description="Request a draft for human review per accepted SKU. Omit for import only.",
     )
+    # Older dashboards sent true by default. Never infer consent from this field,
+    # or advertise it to new clients. Keep explicit false for existing imports.
+    dispatch_tasks: SkipJsonSchema[bool] = Field(default=False, strict=True, exclude=True)
+
+    @field_validator("dispatch_tasks")
+    @classmethod
+    def _reject_legacy_planning(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("Choose planning_mode=review_only explicitly to request drafts")
+        return value
+
+    @model_validator(mode="after")
+    def _reject_conflicting_choices(self) -> Self:
+        if self.planning_mode is not None and "dispatch_tasks" in self.model_fields_set:
+            raise ValueError("Omit dispatch_tasks when choosing a planning mode")
+        return self
 
 
 class TulanaPackValidation(BaseModel):
