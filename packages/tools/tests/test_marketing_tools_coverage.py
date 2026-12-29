@@ -17,7 +17,7 @@ Targets the gaps left after ``test_email_voice_mode_gate.py``:
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import pytest
@@ -183,19 +183,13 @@ class TestBuildMadfamEmailHtml:
 # ---------------------------------------------------------------------------
 
 
-class _MockResp:
+class _MockResp(httpx.Response):
     def __init__(self, status_code: int = 200, body: dict | None = None) -> None:
-        self.status_code = status_code
-        self._body = body or {"id": "msg-mkt-1"}
-
-    def json(self) -> dict:
-        return self._body
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError(
-                "HTTP error", request=None, response=httpx.Response(self.status_code)  # type: ignore[arg-type]
-            )
+        super().__init__(
+            status_code,
+            json=body if body is not None else {"id": "msg-mkt-1"},
+            request=httpx.Request("POST", "https://mail.example.test"),
+        )
 
 
 class _MockClient:
@@ -324,6 +318,35 @@ class TestSendMarketingEmailTool:
         assert result.success is False
         assert "RESEND_API_KEY" in (result.error or "")
 
+    @pytest.mark.parametrize("value", [None, "", " ", "unknown", "mail-7\n", True, 77])
+    async def test_provider_must_return_a_send_id(self, value: object) -> None:
+        """A successful HTTP status alone cannot confirm that a message was accepted."""
+        captured: dict = {}
+        response = _MockResp(body={"id": value})
+        with (
+            patch.object(
+                marketing_tools, "_fetch_voice_mode", AsyncMock(return_value="dyad_selva_plus_user")
+            ),
+            patch.object(
+                marketing_tools, "_fetch_tenant_identity", AsyncMock(return_value=_TENANT_IDENTITY)
+            ),
+            patch.object(
+                marketing_tools.httpx, "AsyncClient", return_value=_MockClient(captured, response)
+            ),
+            patch.dict("os.environ", {"RESEND_API_KEY": "fixture-only"}),
+            patch("selva_tools.service_tracking.emit_service_usage") as usage,
+        ):
+            result = await marketing_tools.SendMarketingEmailTool().execute(
+                to_email="reader@example.test",
+                subject="Update",
+                body_html="<p>Fixture</p>",
+                org_id="test-org",
+            )
+        assert captured["payload"]
+        assert result.success is False
+        assert "unconfirmed" in (result.error or "").lower()
+        usage.assert_not_called()
+
     async def test_dyad_mode_full_send_with_template_and_utm(self) -> None:
         """Happy path: dyad_selva_plus_user mode, MADFAM template, UTM injection."""
         tool = marketing_tools.SendMarketingEmailTool()
@@ -424,7 +447,7 @@ class TestSendMarketingEmailTool:
                 org_id="o-1",
             )
         assert result.success is False
-        assert "send failed" in (result.error or "").lower()
+        assert "unconfirmed" in (result.error or "").lower()
 
     async def test_agent_identified_no_reply_to_for_agent_mode(self) -> None:
         """agent_identified mode does NOT set reply_to (replies route to agent slug)."""
@@ -462,3 +485,115 @@ class TestSendMarketingEmailTool:
         # agent_identified does NOT set reply_to — replies route via agent slug.
         assert "reply_to" not in payload
         assert "growth-agent@selva.town" in payload["from"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address",
+    [
+        True,
+        ["reader@example.test"],
+        "unknown@example.com",
+        "reader@example.test\n",
+        "a..b@example.test",
+        "reader@example..test",
+        "reader@-example.test",
+        "a@example.test,b@example.test",
+        "a" * 65 + "@example.test",
+    ],
+)
+async def test_invalid_marketing_recipient_never_reaches_transport(address: object) -> None:
+    with (
+        patch.object(marketing_tools, "_fetch_voice_mode", AsyncMock()) as identity,
+        patch.object(marketing_tools.httpx, "AsyncClient") as transport,
+    ):
+        result = await marketing_tools.SendMarketingEmailTool().execute(
+            to_email=address, subject="Update", body_html="<p>Fixture</p>", org_id="test-org"
+        )
+    assert result.success is False
+    identity.assert_not_awaited()
+    transport.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reply", "close_fails", "accepted"),
+    [
+        (httpx.Response(200, json={"id": "msg-7"}), False, True),
+        (httpx.Response(200, json={"id": "msg-7"}), True, True),
+        (httpx.Response(201, json={"id": "msg-7", "to": "reader@example.test"}), False, True),
+        (httpx.Response(200, json={"id": "msg-7", "to": ["reader@example.test"]}), False, True),
+        (httpx.Response(200, json={"id": "msg-7", "error": "provider detail"}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "errors": ["rejected"]}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "status": "failed"}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "success": False}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "message_id": "msg-8"}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "to": "other@example.test"}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "to": []}), False, False),
+        (httpx.Response(200, json={"id": "msg-7", "to": None}), False, False),
+        (
+            httpx.Response(200, json={"id": "msg-7", "to": ["reader@example.test"] * 2}),
+            False,
+            False,
+        ),
+        (httpx.Response(200, json={"id": "msg-7", "to": ["other@example.test"]}), False, False),
+        (httpx.Response(200, content=b'{"id":"msg-8","id":"msg-7"}'), False, False),
+        (httpx.Response(200, text='{"id":"msg-7"}'), False, False),
+        (httpx.Response(200, json={"id": "FAILED"}), False, False),
+        (httpx.Response(200, json={"id": "msg-7:"}), False, False),
+        (httpx.Response(200, content=b"{"), False, False),
+        (httpx.Response(200, json=[{"id": "msg-7"}]), False, False),
+        (httpx.Response(202, json={"id": "msg-7"}), False, False),
+        (httpx.Response(500, json={"id": "msg-7"}), False, False),
+        (httpx.ReadTimeout("provider detail"), False, False),
+        (httpx.RemoteProtocolError("provider detail"), True, False),
+    ],
+)
+async def test_only_confirmed_single_acceptance_is_tracked(
+    reply: httpx.Response | Exception,
+    close_fails: bool,
+    accepted: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client, track, usage = AsyncMock(), Mock(), Mock()
+    client.__aenter__.return_value = client
+    if isinstance(reply, httpx.Response):
+        reply.request = httpx.Request("POST", "https://mail.example.test")
+    client.post.side_effect = [reply]
+    if close_fails:
+        client.__aexit__.side_effect = httpx.CloseError("provider detail")
+    with (
+        patch.object(
+            marketing_tools, "_fetch_voice_mode", AsyncMock(return_value="dyad_selva_plus_user")
+        ),
+        patch.object(
+            marketing_tools, "_fetch_tenant_identity", AsyncMock(return_value=_TENANT_IDENTITY)
+        ),
+        patch.object(marketing_tools.httpx, "AsyncClient", return_value=client),
+        patch.dict("os.environ", {"RESEND_API_KEY": "fixture-only"}),
+        patch.dict("sys.modules", {"nexus_api.analytics": Mock(track=track)}),
+        patch("selva_tools.service_tracking.emit_service_usage", usage),
+    ):
+        result = await marketing_tools.SendMarketingEmailTool().execute(
+            to_email="reader@example.test",
+            subject="Update",
+            body_html="<p>Fixture</p>",
+            org_id="test-org",
+        )
+
+    client.post.assert_awaited_once()
+    assert client.post.await_args.kwargs["json"]["to"] == ["reader@example.test"]
+    assert "provider detail" not in caplog.text
+    assert "provider detail" not in (result.error or "")
+    assert result.success is accepted
+    if accepted:
+        assert result.data["to"] == "reader@example.test"
+        assert result.data["email_id"] == "msg-7"
+        assert "delivered" not in result.output.lower()
+        track.assert_called_once()
+        usage.assert_called_once()
+    else:
+        assert "unconfirmed" in (result.error or "").lower()
+        assert not result.data and not result.output
+        track.assert_not_called()
+        usage.assert_not_called()
