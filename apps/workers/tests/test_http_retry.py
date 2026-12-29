@@ -400,3 +400,17 @@ class TestRetryCircuitIntegration:
         assert result is True
         cb = _get_circuit_breaker("http://test:4300/api/v1/events")
         assert cb.is_open() is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 201, 202, 204, 301, 307, 409])
+async def test_transition_requires_the_expected_response(status):
+    from selva_workers.http_retry import fire_and_forget_request
+
+    client = _make_async_client(_mock_response(status))
+    with patch("selva_workers.http_retry.httpx.AsyncClient", return_value=client):
+        confirmed = await fire_and_forget_request(
+            "PATCH", "https://nexus.invalid/tasks/fixture", expected_status=200
+        )
+    assert confirmed is (status == 200)
+    assert client.request.await_count == 1

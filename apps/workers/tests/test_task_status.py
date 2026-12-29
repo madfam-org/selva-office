@@ -40,6 +40,7 @@ class TestUpdateTaskStatus:
                 json={"status": "running"},
                 headers=_MOCK_AUTH,
                 timeout=5.0,
+                expected_status=200,
             )
 
     @pytest.mark.asyncio
@@ -200,47 +201,3 @@ class TestUpdateTaskStatus:
             payload = mock_ffr.call_args.kwargs["json"]
             assert "started_at" not in payload
             assert "error_message" not in payload
-
-
-class TestStatusMapping:
-    """Verify graph status -> API status mapping logic."""
-
-    def test_pushed_maps_to_completed(self) -> None:
-        graph_status = "pushed"
-        if graph_status in ("completed", "pushed"):
-            api_status = "completed"
-        elif graph_status in ("blocked", "error", "denied", "timeout"):
-            api_status = "failed"
-        else:
-            api_status = "completed"
-        assert api_status == "completed"
-
-    def test_denied_maps_to_failed(self) -> None:
-        graph_status = "denied"
-        if graph_status in ("completed", "pushed"):
-            api_status = "completed"
-        elif graph_status in ("blocked", "error", "denied", "timeout"):
-            api_status = "failed"
-        else:
-            api_status = "completed"
-        assert api_status == "failed"
-
-    def test_blocked_maps_to_failed(self) -> None:
-        graph_status = "blocked"
-        if graph_status in ("completed", "pushed"):
-            api_status = "completed"
-        elif graph_status in ("blocked", "error", "denied", "timeout"):
-            api_status = "failed"
-        else:
-            api_status = "completed"
-        assert api_status == "failed"
-
-    def test_unknown_status_maps_to_completed(self) -> None:
-        graph_status = "reviewed"
-        if graph_status in ("completed", "pushed"):
-            api_status = "completed"
-        elif graph_status in ("blocked", "error", "denied", "timeout"):
-            api_status = "failed"
-        else:
-            api_status = "completed"
-        assert api_status == "completed"

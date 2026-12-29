@@ -6,12 +6,17 @@ import asyncio
 import contextlib
 import json
 import logging
-import shutil
+import os
+import re
 import signal
 import sys
+import tempfile
+import threading
 import time
+from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 from cachetools import TTLCache
@@ -28,7 +33,9 @@ from selva_observability import (
 from selva_permissions import resolve_audience
 from selva_redis_pool import get_redis_pool
 from selva_redis_pool.task_stream import (
+    DLQ_KEY,
     MAX_RETRIES,
+    STREAM_KEY,
     TaskStreamConsumer,
 )
 from selva_redis_pool.timeout import get_task_timeout
@@ -36,8 +43,17 @@ from selva_skills.impeccable import with_impeccable_skill
 from selva_tools import Audience as ToolAudience
 from selva_tools import with_audience
 from selva_tools.backends.coupler import with_coupler_user_jwt
+from selva_workflows.evidence import has_execution_evidence
 
 from .checkpointer import close_checkpointer, create_checkpointer
+from .child_tasks import (
+    ChildDelivery,
+    ChildInFlightError,
+    ChildUnconfirmedError,
+    claim_parent,
+    confirmed_ids,
+    finish_parent,
+)
 from .config import get_settings
 from .event_emitter import emit_event as _emit_event
 from .graphs.accounting import build_accounting_graph
@@ -59,6 +75,16 @@ from .interrupt_handler import InterruptHandler
 from .task_status import update_task_status as _update_task_status
 from .ui_audit import approval_summary, ui_task_fields
 
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
+    from typing import Any
+
+    from langgraph.graph import StateGraph
+    from sqlalchemy.engine import RowMapping
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from selva_workflows import NodeDefinition, WorkflowDefinition
+
 # Use shared observability logging instead of basicConfig.
 configure_logging(service_name="worker")
 init_sentry("worker")
@@ -67,7 +93,7 @@ init_tracing("worker")
 logger = logging.getLogger("selva.worker")
 
 AGENT_STATUS_CHANNEL = "selva:agent-status"
-GRAPH_BUILDERS = {
+GRAPH_BUILDERS: dict[str, Callable[[], StateGraph[Any, None, Any, Any]]] = {
     "accounting": build_accounting_graph,
     "billing": build_billing_graph,
     "calibration": build_calibration_graph,
@@ -97,7 +123,7 @@ _AGENT_CACHE_TTL_S: int = 60
 # pod plus headroom; bump alongside agent count if eviction warnings appear.
 _AGENT_CACHE_MAXSIZE: int = 256
 # Seconds in one hour — used both as a multiplier (stale_hours → seconds)
-# and as the periodic worktree-cleanup interval.
+# and as the periodic worktree review interval.
 _SECONDS_PER_HOUR: int = 3600
 _OUTBOX_MAX_BACKOFF_SECONDS: int = 60
 _OUTBOX_ERROR_MAX_LENGTH: int = 2000
@@ -283,44 +309,62 @@ async def _fetch_agent_skills(
     return []
 
 
-async def process_task(task_data: dict) -> None:
-    """Build and invoke the appropriate LangGraph for a single task."""
-    task_id = task_data.get("task_id", "unknown")
-    graph_type = task_data.get("graph_type", "coding")
+class UnroutableTaskError(ValueError):
+    """This envelope cannot select a worker graph. Never infer one from its contents."""
 
-    # Bind task context for structured logging.
-    request_id = task_data.get("request_id")
-    bind_task_context(task_id=task_id, request_id=request_id)
 
-    # -- Build graph (standard or custom) ----------------------------------------
+class UnconfirmedParentStartError(UnroutableTaskError):
+    """Reconcile the existing parent before considering any new work."""
+
+
+def _dispatch_graph(task_data: object) -> str:
+    if not isinstance(task_data, dict) or not isinstance(task_data.get("payload", {}), dict):
+        raise UnroutableTaskError
+    task_id = task_data.get("task_id")
+    graph_type = task_data.get("graph_type")
+    if not isinstance(task_id, str) or not task_id.strip() or not isinstance(graph_type, str):
+        raise UnroutableTaskError
+    # Check both the original bridge and the account. Older queued parents
+    # cannot inherit spending authority when a worker is restarted.
+    external = task_data.get("org_id") == "a2a-external"
+    if external != (task_data.get("source") == "a2a") or (external and graph_type != "research"):
+        raise UnroutableTaskError
     if graph_type == "custom":
-        workflow_yaml = task_data.get("workflow_yaml")
-        if not workflow_yaml:
-            logger.error("Custom task %s missing workflow_yaml in payload", task_id)
-            return
+        definition = task_data.get("workflow_yaml")
+        if not isinstance(definition, str) or not definition.strip():
+            raise UnroutableTaskError
+    elif graph_type not in GRAPH_BUILDERS:
+        raise UnroutableTaskError
+    return graph_type
 
-        logger.info("Processing task %s with custom workflow", task_id)
 
+async def process_task(task_data: dict) -> None:
+    """Build and invoke only an explicitly selected worker graph."""
+    graph_type = _dispatch_graph(task_data)
+    child = ChildDelivery.parse(task_data)
+    if child is not None and not await child.claim():
+        return  # A prior execution already has a verified terminal receipt.
+    task_id = task_data["task_id"]
+    plain: list[NodeDefinition] = []
+
+    if graph_type == "custom":
         from selva_workflows import WorkflowCompiler, WorkflowSerializer
 
         try:
-            workflow_def = WorkflowSerializer.from_yaml(workflow_yaml)
+            workflow_def = WorkflowSerializer.from_yaml(task_data["workflow_yaml"])
             compiler = WorkflowCompiler()
             graph = compiler.compile(workflow_def)
+            plain = _plain_steps(workflow_def)
         except Exception:
-            logger.exception("Failed to compile custom workflow for task %s", task_id)
-            return
-        compiled = graph.compile(checkpointer=checkpointer)
+            # Do not include a definition or its parse error in logs or the receipt.
+            raise UnroutableTaskError from None
     else:
-        builder = GRAPH_BUILDERS.get(graph_type)
-        if builder is None:
-            logger.error("Unknown graph type '%s' for task %s", graph_type, task_id)
-            return
+        graph = GRAPH_BUILDERS[graph_type]()
 
-        logger.info("Processing task %s with %s graph", task_id, graph_type)
-
-        graph = builder()
-        compiled = graph.compile(checkpointer=checkpointer)
+    request_id = task_data.get("request_id")
+    bind_task_context(task_id=task_id, request_id=request_id)
+    logger.info("Processing task %s with %s graph", task_id, graph_type)
+    compiled = graph.compile(checkpointer=checkpointer)
 
     agent_id = (
         task_data.get("assigned_agent_ids", ["unknown"])[0]
@@ -339,6 +383,35 @@ async def process_task(task_data: dict) -> None:
     payload_for_audience = task_data.get("payload", {}) or {}
     task_org_id = task_data.get("org_id") or payload_for_audience.get("org_id") or ""
 
+    terminal_attempted = False
+
+    async def finish(status: str, result: dict, **details: Any) -> None:
+        nonlocal terminal_attempted
+        if terminal_attempted:
+            raise ChildUnconfirmedError
+        terminal_attempted = True
+        if child is not None:
+            await child.finish(status, result, **details)
+        elif dispatch_children:
+            await finish_parent(
+                task_id, task_data.get("org_id"), graph_type, status, result, **details
+            )
+        elif not await _update_task_status(
+            settings.nexus_api_url,
+            task_id,
+            status,
+            result,
+            org_id=task_org_id or None,
+            **details,
+        ):
+            raise ChildUnconfirmedError
+
+    dispatch_children = graph_type == "project" or (
+        graph_type == "puppeteer" and os.environ.get("PUPPETEER_DISPATCH_SUBTASKS") == "true"
+    )
+    if dispatch_children and not await claim_parent(task_id, task_data.get("org_id"), graph_type):
+        raise UnconfirmedParentStartError
+
     # Resolve the audience before loading skills so platform-only instructions
     # cannot be injected into tenant task prompts by a bad DB row or stale
     # assignment. Tool execution is separately guarded by selva_tools.
@@ -353,14 +426,7 @@ async def process_task(task_data: dict) -> None:
         )
     except ValueError as exc:
         logger.error("Task %s: %s", task_id, exc)
-        await _update_task_status(
-            settings.nexus_api_url,
-            task_id,
-            "failed",
-            {"error": str(exc)},
-            error_message=str(exc),
-            org_id=task_org_id or None,
-        )
+        await finish("failed", {"error": str(exc)}, error_message=str(exc))
         return
 
     try:
@@ -420,6 +486,11 @@ async def process_task(task_data: dict) -> None:
     if graph_type == "coding":
         initial_state["code_changes"] = []
         initial_state["iteration"] = 0
+        # A new invocation can share its task ID with a retained checkpoint.
+        # Approval resumes use Command(resume=...) and keep their existing state.
+        initial_state["worktree_path"] = None
+        initial_state["branch_name"] = None
+        initial_state["test_results"] = None
     elif graph_type == "research":
         initial_state["query"] = task_data.get("description", "")
         initial_state["sources"] = []
@@ -537,21 +608,13 @@ async def process_task(task_data: dict) -> None:
         resolved_repo = Path(repo_path).expanduser().resolve()
         try:
             resolved_repo.mkdir(parents=True, exist_ok=True)
-            # Quick writability check.
-            _probe = resolved_repo / ".selva-probe"
-            _probe.touch()
-            _probe.unlink()
+            # Never overwrite or unlink a pre-existing probe.
+            with tempfile.TemporaryFile(dir=resolved_repo):
+                pass
         except OSError as exc:
             error_msg = f"Repo path {resolved_repo} is not writable: {exc}"
             logger.error(error_msg)
-            await _update_task_status(
-                settings.nexus_api_url,
-                task_id,
-                "failed",
-                {"error": error_msg},
-                error_message=error_msg,
-                org_id=task_org_id or None,
-            )
+            await finish("failed", {"error": error_msg}, error_message=error_msg)
             await _publish_agent_status(agent_id, "error", current_node_id="")
             return
         initial_state["repo_path"] = str(resolved_repo)
@@ -563,13 +626,20 @@ async def process_task(task_data: dict) -> None:
 
     # Notify Colyseus that this agent is now working.
     await _publish_agent_status(agent_id, "working")
-    await _update_task_status(
-        settings.nexus_api_url,
-        task_id,
-        "running",
-        started_at=datetime.now(UTC).isoformat(),
-        org_id=task_org_id or None,
-    )
+    if dispatch_children:
+        # The claim already persisted the start. A cancelled to_thread invocation
+        # can outlive wait_for, so every child must observe the same deadline.
+        initial_state["children_claimed"] = True
+        initial_state["child_deadline"] = time.monotonic() + get_task_timeout(graph_type) - 5
+    elif child is None:
+        if not await _update_task_status(
+            settings.nexus_api_url,
+            task_id,
+            "running",
+            started_at=datetime.now(UTC).isoformat(),
+            org_id=task_org_id or None,
+        ):
+            raise ChildUnconfirmedError
     await _emit_event(
         settings.nexus_api_url,
         event_type="task.started",
@@ -601,7 +671,12 @@ async def process_task(task_data: dict) -> None:
             with_audience(task_audience),
             with_task_org(task_org_id or None) as llm_failures,
         ):
-            if graph_type == "custom":
+            if plain and not initial_state["ui_ux_task"]:
+                result = await asyncio.wait_for(
+                    _run_plain_steps(compiled, initial_state, task_id, agent_id, plain),
+                    timeout=timeout,
+                )
+            elif graph_type == "custom":
                 # Stream node progress for custom workflows
                 result = await asyncio.wait_for(
                     _run_custom_with_streaming(compiled, initial_state, task_id, agent_id, handler),
@@ -612,13 +687,27 @@ async def process_task(task_data: dict) -> None:
                     run_graph_with_interrupts(compiled, initial_state, task_id, agent_id, handler),
                     timeout=timeout,
                 )
-        graph_status = _state_str(result, "status", "completed")
-        if graph_status in ("completed", "pushed"):
-            api_status = "completed"
-        elif graph_status in ("blocked", "error", "denied", "timeout"):
-            api_status = "failed"
-        else:
-            api_status = "failed"
+        graph_status = _state_str(result, "status", "error")
+        if graph_type in ("coding", "research") and graph_status in ("completed", "pushed"):
+            # Standalone runs and parent readers must agree about the same receipt.
+            expected = "pushed" if graph_type == "coding" else "completed"
+            if graph_status != expected or not has_execution_evidence(
+                graph_type, _state_dict(result, "result") or {}
+            ):
+                graph_status = "error"
+                result["result"] = {"error": "execution_unconfirmed"}
+        if dispatch_children:
+            child_ids = confirmed_ids(result, graph_type)
+            summary = _state_dict(result, "result") or {}
+            if (
+                graph_status != "completed"
+                or not child_ids
+                or summary.get("child_task_ids") != child_ids
+                or summary.get("completed_count") != len(child_ids)
+            ):
+                graph_status = "error"
+                result["result"] = {"error": "child_completion_unconfirmed"}
+        api_status = "completed" if graph_status in ("completed", "pushed") else "failed"
         api_result = _state_dict(result, "result") or {}
         if llm_failures:
             # Fail visible: a graph that "completed" on top of failed LLM
@@ -651,13 +740,7 @@ async def process_task(task_data: dict) -> None:
         ui_gate = _state_dict(result, "ui_audit")
         if ui_gate:
             api_result = {**api_result, "ui_audit": approval_summary(result)}
-        await _update_task_status(
-            settings.nexus_api_url,
-            task_id,
-            api_status,
-            api_result,
-            org_id=task_org_id or None,
-        )
+        await finish(api_status, api_result)
         await _emit_event(
             settings.nexus_api_url,
             event_type="task.completed" if api_status == "completed" else "task.failed",
@@ -697,16 +780,12 @@ async def process_task(task_data: dict) -> None:
 
         logger.info("Task %s completed with status: %s", task_id, _state_str(result, "status"))
         await _publish_agent_status(agent_id, "idle", current_node_id="")
+    except ChildUnconfirmedError:
+        raise  # No second terminal write or success event after an uncertain outcome.
     except TimeoutError:
         logger.error("Task %s timed out after %ds", task_id, timeout)
-        await _update_task_status(
-            settings.nexus_api_url,
-            task_id,
-            "failed",
-            {"error": f"Timed out after {timeout}s"},
-            error_message=f"Timed out after {timeout}s",
-            org_id=task_org_id or None,
-        )
+        error_msg = f"Timed out after {timeout}s"
+        await finish("failed", {"error": error_msg}, error_message=error_msg)
         await _emit_event(
             settings.nexus_api_url,
             event_type="task.timeout",
@@ -757,14 +836,7 @@ async def process_task(task_data: dict) -> None:
         await _publish_agent_status(agent_id, "error", current_node_id="")
     except Exception as exc:
         logger.exception("Task %s failed", task_id)
-        await _update_task_status(
-            settings.nexus_api_url,
-            task_id,
-            "failed",
-            {"error": str(exc)},
-            error_message=str(exc),
-            org_id=task_org_id or None,
-        )
+        await finish("failed", {"error": str(exc)}, error_message=str(exc))
         await _emit_event(
             settings.nexus_api_url,
             event_type="task.failed",
@@ -816,6 +888,116 @@ async def process_task(task_data: dict) -> None:
     finally:
         await handler.close()
         clear_context()
+
+
+def _plain_steps(workflow: WorkflowDefinition) -> list[NodeDefinition]:
+    """Recognize only a single complete chain of local value operations."""
+    if workflow.variables or len(workflow.edges) != len(workflow.nodes) - 1:
+        return []
+    next_ids = {}
+    for edge in workflow.edges:
+        if (
+            edge.condition
+            or edge.transform is not None
+            or not edge.carry_data
+            or edge.source in next_ids
+        ):
+            return []
+        next_ids[edge.source] = edge.target
+
+    remaining = {node.id: node for node in workflow.nodes}
+    key = workflow.entry_node or workflow.nodes[0].id
+    steps = []
+    while key in remaining:
+        node = remaining.pop(key)
+        allowed = {"id", "type", "label", "position_x", "position_y"}
+        if node.type == "literal":
+            allowed.add("literal_value")
+        elif node.type == "loop_counter" and node.max_iterations == 1:
+            allowed.add("max_iterations")
+        elif node.type != "passthrough":
+            return []
+        if node.model_dump(exclude_defaults=True).keys() - allowed:
+            return []
+        steps.append(node)
+        key = next_ids.get(key, "")
+    return steps if not remaining and not key else []
+
+
+async def _run_plain_steps(
+    compiled,  # noqa: ANN001
+    initial: dict,
+    task_id: str,
+    agent_id: str,
+    steps: list[NodeDefinition],
+) -> dict:
+    """Check every update and the persisted end state using the worker's sync saver."""
+    config = {"configurable": {"thread_id": task_id}}
+    failed = {"status": "error", "result": {"error": "execution_unconfirmed"}}
+    if (
+        not steps
+        or initial.get("status") != "running"
+        or initial.get("task_id") != task_id
+        or initial.get("agent_id") != agent_id
+        or initial.get("requires_approval") is not False
+        or initial.get("approval_request_id") is not None
+        or initial.get("result") is not None
+        or not isinstance(initial.get("workflow_variables"), dict)
+    ):
+        return failed
+
+    loop = asyncio.get_running_loop()
+    lock = threading.Lock()
+    stopped = False
+    progress: Future[None] | None = None
+
+    def run() -> dict:
+        nonlocal progress
+        variables = dict(initial["workflow_variables"])
+        expected = dict(initial)
+        with contextlib.closing(compiled.stream(initial, config, stream_mode="updates")) as stream:
+            for node in steps:
+                if stopped:
+                    return failed
+                if node.type == "literal":
+                    variables[node.id] = node.literal_value
+                elif node.type == "loop_counter":
+                    if f"{node.id}_count" in variables:
+                        return failed
+                    variables.update({f"{node.id}_count": 1, f"{node.id}_done": True})
+                expected.update(current_node_id=node.id, workflow_variables=variables)
+                if next(stream, None) != {node.id: expected}:
+                    return failed
+                logger.info("Task %s: node '%s' executed", task_id, node.id)
+                with lock:
+                    if stopped:
+                        return failed
+                    progress = asyncio.run_coroutine_threadsafe(
+                        _publish_agent_status(agent_id, "working", current_node_id=node.id), loop
+                    )
+                progress.result()
+            exhausted = object()
+            if next(stream, exhausted) is not exhausted:
+                return failed
+        end = compiled.get_state(config)
+        if (
+            end.next
+            or end.tasks
+            or end.interrupts
+            or end.values != expected
+            or end.config["configurable"]["thread_id"] != task_id
+        ):
+            return failed
+        return {"status": "completed", "result": {"completed_nodes": len(steps)}}
+
+    try:
+        return await asyncio.to_thread(run)
+    finally:
+        # A timeout must also stop a pending publication on the worker's event loop.
+        with lock:
+            stopped = True
+            if progress is not None:
+                progress.cancel()
 
 
 async def _run_custom_with_streaming(
@@ -886,43 +1068,38 @@ async def _run_custom_with_streaming(
 
 
 async def _cleanup_stale_worktrees(repo_base: str, stale_hours: int = 24) -> int:
-    """Remove worktree directories older than *stale_hours*.
+    """Count aged entries for review. Age cannot prove a successful handoff.
 
-    Scans ``<repo_base>/*/_worktrees/*/`` for stale directories.
-    Returns the number of worktrees removed.
+    Return the removal count (always zero) for existing callers.
     """
-    import time
-
     base = Path(repo_base).expanduser().resolve()
     if not base.exists():
         return 0
 
     cutoff = time.time() - (stale_hours * _SECONDS_PER_HOUR)
-    removed = 0
+    retained = 0
 
     for worktree_root in base.glob("*/_worktrees"):
         try:
-            if not worktree_root.is_dir():
+            if worktree_root.is_symlink() or not worktree_root.is_dir():
                 continue
             entries = list(worktree_root.iterdir())
         except OSError:
-            logger.warning("Could not enumerate worktree root: %s", worktree_root)
+            logger.warning("Could not enumerate worktree root")
             continue
         for wt_dir in entries:
             try:
-                if not wt_dir.is_dir():
+                if wt_dir.is_symlink() or not wt_dir.is_dir():
                     continue
                 mtime = wt_dir.stat().st_mtime
-                if mtime < cutoff:
-                    shutil.rmtree(wt_dir, ignore_errors=True)
-                    removed += 1
-                    logger.info("Removed stale worktree: %s", wt_dir)
+                if mtime < cutoff and next(wt_dir.iterdir(), None) is not None:
+                    retained += 1
             except OSError:
-                logger.warning("Could not stat worktree: %s", wt_dir)
+                logger.warning("Could not inspect worktree entry")
 
-    if removed > 0:
-        logger.info("Cleaned up %d stale worktree(s) from %s", removed, base)
-    return removed
+    if retained:
+        logger.warning("Retained %d aged worktree entries for review", retained)
+    return 0
 
 
 async def _periodic_cleanup(repo_base: str, stale_hours: int) -> None:
@@ -934,12 +1111,63 @@ async def _periodic_cleanup(repo_base: str, stale_hours: int) -> None:
         try:
             await _cleanup_stale_worktrees(repo_base, stale_hours)
         except Exception:
-            logger.exception("Failed during periodic worktree cleanup")
+            logger.exception("Failed during periodic worktree review")
 
 
 # Active concurrent tasks tracked for graceful shutdown.
 _active_tasks: set[asyncio.Task[None]] = set()
 _task_semaphore: asyncio.Semaphore | None = None
+
+
+_STREAM_ID = re.compile(r"[0-9]{1,20}-[0-9]{1,20}")
+
+
+async def _deliver(
+    consumer: TaskStreamConsumer, msg_id: str, task_data: dict, *, recovered: bool = False
+) -> None:
+    """Quarantine routing failures without replaying or changing historical tasks."""
+    try:
+        child = ChildDelivery.parse(task_data) if recovered else None
+        if child is not None:
+            _dispatch_graph(task_data)
+            await child.claim(recovered=True)
+        else:
+            await process_task(task_data)
+    except ChildInFlightError:
+        logger.warning("Child publication or execution in flight. Leaving delivery pending")
+        return
+    except (UnroutableTaskError, ChildUnconfirmedError) as exc:
+        # The normal retry path would copy the entire envelope to the DLQ.
+        # Save only a stream reference, then ACK. A failed write stays pending.
+        if not isinstance(msg_id, str) or not _STREAM_ID.fullmatch(msg_id):
+            logger.error("Invalid task stream reference. Leaving delivery pending")
+            return
+        try:
+            reason = "Unroutable task envelope"
+            if isinstance(exc, UnconfirmedParentStartError):
+                reason = "Parent start unconfirmed"
+            elif isinstance(exc, ChildUnconfirmedError):
+                reason = "Task status unconfirmed"
+            receipt = {"original_id": msg_id, "error": reason}
+            saved = await get_redis_pool().execute_with_retry(
+                "xadd", DLQ_KEY, {"data": json.dumps(receipt)}
+            )
+            if not isinstance(saved, str) or not _STREAM_ID.fullmatch(saved):
+                logger.error("Task quarantine unconfirmed. Leaving delivery pending")
+                return
+            await consumer.ack(msg_id)
+        except Exception:
+            logger.warning("Task quarantine or acknowledgement unconfirmed")
+        return
+    await consumer.ack(msg_id)
+
+
+async def _recover_stalled(consumer: TaskStreamConsumer) -> None:
+    for msg_id, task_data in await consumer.claim_stalled():
+        try:
+            await _deliver(consumer, msg_id, task_data, recovered=True)
+        except Exception:
+            logger.exception("Failed to process stalled task %s", msg_id)
 
 
 async def _process_with_semaphore(
@@ -949,13 +1177,11 @@ async def _process_with_semaphore(
 ) -> None:
     """Process a single task under the concurrency semaphore."""
     assert _task_semaphore is not None
-    task_id = task_data.get("task_id", "unknown")
     async with _task_semaphore:
         try:
-            await process_task(task_data)
-            await consumer.ack(msg_id)
+            await _deliver(consumer, msg_id, task_data)
         except Exception:
-            logger.exception("Task %s failed (msg_id=%s)", task_id, msg_id)
+            logger.exception("Task failed (msg_id=%s)", msg_id)
             retries = await consumer.retry_count(msg_id)
             if retries >= MAX_RETRIES:
                 error_msg = f"Max retries ({MAX_RETRIES}) exceeded"
@@ -973,14 +1199,96 @@ def _coerce_json_field(value: object, fallback: object) -> object:
     return value
 
 
+def _outbox_payload(row: RowMapping) -> dict | None:
+    """Hold malformed or mismatched envelopes in place without logging their contents."""
+    payload = _coerce_json_field(row["payload"], None)
+    if (
+        not isinstance(payload, dict)
+        or row["stream_name"] != STREAM_KEY
+        or payload.get("task_id") != row["task_id"]
+        or payload.get("org_id") != row["org_id"]
+        or not isinstance(row["org_id"], str)
+        or not row["org_id"].strip()
+    ):
+        return None
+    try:
+        graph = _dispatch_graph(payload)
+    except UnroutableTaskError:
+        return None
+    if graph == "custom":
+        # Validate just the definition. Compiler setup and execution belong to the consumer.
+        from selva_workflows import WorkflowValidator
+
+        if not WorkflowValidator().is_valid_yaml(payload["workflow_yaml"]):
+            return None
+    return payload
+
+
+async def _outbox_messages(
+    conn: AsyncConnection, limit: int
+) -> AsyncIterator[tuple[RowMapping, dict]]:
+    """Count attempts after validation so an entire page of held rows cannot block delivery."""
+    from sqlalchemy import text
+
+    due = text(
+        """
+        SELECT id::text AS id, task_id::text AS task_id, org_id, stream_name, payload, retry_count
+        FROM swarm_task_outbox
+        WHERE status IN ('pending', 'retryable')
+          AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+          AND sent_at IS NULL AND stream_message_id IS NULL
+          AND stream_name = :stream
+          AND (payload ->> 'graph_type') = ANY(CAST(:graphs AS text[]))
+        ORDER BY created_at, id
+        FOR UPDATE SKIP LOCKED
+        """
+    )
+    unstarted = text(
+        """
+        SELECT 1 FROM swarm_tasks
+        WHERE id = CAST(:task_id AS uuid)
+          AND org_id = :org_id AND graph_type = :graph_type
+          AND status IN ('pending', 'queued')
+          AND started_at IS NULL AND completed_at IS NULL
+          AND worker_id IS NULL AND stream_message_id IS NULL
+        FOR UPDATE SKIP LOCKED
+        """
+    )
+    async with conn.stream(
+        due,
+        {"graphs": [*GRAPH_BUILDERS, "custom"], "stream": STREAM_KEY},
+        execution_options={"yield_per": limit},
+    ) as result:
+        async for row in result.mappings():
+            payload = _outbox_payload(row)
+            if payload is None:
+                continue
+            # Use the row's own organization for the task lock and ensuing write under RLS.
+            await conn.execute(
+                text("SELECT set_config('app.current_org_id', :org_id, true)"),
+                {"org_id": row["org_id"]},
+            )
+            match = await conn.execute(
+                unstarted,
+                {key: payload[key] for key in ("task_id", "org_id", "graph_type")},
+            )
+            if match.scalar_one_or_none() is None:
+                continue
+            yield row, payload
+            limit -= 1
+            if limit == 0:
+                break
+
+
 async def _publish_retryable_outbox(settings, limit: int) -> int:
     """Publish pending/retryable swarm task outbox rows to Redis Streams.
 
     The only way back for a task whose publish failed. A ``pending`` task with
     no outbox row (a task-board card, or one saved before 2026-12-23) owes no
-    message and is left alone.
+    message and is left alone. Held rows keep their original retry history
+    and remain visible in the outbox depth and stale-row gauges.
     """
-    if not settings.database_url:
+    if not settings.database_url or limit <= 0:
         return 0
 
     from sqlalchemy import text
@@ -991,40 +1299,14 @@ async def _publish_retryable_outbox(settings, limit: int) -> int:
     published = 0
     try:
         async with engine.begin() as conn:
-            result = await conn.execute(
-                text(
-                    """
-                    SELECT
-                        id::text AS id,
-                        task_id::text AS task_id,
-                        org_id,
-                        stream_name,
-                        payload,
-                        retry_count
-                    FROM swarm_task_outbox
-                    WHERE status IN ('pending', 'retryable')
-                      AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
-                    ORDER BY created_at
-                    LIMIT :limit
-                    FOR UPDATE SKIP LOCKED
-                    """
-                ),
-                {"limit": limit},
-            )
-            rows = result.mappings().all()
-
-            for row in rows:
+            async for row, payload in _outbox_messages(conn, limit):
                 outbox_id = str(row["id"])
                 task_id = str(row["task_id"])
-                stream_name = str(row["stream_name"] or "selva:task-stream")
-                payload = _coerce_json_field(row.get("payload"), {})
-                if not isinstance(payload, dict):
-                    payload = {}
 
                 try:
                     msg_id = await pool.execute_with_retry(
                         "xadd",
-                        stream_name,
+                        STREAM_KEY,
                         {"data": json.dumps(payload)},
                     )
                     stream_message_id = str(msg_id)
@@ -1045,12 +1327,6 @@ async def _publish_retryable_outbox(settings, limit: int) -> int:
                             "stream_message_id": stream_message_id,
                         },
                     )
-                    # Row security hides the task from a connection that names
-                    # no organization. Local to this transaction.
-                    await conn.execute(
-                        text("SELECT set_config('app.current_org_id', :org_id, true)"),
-                        {"org_id": str(row["org_id"])},
-                    )
                     await conn.execute(
                         text(
                             """
@@ -1058,7 +1334,7 @@ async def _publish_retryable_outbox(settings, limit: int) -> int:
                             SET status = 'queued',
                                 stream_message_id = :stream_message_id
                             WHERE id = CAST(:task_id AS uuid)
-                              AND status = 'pending'
+                              AND status IN ('pending', 'queued')
                             """
                         ),
                         {
@@ -1139,7 +1415,7 @@ async def main() -> None:
     # Never log the raw URL: it carries the shared Redis password.
     logger.info("Connected to Redis at %s", redact_url(settings.redis_url))
 
-    # Cleanup stale worktrees from previous runs.
+    # Report retained worktrees from previous runs.
     await _cleanup_stale_worktrees(settings.repo_base_path, settings.worktree_stale_hours)
 
     # Start periodic cleanup task
@@ -1222,14 +1498,7 @@ async def main() -> None:
     await consumer.ensure_group()
 
     # Claim any stalled messages from crashed workers
-    stalled = await consumer.claim_stalled()
-    for msg_id, task_data in stalled:
-        logger.info("Re-processing stalled task %s (msg_id=%s)", task_data.get("task_id"), msg_id)
-        try:
-            await process_task(task_data)
-            await consumer.ack(msg_id)
-        except Exception:
-            logger.exception("Failed to process stalled task %s", msg_id)
+    await _recover_stalled(consumer)
 
     logger.info(
         "Worker listening on stream '%s' (max_concurrent=%d)",

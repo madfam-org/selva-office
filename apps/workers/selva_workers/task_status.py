@@ -20,11 +20,11 @@ async def update_task_status(
     error_message: str | None = None,
     deployment_evidence: dict[str, Any] | None = None,
     org_id: str | None = None,
-) -> None:
+) -> bool:
     """PATCH task status to the nexus-api.
 
-    Fire-and-forget with retry: failures are logged but never raised, matching
-    the same resilience pattern used by ``metering.py``.
+    Return true only when the status endpoint confirms this transition.
+    A rejected or uncertain write cannot authorize work or an outcome event.
 
     Args:
         org_id: Target tenant org_id, propagated to nexus-api via the
@@ -33,7 +33,7 @@ async def update_task_status(
             tenant-owned task records — callers SHOULD pass ``task.org_id``.
     """
     if task_id == "unknown":
-        return
+        return False
     body: dict = {"status": status}
     if result is not None:
         body["result"] = result
@@ -55,6 +55,8 @@ async def update_task_status(
         json=body,
         headers=get_worker_auth_headers(org_id=org_id),
         timeout=5.0,
+        expected_status=200,
     )
     if not success:
         logger.warning("Failed to update task %s status to %s after retries", task_id, status)
+    return success

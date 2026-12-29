@@ -2,7 +2,26 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 from langchain_core.messages import AIMessage
+
+
+@pytest.fixture(autouse=True)
+def local_execution(monkeypatch):
+    """Use only deterministic doubles, even on a worker with providers configured."""
+    import selva_orchestrator
+    from selva_workers import event_emitter, inference, prompts
+
+    monkeypatch.delenv("PUPPETEER_DISPATCH_SUBTASKS", raising=False)
+    monkeypatch.setattr(event_emitter, "emit_event", AsyncMock())
+    monkeypatch.setattr(prompts, "build_experience_context", AsyncMock(return_value=""))
+    monkeypatch.setattr(selva_orchestrator, "PuppeteerOrchestrator", Mock(side_effect=RuntimeError))
+    monkeypatch.setattr(inference, "get_model_router", lambda: object())
+    model = AsyncMock(return_value="Observed")
+    monkeypatch.setattr(inference, "call_llm", model)
+    return model
 
 
 class TestPuppeteerGraphStructure:
@@ -40,7 +59,8 @@ class TestPuppeteerGraphStructure:
 class TestDecomposeNode:
     """decompose() splits task into subtasks."""
 
-    def test_decompose_node_fallback(self) -> None:
+    def test_decompose_unavailable(self, local_execution) -> None:
+        local_execution.side_effect = RuntimeError("unavailable")
         from selva_workers.graphs.puppeteer import decompose
 
         result = decompose(
@@ -50,12 +70,11 @@ class TestDecomposeNode:
             }
         )
 
-        assert result["status"] == "decomposed"
-        assert len(result["subtasks"]) == 1
-        assert result["subtasks"][0]["description"] == "Build a landing page"
-        assert result["subtasks"][0]["type"] == "general"
+        assert result["status"] == "error"
+        assert not result.get("subtasks")
 
-    def test_decompose_adds_message(self) -> None:
+    def test_decompose_adds_message(self, local_execution) -> None:
+        local_execution.return_value = '[{"description":"Question","type":"general"}]'
         from selva_workers.graphs.puppeteer import decompose
 
         result = decompose(
@@ -65,6 +84,7 @@ class TestDecomposeNode:
             }
         )
 
+        assert result["status"] == "decomposed"
         assert len(result["messages"]) == 1
         assert isinstance(result["messages"][0], AIMessage)
 
@@ -143,6 +163,8 @@ class TestAggregateNode:
         result = aggregate(
             {
                 "messages": [],
+                "status": "executed",
+                "subtasks": [{"description": "Read A"}, {"description": "Read B"}],
                 "subtask_results": [
                     {"index": 0, "result": "Result A", "success": True},
                     {"index": 1, "result": "Result B", "success": True},
@@ -171,7 +193,7 @@ class TestAggregateNode:
 class TestFeedbackNode:
     """feedback() records outcomes for learning."""
 
-    def test_feedback_node(self) -> None:
+    def test_partial_feedback_cannot_complete(self) -> None:
         from selva_workers.graphs.puppeteer import feedback
 
         result = feedback(
@@ -185,7 +207,7 @@ class TestFeedbackNode:
             }
         )
 
-        assert result["status"] == "completed"
+        assert result["status"] == "error"
         assert len(result["messages"]) == 1
 
     def test_feedback_no_results(self) -> None:
@@ -199,7 +221,7 @@ class TestFeedbackNode:
             }
         )
 
-        assert result["status"] == "completed"
+        assert result["status"] == "error"
 
 
 class TestPuppeteerRegistration:

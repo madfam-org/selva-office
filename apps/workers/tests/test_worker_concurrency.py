@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -103,25 +103,27 @@ async def test_dlq_on_max_retries_concurrent():
 
 
 @pytest.mark.asyncio
-async def test_removes_stale_worktrees(tmp_path):
-    """Verify that worktrees older than stale_hours are removed."""
-    from selva_workers.__main__ import _cleanup_stale_worktrees
+async def test_retains_stale_worktrees():
+    """Old contents must remain available for review, even at startup."""
+    from selva_workers import __main__ as worker
 
-    # Create a repo with _worktrees
-    repo = tmp_path / "my-repo"
-    wt_root = repo / "_worktrees"
-    stale_wt = wt_root / "old-branch"
-    stale_wt.mkdir(parents=True)
-
-    # Set mtime to 25 hours ago
-    old_time = time.time() - (25 * 3600)
-    import os
-
-    os.utime(stale_wt, (old_time, old_time))
-
-    removed = await _cleanup_stale_worktrees(str(tmp_path), stale_hours=24)
-    assert removed == 1
-    assert not stale_wt.exists()
+    root = MagicMock()
+    root.is_symlink.return_value = False
+    stale = MagicMock()
+    stale.is_symlink.return_value = False
+    stale.stat.return_value.st_mtime = time.time() - (25 * 3600)
+    stale.iterdir.return_value = iter(["draft"])
+    root.iterdir.return_value = iter([stale])
+    with (
+        patch.object(worker, "Path") as path,
+        patch.object(worker, "shutil", create=True) as cleanup,
+        patch.object(worker.logger, "warning") as notice,
+    ):
+        path.return_value.expanduser.return_value.resolve.return_value.glob.return_value = [root]
+        removed = await worker._cleanup_stale_worktrees("fixture", stale_hours=24)
+    assert removed == 0
+    cleanup.rmtree.assert_not_called()
+    notice.assert_called_once_with("Retained %d aged worktree entries for review", 1)
 
 
 @pytest.mark.asyncio
