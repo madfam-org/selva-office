@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useState, type FC } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FC } from 'react';
 import { CloseButton } from '@selva/ui';
 import type { TaskBoardItem } from '@selva/shared-types';
 
@@ -60,7 +60,10 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   const [dispatchTasks, setDispatchTasks] = useState(false);
   const planningHint = useId();
   const exportHint = useId();
-  const [selectedPack, setSelectedPack] = useState<TulanaSkuCampaignPack | null>(null);
+  const skuRef = useRef<HTMLSelectElement>(null);
+  const textHint = useId();
+  const [selectedSku, setSelectedSku] = useState<string>();
+  const [textOwner, setTextOwner] = useState<TulanaSkuCampaignPack | null>(null);
   const [draftVariants, setDraftVariants] = useState('');
   const [socialPlatform, setSocialPlatform] = useState<SocialPlatform>('reddit');
   const [redditSubreddit, setRedditSubreddit] = useState('selva');
@@ -76,6 +79,14 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     submitFeedback,
     reset: resetCampaigns,
   } = useCampaigns();
+
+  // Never resolve a previous selection against a replacement import by SKU alone.
+  const accepted = lastImport?.accepted ?? [];
+  const activeSku = selectedSku ?? accepted[0]?.sku_key ?? '';
+  const matches = accepted.filter((pack) => pack.sku_key === activeSku);
+  const selectedPack = matches.length === 1 ? matches[0] : null;
+  const previousText = Boolean(draftVariants || feedbackSummary) && textOwner !== selectedPack;
+  const actionBlocked = !selectedPack || previousText || campaignStatus === 'loading';
 
   const { board, refresh: refreshBoard } = useTaskBoard();
   const {
@@ -120,18 +131,13 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       setTab('import');
       setImportJson('');
       setDispatchTasks(false);
-      setSelectedPack(null);
+      setSelectedSku(undefined);
+      setTextOwner(null);
       setDraftVariants('');
       setFeedbackSummary('');
       resetCampaigns();
     }
   }, [open, resetCampaigns]);
-
-  useEffect(() => {
-    if (lastImport?.accepted.length && !selectedPack) {
-      setSelectedPack(lastImport.accepted[0] ?? null);
-    }
-  }, [lastImport, selectedPack]);
 
   const handleImport = useCallback(async () => {
     setDispatchTasks(false);
@@ -147,6 +153,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       `tulana-import-ui:${Date.now()}`,
     );
     if (!result) return;
+    if (lastImport) setSelectedSku('');
     const tasks = result.dispatched_task_ids.length;
     addToast(
       `Accepted ${result.accepted.length}. Rejected ${result.rejected.length}. Planning tasks requested ${tasks}.`,
@@ -161,12 +168,13 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     allowBlocked,
     dispatchTasks,
     importPacks,
+    lastImport,
     addToast,
     refreshBoard,
   ]);
 
   const handleScheduleSocial = useCallback(async () => {
-    if (!selectedPack) {
+    if (!selectedPack || actionBlocked) {
       addToast('Select a Tulana pack first', 'warning');
       return;
     }
@@ -210,6 +218,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     }
   }, [
     selectedPack,
+    actionBlocked,
     draftVariants,
     socialPlatform,
     redditSubreddit,
@@ -219,7 +228,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   ]);
 
   const handleFeedback = useCallback(async () => {
-    if (!selectedPack || !feedbackSummary.trim()) {
+    if (!selectedPack || actionBlocked || !feedbackSummary.trim()) {
       addToast('Pack + summary required for Tulana feedback', 'warning');
       return;
     }
@@ -235,7 +244,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     if (result) {
       addToast(result.message || 'Feedback sent to Tulana', 'success');
     }
-  }, [selectedPack, feedbackSummary, submitFeedback, addToast]);
+  }, [selectedPack, actionBlocked, feedbackSummary, submitFeedback, addToast]);
 
   if (!open) return null;
 
@@ -360,9 +369,9 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
               {lastImport && (
                 <div className="space-y-2 pt-2">
                   <h3 className="font-medium">Last import</h3>
-                  {lastImport.accepted.map((pack) => (
+                  {lastImport.accepted.map((pack, index) => (
                     <div
-                      key={pack.sku_key}
+                      key={`${index}-${pack.sku_key}`}
                       className="retro-panel flex items-center justify-between gap-2 p-2"
                     >
                       <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{pack.sku_key}</span>
@@ -443,22 +452,29 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                 <label className="block min-w-0 space-y-1">
                   <span className="block text-sm font-medium text-ink">Active SKU</span>
                   <select
-                    value={selectedPack?.sku_key ?? ''}
-                    onChange={(e) => {
-                      const pack =
-                        lastImport?.accepted.find((p) => p.sku_key === e.target.value) ?? null;
-                      setSelectedPack(pack);
-                    }}
+                    ref={skuRef}
+                    value={activeSku}
+                    disabled={campaignStatus === 'loading'}
+                    onChange={(e) => setSelectedSku(e.target.value)}
                     className="h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink font-mono"
                   >
                     <option value="">Select imported SKU…</option>
-                    {(lastImport?.accepted ?? []).map((pack) => (
-                      <option key={pack.sku_key} value={pack.sku_key}>
+                    {accepted.map((pack, index) => (
+                      <option key={`${index}-${pack.sku_key}`} value={pack.sku_key}>
                         {pack.sku_key} ({pack.audience})
                       </option>
                     ))}
                   </select>
                 </label>
+                {!selectedPack && (
+                  <p role="status" className="text-sm text-ink-muted">
+                    {matches.length > 1
+                      ? 'This SKU appears more than once. Import a single pack for it to continue.'
+                      : accepted.length
+                        ? 'Choose a SKU from the latest import to work with drafts and feedback.'
+                        : 'Import a Tulana pack to work with drafts and feedback.'}
+                  </p>
+                )}
                 {selectedPack && (
                   <div className="retro-panel space-y-2 p-4 [overflow-wrap:anywhere]">
                     <div className="flex flex-wrap items-center gap-2">
@@ -472,13 +488,40 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   </div>
                 )}
 
+                {previousText && (
+                  <div className="space-y-2">
+                    <p id={textHint} role="status" className="max-w-prose text-sm text-ink">
+                      Drafts and feedback from a previous selection are read-only.
+                      Copy any text you need before clearing both fields.
+                    </p>
+                    <button
+                      type="button"
+                      className="min-h-11 rounded border border-edge px-3 text-sm font-medium text-ink"
+                      disabled={campaignStatus === 'loading'}
+                      onClick={() => {
+                        setDraftVariants('');
+                        setFeedbackSummary('');
+                        setTextOwner(null);
+                        skuRef.current?.focus();
+                      }}
+                    >
+                      Clear previous text
+                    </button>
+                  </div>
+                )}
                 <label className="block">
                   <span className="text-sm font-medium text-ink">
                     Draft variants (separate with ---)
                   </span>
                   <textarea
                     value={draftVariants}
-                    onChange={(e) => setDraftVariants(e.target.value)}
+                    readOnly={actionBlocked}
+                    aria-describedby={previousText ? textHint : undefined}
+                    onChange={(e) => {
+                      if (actionBlocked) return;
+                      setTextOwner(selectedPack);
+                      setDraftVariants(e.target.value);
+                    }}
                     rows={6}
                     className="mt-1 min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink placeholder:text-ink-faint"
                     placeholder="Variant A…&#10;---&#10;Variant B…"
@@ -533,7 +576,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   <button
                     type="button"
                     onClick={() => void handleScheduleSocial()}
-                    disabled={campaignStatus === 'loading'}
+                    disabled={actionBlocked}
                     className="rounded bg-cyan-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Schedule Post (HITL)
@@ -548,7 +591,13 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                     </span>
                     <textarea
                       value={feedbackSummary}
-                      onChange={(e) => setFeedbackSummary(e.target.value)}
+                      readOnly={actionBlocked}
+                      aria-describedby={previousText ? textHint : undefined}
+                      onChange={(e) => {
+                        if (actionBlocked) return;
+                        setTextOwner(selectedPack);
+                        setFeedbackSummary(e.target.value);
+                      }}
                       rows={3}
                       placeholder="Describe the result for Tulana…"
                       className="min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink placeholder:text-ink-faint"
@@ -557,7 +606,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   <button
                     type="button"
                     onClick={() => void handleFeedback()}
-                    disabled={campaignStatus === 'loading'}
+                    disabled={actionBlocked}
                     className="rounded bg-purple-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Push to Tulana
