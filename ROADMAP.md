@@ -56,7 +56,7 @@ Canonical plan: [docs/AUTONOMOUS_OPERATIONS_PROGRAM.md](docs/AUTONOMOUS_OPERATIO
 |-------|-------|---------|------|
 | **0** | Ops foundation (OTel, Sentry, Dhanam map, k6 Run 4b, DR, staging) | 2–3 wk | [PHASE_0_REMEDIATION_PLAN.md](docs/PHASE_0_REMEDIATION_PLAN.md) exit checklist |
 | **1** | Closed revenue loop live (CRM → email → Stripe → CFDI) | 3–4 wk | One attributed paid conversion |
-| **2** | Tulana campaign orchestration | **API ✅** / UI soak optional | `./scripts/verify-campaign-loop.sh --staging` green |
+| **2** | Tulana campaign orchestration | CRM handoff on hold | [Campaign gate](docs/FULL_REMEDIATION_PLAN_2026-06-22.md#23-prod-promote-gate) unmet pending owner review |
 | **3** | Phygital E2E graph | 6–8 wk | Recorded design → invoice demo |
 | **4** | Compliance-grade (SAT, LFPDPPP, CDC, residency) | 6–10 wk | Audit trail + consent + region answerable |
 | **5** | Multi-tenant GTM at scale | 8–12 wk | SSO, white-label, paying Karafiel wedge |

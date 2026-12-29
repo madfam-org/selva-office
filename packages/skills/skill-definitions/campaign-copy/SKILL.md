@@ -35,8 +35,11 @@ drafting copy directly, you follow the same contract.
 3. Draft the requested number of variants for the channel (email first),
    grounded only in permitted claims.
 4. Scrub any `do_not_claim` phrase that slipped through; record violations.
-5. Hand variants to PhyndCRM's existing draft -> approved flow (via
-   `/campaigns/crm-handoff`); copy is never sent without human approval.
+5. Return the variants with `claim_keys_used` for human review and stop.
+   The handoff is on hold pending owner review. Do not start or retry a
+   PhyndCRM import. Never choose recipients or send email. Each email needs
+   human approval of the exact draft. A prior queue receipt records only
+   the earlier request.
 
 ## Language
 
