@@ -27,6 +27,7 @@ interface HeartbeatPrivates {
   compileEnemyWaves(events: ExternalEvent[]): EnemyWave[];
   dispatch(waves: EnemyWave[]): Promise<void>;
   ws: unknown;
+  recentlyDispatched: ReadonlyMap<string, number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -247,12 +248,12 @@ describe("dispatch", () => {
     await (service as unknown as HeartbeatPrivates).dispatch([
       {
         kind: "enemy_wave",
-        source: "crm",
+        source: "github",
         events: [
           {
-            source: "crm",
-            type: "hot_lead",
-            payload: { lead_id: "lead-1", contact_id: "contact-1", score: 91 },
+            source: "github",
+            type: "pr_review_requested",
+            payload: {},
             timestamp: "",
           },
         ],
@@ -272,7 +273,8 @@ describe("dispatch", () => {
       })
     );
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body.graph_type).toBe("crm");
+    expect(body.graph_type).toBe("coding");
+    expect(body.payload.trigger_event).toBe("github:pr_review_requested");
   });
 
   it("uses event tenant over the environment fallback", async () => {
@@ -301,12 +303,12 @@ describe("dispatch", () => {
     await (service as unknown as HeartbeatPrivates).dispatch([
       {
         kind: "enemy_wave",
-        source: "crm",
+        source: "github",
         events: [
           {
-            source: "crm",
-            type: "lead_followup",
-            payload: { org_id: "tenant-a", lead_id: "lead-2" },
+            source: "github",
+            type: "ci_failure",
+            payload: { org_id: "tenant-a" },
             timestamp: "",
           },
         ],
@@ -349,12 +351,12 @@ describe("dispatch", () => {
     await (service as unknown as HeartbeatPrivates).dispatch([
       {
         kind: "enemy_wave",
-        source: "crm",
+        source: "github",
         events: [
           {
-            source: "crm",
-            type: "hot_lead",
-            payload: { lead_id: "lead-3" },
+            source: "github",
+            type: "pr_review_requested",
+            payload: {},
             timestamp: "",
           },
         ],
@@ -363,6 +365,53 @@ describe("dispatch", () => {
     ]);
 
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps repeated CRM leads and tickets in waves only", async () => {
+    process.env.AUTO_DISPATCH_ENABLED = "true";
+    process.env.WORKER_API_TOKEN = "fixture";
+    process.env.NEXUS_API_URL = "https://fixture.invalid";
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 201 });
+    vi.stubGlobal("fetch", mockFetch);
+    const { HeartbeatService } = await import("../heartbeat");
+    const service = new HeartbeatService(
+      "ws://localhost:4300/api/v1/approvals/ws",
+      "*/30 * * * *",
+      mockLogger()
+    ) as unknown as HeartbeatPrivates;
+    const send = vi.fn();
+    service.ws = { readyState: 1, send };
+
+    const events = [
+      "hot_lead",
+      "high_intent_lead",
+      "lead_followup",
+      "activity_overdue",
+      "support_ticket",
+    ].map((type) => ({
+      source: "crm",
+      type,
+      payload: { org_id: "tenant-a", lead_id: type },
+      timestamp: "2026-03-06T00:00:00Z",
+    }));
+    const waves = service.compileEnemyWaves(events);
+    expect(waves).toHaveLength(1);
+    expect(waves[0].events).toEqual(events);
+    const message = JSON.stringify({ type: "gateway:wave", data: waves[0] });
+    await service.dispatch(waves);
+    await service.dispatch(waves);
+    expect(send.mock.calls).toEqual([[message], [message]]);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(service.recentlyDispatched.size).toBe(0);
+
+    // A mixed wave still permits the separate campaign research rule.
+    const campaign = { ...events[0], type: "campaign_due", payload: { org_id: "tenant-a" } };
+    await service.dispatch(service.compileEnemyWaves([...events, campaign]));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body.graph_type).toBe("research");
+    expect(body.required_skills).toEqual(["research", "doc-coauthoring"]);
+    expect(body.payload.trigger_event).toBe("crm:campaign_due");
   });
 
   it("configures only API-supported auto-dispatch graph types", async () => {

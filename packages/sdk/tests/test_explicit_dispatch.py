@@ -78,6 +78,7 @@ def test_custom_requires_a_saved_workflow_reference(workflow_id):
         ["--graph-type", "sequential"],
         ["--graph-type", "parallel"],
         ["--graph-type", "project"],
+        ["--graph-type", "crm"],
         ["--graph-type", "custom"],
         ["--graph-type", "custom", "--workflow-id", "invalid"],
     ],

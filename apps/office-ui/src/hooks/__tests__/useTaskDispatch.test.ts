@@ -238,11 +238,13 @@ describe('useTaskDispatch', () => {
   it.each([true, false])('refuses unsupported input before dispatch (demo %s)', async (demo) => {
     vi.spyOn(api, 'isDemo').mockReturnValue(demo);
     const { result } = renderHook(() => useTaskDispatch());
-    for (const kind of [undefined, '', 'sequential', 'parallel', 'custom', 'unknown']) {
+    for (const kind of [undefined, '', 'crm', 'sequential', 'parallel', 'custom', 'unknown']) {
       await act(async () => {
         // Simulate a stale runtime caller that bypassed the type checker.
         const input = { description: 'Example', graph_type: kind };
-        expect(await result.current.dispatch(input as Parameters<typeof result.current.dispatch>[0])).toBeNull();
+        expect(
+          await result.current.dispatch(input as Parameters<typeof result.current.dispatch>[0]),
+        ).toBeNull();
       });
       expect(result.current.status).toBe('error');
       expect(result.current.error).toBeTruthy();

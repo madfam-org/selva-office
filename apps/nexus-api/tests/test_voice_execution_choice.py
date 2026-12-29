@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from nexus_api.routers.voice import VoiceDispatchRequest
 
-SUPPORTED = ("coding", "research", "crm", "deployment", "puppeteer", "meeting")
+SUPPORTED = ("coding", "research", "deployment", "puppeteer", "meeting")
 
 
 def test_voice_schema_requires_explicit_executable_kind():
@@ -17,7 +17,8 @@ def test_voice_schema_requires_explicit_executable_kind():
 
 
 @pytest.mark.parametrize(
-    "kind", [None, "", " ", "sequential", "parallel", "project", "custom", "billing", "other"]
+    "kind",
+    [None, "", " ", "crm", "sequential", "parallel", "project", "custom", "billing", "other"],
 )
 def test_voice_rejects_invalid_kind_before_dispatch(kind):
     with pytest.raises(ValidationError):

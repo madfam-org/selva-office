@@ -34,7 +34,10 @@ def cli() -> None:
 @click.argument("description")
 @click.option("--title", default=None, help="Short kanban card title.")
 @click.option(
-    "--graph-type", required=True, type=click.Choice(get_args(DispatchGraph)), help="Task to run."
+    "--graph-type",
+    required=True,
+    type=click.Choice(tuple(kind for kind in get_args(DispatchGraph) if kind != "crm")),
+    help="Task to run. CRM requires an explicit recipient via the SDK or API.",
 )
 @click.option("--agent-id", multiple=True, help="Agent IDs to assign (repeatable).")
 @click.option("--skill", multiple=True, help="Required skills (repeatable).")

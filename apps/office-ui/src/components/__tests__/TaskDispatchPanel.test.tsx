@@ -1,7 +1,11 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TaskDispatchPanel } from '../TaskDispatchPanel';
-import type { DispatchRequest, DispatchResponse, DispatchStatus } from '../../hooks/useTaskDispatch';
+import type {
+  DispatchRequest,
+  DispatchResponse,
+  DispatchStatus,
+} from '../../hooks/useTaskDispatch';
 
 // Mock gameEventBus to avoid Phaser dependency
 vi.mock('../../game/PhaserGame', () => ({
@@ -42,11 +46,15 @@ describe('TaskDispatchPanel', () => {
     expect(screen.queryByText('Dispatch Task')).not.toBeInTheDocument();
   });
 
-  it('starts with six supported choices and no implicit work', () => {
+  it('shows only tasks that can start with a description and makes no default choice', () => {
     const { props } = renderPanel();
     const choices = screen.getAllByRole('radio');
     expect(choices.map((choice) => (choice as HTMLInputElement).value)).toEqual([
-      'coding', 'research', 'crm', 'deployment', 'puppeteer', 'meeting',
+      'coding',
+      'research',
+      'deployment',
+      'puppeteer',
+      'meeting',
     ]);
     expect(screen.getByRole('group', { name: /Task type/ })).toBeInTheDocument();
     choices.forEach((choice) => expect(choice).not.toBeChecked());
@@ -67,7 +75,9 @@ describe('TaskDispatchPanel', () => {
     fireEvent.change(screen.getByLabelText(/Description/), { target: { value: 'Review' } });
     fireEvent.click(screen.getByText('Dispatch'));
     await waitFor(() => {
-      expect(props.onDispatch).toHaveBeenCalledWith(expect.objectContaining({ graph_type: 'meeting' }));
+      expect(props.onDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ graph_type: 'meeting' }),
+      );
     });
     expect(meeting).toBeChecked();
     expect(screen.getByLabelText(/Description/)).toHaveValue('Review');
@@ -202,9 +212,7 @@ describe('TaskDispatchPanel', () => {
 
   it('renders repo path input when no GITHUB_REPOS env configured', () => {
     renderPanel();
-    expect(
-      screen.getByPlaceholderText('/path/to/repo or owner/repo...'),
-    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('/path/to/repo or owner/repo...')).toBeInTheDocument();
   });
 
   it('includes repo_path in dispatch payload when provided', async () => {
@@ -223,9 +231,7 @@ describe('TaskDispatchPanel', () => {
     fireEvent.change(textarea, { target: { value: 'Deploy to staging' } });
 
     fireEvent.click(screen.getByRole('radio', { name: 'Deployment' }));
-    const repoInput = screen.getByPlaceholderText(
-      '/path/to/repo or owner/repo...',
-    );
+    const repoInput = screen.getByPlaceholderText('/path/to/repo or owner/repo...');
     fireEvent.change(repoInput, { target: { value: '/tmp/my-repo' } });
 
     const submitBtn = screen.getByText('Dispatch');

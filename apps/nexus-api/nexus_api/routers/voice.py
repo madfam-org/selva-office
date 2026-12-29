@@ -31,7 +31,7 @@ class TranscribeResponse(BaseModel):
 class VoiceDispatchRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
     # This route has no saved workflow ID and only exposes the voice subset.
-    graph_type: Literal["coding", "research", "crm", "deployment", "puppeteer", "meeting"]
+    graph_type: Literal["coding", "research", "deployment", "puppeteer", "meeting"]
 
 
 class VoiceDispatchResponse(BaseModel):

@@ -8229,7 +8229,7 @@ export interface components {
              * Graph Type
              * @enum {string}
              */
-            graph_type: "coding" | "research" | "crm" | "deployment" | "puppeteer" | "meeting";
+            graph_type: "coding" | "research" | "deployment" | "puppeteer" | "meeting";
         };
         /** VoiceDispatchResponse */
         VoiceDispatchResponse: {

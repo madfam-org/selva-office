@@ -1,8 +1,7 @@
-/** Office's supported manual tasks. Saved workflows have a separate entry point. */
+/** The manual panel has no recipient input. CRM requires an explicit recipient. */
 export const TASK_TYPES = [
   ['coding', 'Coding'],
   ['research', 'Research'],
-  ['crm', 'CRM'],
   ['deployment', 'Deployment'],
   ['puppeteer', 'Coordinate agents'],
   ['meeting', 'Meeting'],

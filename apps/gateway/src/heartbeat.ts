@@ -320,11 +320,8 @@ export class HeartbeatService {
     "github:ci_failure": { graphType: "coding", skills: ["coding", "webapp-testing"], hitl: true },
     "github:issue_opened": { graphType: "research", skills: ["research"], hitl: false },
     "github:escalation": { graphType: "operations", skills: ["ops"], hitl: true },
-    "crm:hot_lead": { graphType: "crm", skills: ["crm-outreach"], hitl: false },
-    "crm:high_intent_lead": { graphType: "crm", skills: ["crm-outreach"], hitl: false },
-    "crm:lead_followup": { graphType: "crm", skills: ["crm-outreach"], hitl: false },
-    "crm:activity_overdue": { graphType: "crm", skills: ["customer-support"], hitl: false },
-    "crm:support_ticket": { graphType: "crm", skills: ["customer-support"], hitl: false },
+    // Keep CRM leads and tickets in waves. They have no verified email
+    // recipient or caller-selected tenant agent for automatic dispatch.
     "crm:campaign_due": { graphType: "research", skills: ["research", "doc-coauthoring"], hitl: false },
   };
 

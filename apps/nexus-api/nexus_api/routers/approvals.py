@@ -689,7 +689,6 @@ _EVENT_TYPE_TO_GRAPH: dict[str, str] = {
     "pr_review_requested": "coding",
     "ci_failure": "coding",
     "escalation": "research",
-    "sla_breach": "crm",
 }
 
 MAX_TASKS_PER_WAVE = 10
@@ -714,7 +713,8 @@ async def _handle_wave(wave_data: dict[str, Any], *, org_id: str = "default") ->
     for event in events[:MAX_TASKS_PER_WAVE]:
         event_type = event.get("type") if isinstance(event, dict) else None
         graph_type = _EVENT_TYPE_TO_GRAPH.get(event_type) if isinstance(event_type, str) else None
-        if graph_type is None:
+        # Waves lack a reviewed CRM assignment, including for SLA breaches.
+        if graph_type is None or graph_type == "crm":
             _wave_logger.warning("Skipping wave event without a supported graph mapping")
             continue
         routed.append((event, graph_type))
