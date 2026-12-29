@@ -5,7 +5,6 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from selva_tools.base import ToolResult
 
@@ -42,12 +41,14 @@ class TestCRMGraphStructure:
 class TestFetchContext:
     """fetch_context() gathers CRM data for the recipient."""
 
-    def test_fallback_mock_context_without_phynd(self) -> None:
+    def test_context_without_phynd(self) -> None:
         from selva_workers.graphs.crm import fetch_context
 
         result = fetch_context(
             {
                 "messages": [],
+                "task_id": "task",
+                "org_id": "tenant",
                 "recipient": "user@example.com",
                 "crm_action": "email",
             }
@@ -58,12 +59,14 @@ class TestFetchContext:
         assert len(result["messages"]) == 1
         assert "CRM context fetched" in result["messages"][0].content
 
-    def test_context_includes_mock_history(self) -> None:
+    def test_context_does_not_invent_history(self) -> None:
         from selva_workers.graphs.crm import fetch_context
 
         result = fetch_context(
             {
                 "messages": [],
+                "task_id": "task",
+                "org_id": "tenant",
                 "recipient": "test@co.com",
             }
         )
@@ -71,66 +74,61 @@ class TestFetchContext:
         msg = result["messages"][0]
         crm_ctx = msg.additional_kwargs.get("crm_context", {})
         assert "contact_history" in crm_ctx
-        assert len(crm_ctx["contact_history"]) == 2
+        assert crm_ctx["contact_history"] == []
+        assert crm_ctx["history_unavailable"] is True
 
-    def test_defaults_when_no_recipient(self) -> None:
+    def test_no_default_recipient(self) -> None:
         from selva_workers.graphs.crm import fetch_context
 
-        result = fetch_context({"messages": []})
-        assert result["recipient"] == "unknown@example.com"
-        assert result["crm_action"] == "email"
+        result = fetch_context({"messages": [], "task_id": "task", "org_id": "tenant"})
+        assert result["status"] == "error"
+        assert not result.get("recipient")
 
     def test_with_phynd_configured(self) -> None:
-        """When PHYND_CRM_URL is set but adapter fails, falls back to mock."""
+        """Missing history does not invent meetings."""
         from selva_workers.graphs.crm import fetch_context
 
-        with patch.dict("os.environ", {"PHYND_CRM_URL": "http://fake-phynd:8080"}):
+        with (
+            patch.dict("os.environ", {"PHYND_CRM_URL": "https://crm.example.test"}),
+            patch("madfam_inference.adapters.crm.PhyndCRMAdapter", side_effect=RuntimeError),
+        ):
             result = fetch_context(
                 {
                     "messages": [],
+                    "task_id": "task",
+                    "org_id": "tenant",
                     "recipient": "phynd-user@test.com",
                 }
             )
 
-        # Should still succeed via fallback
+        assert result["messages"][-1].additional_kwargs["crm_context"]["contact_history"] == []
         assert result["status"] == "fetching_context"
 
 
 class TestDraftCommunication:
     """draft_communication() produces a draft for approval."""
 
-    def test_fallback_draft_without_llm(self) -> None:
+    def test_no_synthetic_draft_without_llm(self) -> None:
         from selva_workers.graphs.crm import draft_communication
 
-        result = draft_communication(
-            {
-                "messages": [
-                    AIMessage(
-                        content="CRM context fetched",
-                        additional_kwargs={"crm_context": {"contact_history": []}},
-                    )
-                ],
-                "recipient": "user@test.com",
-                "crm_action": "email",
-            }
-        )
-
-        assert result["status"] == "drafted"
-        assert result["draft_content"] is not None
-        assert "user@test.com" in result["draft_content"]
+        with patch("selva_workers.inference.get_model_router", side_effect=RuntimeError):
+            result = draft_communication({"messages": [], "recipient": "user@example.test"})
+        assert result["status"] == "error"
+        assert not result.get("draft_content")
 
     def test_draft_message_added(self) -> None:
         from selva_workers.graphs.crm import draft_communication
 
-        result = draft_communication(
-            {
-                "messages": [],
-                "recipient": "bob@co.com",
-                "crm_action": "email",
-            }
-        )
-
-        assert len(result["messages"]) == 1
+        with (
+            patch("selva_workers.inference.get_model_router"),
+            patch("selva_workers.prompts.build_experience_context", new=AsyncMock(return_value="")),
+            patch(
+                "selva_workers.inference.call_llm", new=AsyncMock(return_value="A requested update")
+            ),
+        ):
+            result = draft_communication({"messages": [], "recipient": "user@example.test"})
+        assert result["status"] == "drafted"
+        assert result["draft_content"] == "A requested update"
         assert "Draft" in result["messages"][0].content
 
 
@@ -142,12 +140,14 @@ class TestApprovalGate:
 
         with patch(
             "selva_workers.graphs.crm.interrupt",
-            return_value={"approved": True},
+            return_value={"approved": True, "approval_request_id": "approved-1"},
         ):
             result = approval_gate(
                 {
                     "messages": [],
                     "draft_content": "Hello",
+                    "task_id": "review-task",
+                    "org_id": "review-org",
                     "recipient": "test@co.com",
                     "crm_action": "email",
                 }
@@ -166,6 +166,8 @@ class TestApprovalGate:
                 {
                     "messages": [],
                     "draft_content": "Hello",
+                    "task_id": "review-task",
+                    "org_id": "review-org",
                     "recipient": "test@co.com",
                     "crm_action": "email",
                 }
@@ -213,51 +215,19 @@ class TestSendNode:
 
         assert result["status"] == "blocked"
 
-    def test_send_succeeds_with_allow(self) -> None:
+    def test_permission_alone_cannot_approve_an_empty_draft(self) -> None:
+        from selva_permissions.types import PermissionLevel
         from selva_workers.graphs.crm import send
 
-        mock_result = MagicMock()
-        with patch("selva_workers.graphs.base.check_permission") as mock_check:
-            from selva_permissions.types import PermissionLevel
+        with patch(
+            "selva_workers.graphs.base.check_permission",
+            return_value=MagicMock(level=PermissionLevel.ALLOW),
+        ):
+            result = send({"messages": [], "recipient": "user@example.test", "status": "approved"})
 
-            mock_result.level = PermissionLevel.ALLOW
-            mock_check.return_value = mock_result
-
-            result = send(
-                {
-                    "messages": [],
-                    "recipient": "user@test.com",
-                    "crm_action": "email",
-                    "status": "approved",
-                    "task_id": "task-42",
-                }
-            )
-
-        assert result["status"] == "completed"
-        assert result["result"]["delivered"] is True
-
-    def test_send_result_contains_message_id(self) -> None:
-        from selva_workers.graphs.crm import send
-
-        mock_result = MagicMock()
-        with patch("selva_workers.graphs.base.check_permission") as mock_check:
-            from selva_permissions.types import PermissionLevel
-
-            mock_result.level = PermissionLevel.ALLOW
-            mock_check.return_value = mock_result
-
-            result = send(
-                {
-                    "messages": [],
-                    "recipient": "alice@co.com",
-                    "crm_action": "email",
-                    "status": "approved",
-                    "task_id": "t-99",
-                }
-            )
-
-        assert result["result"]["message_id"] == "msg-t-99"
-        assert result["result"]["recipient"] == "alice@co.com"
+        assert result["status"] == "error"
+        assert result["result"]["email_sent"] is False
+        assert "message_id" not in result["result"]
 
 
 class TestCRMRegistration:
@@ -282,7 +252,7 @@ class TestSendTellsTheTruth:
     @staticmethod
     def _send(outcome) -> tuple[dict, MagicMock]:  # noqa: ANN001
         from selva_permissions.types import PermissionLevel
-        from selva_workers.graphs.crm import send
+        from selva_workers.graphs.crm import approval_gate, current_email_review, send
 
         tool = MagicMock()
         tool.execute = AsyncMock(**outcome)
@@ -293,24 +263,29 @@ class TestSendTellsTheTruth:
                 "selva_workers.graphs.base.check_permission",
                 return_value=MagicMock(level=PermissionLevel.ALLOW),
             ),
-            patch(
-                "selva_tools.builtins.marketing_tools.SendMarketingEmailTool", return_value=tool
-            ),
+            patch("selva_tools.builtins.marketing_tools.SendMarketingEmailTool", return_value=tool),
             patch("madfam_inference.adapters.crm.PhyndCRMAdapter", return_value=adapter),
             patch.dict("os.environ", {"PHYND_CRM_URL": "http://crm.test"}),
         ):
-            result = send(
-                {
-                    "messages": [],
-                    "recipient": "persona@example.com",
-                    "contact_email": "persona@example.com",
-                    "contact_id": "contact-1",
-                    "crm_action": "email",
-                    "draft_content": "<p>Hola</p>",
-                    "status": "approved",
-                    "org_id": "org-1",
-                }
-            )
+            with patch(
+                "selva_workers.graphs.crm.interrupt",
+                return_value={"approved": True, "approval_request_id": "review-1"},
+            ):
+                approved = approval_gate(
+                    {
+                        "messages": [],
+                        "recipient": "persona@example.com",
+                        "contact_email": "persona@example.com",
+                        "contact_id": "contact-1",
+                        "crm_action": "email",
+                        "draft_content": "<p>Hola</p>",
+                        "status": "drafted",
+                        "org_id": "org-1",
+                        "task_id": "task",
+                    }
+                )
+            with current_email_review(approved["approved_email"], float("inf")):
+                result = send(approved)
         return result, adapter.create_activity
 
     @pytest.mark.parametrize(
@@ -319,7 +294,9 @@ class TestSendTellsTheTruth:
             (
                 {
                     "return_value": ToolResult(
-                        success=False, error="Not sent: this person opted out of marketing email."
+                        success=False,
+                        error="Not sent: this person opted out of marketing email.",
+                        data={"opt_out_gate": True},
                     )
                 },
                 "opted out",
@@ -331,15 +308,23 @@ class TestSendTellsTheTruth:
     def test_an_email_that_was_not_sent(self, outcome: dict, reason: str) -> None:
         result, create_activity = self._send(outcome)
         assert result["status"] == "error"
-        assert result["result"]["delivered"] is False
-        assert result["result"]["email_sent"] is False
+        assert "delivered" not in result["result"]
+        if reason == "opted out":
+            assert result["result"]["email_sent"] is False
+        else:
+            assert result["result"]["submission"] == "unconfirmed"
+            assert "email_sent" not in result["result"]
         assert reason in result["result"]["error"]
-        assert "was not sent" in result["messages"][-1].content
+        assert reason in result["messages"][-1].content
         create_activity.assert_not_called()
 
     def test_an_email_that_was_sent_is_logged_in_the_crm(self) -> None:
         result, create_activity = self._send(
-            {"return_value": ToolResult(success=True, data={"email_id": "email-1"})}
+            {
+                "return_value": ToolResult(
+                    success=True, data={"email_id": "email-1", "to": "persona@example.com"}
+                )
+            }
         )
         assert result["status"] == "completed"
         assert result["result"]["phynd_activity_id"] == "activity-1"

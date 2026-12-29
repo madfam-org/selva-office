@@ -45,7 +45,7 @@ from .graphs.billing import build_billing_graph
 from .graphs.calibration import build_calibration_graph
 from .graphs.campaign import build_campaign_graph
 from .graphs.coding import build_coding_graph
-from .graphs.crm import build_crm_graph
+from .graphs.crm import build_crm_graph, confirmed_email, current_email_review, unconfirmed_email
 from .graphs.deployment import build_deployment_graph
 from .graphs.intelligence import build_intelligence_graph
 from .graphs.meeting import build_meeting_graph
@@ -107,9 +107,7 @@ _skill_cache: TTLCache[str, list[str]] = TTLCache(
     maxsize=_AGENT_CACHE_MAXSIZE, ttl=_AGENT_CACHE_TTL_S
 )
 # Agent role cache: populated alongside skills for learning hooks
-_role_cache: TTLCache[str, str] = TTLCache(
-    maxsize=_AGENT_CACHE_MAXSIZE, ttl=_AGENT_CACHE_TTL_S
-)
+_role_cache: TTLCache[str, str] = TTLCache(maxsize=_AGENT_CACHE_MAXSIZE, ttl=_AGENT_CACHE_TTL_S)
 
 
 def _handle_signal(sig: signal.Signals) -> None:
@@ -165,6 +163,7 @@ async def run_graph_with_interrupts(
     """
     config = {"configurable": {"thread_id": task_id}}
 
+    started = time.monotonic()
     # First invocation.
     result = await asyncio.to_thread(compiled.invoke, initial_state, config)
 
@@ -178,12 +177,7 @@ async def run_graph_with_interrupts(
         if snapshot.tasks and snapshot.tasks[0].interrupts:
             interrupt_value = snapshot.tasks[0].interrupts[0].value
 
-        logger.info(
-            "Task %s interrupted at node(s) %s with payload: %s",
-            task_id,
-            snapshot.next,
-            interrupt_value,
-        )
+        logger.info("Task %s interrupted at node(s) %s", task_id, snapshot.next)
 
         # Build approval context from the interrupt payload.
         action_category = "api_call"
@@ -195,6 +189,26 @@ async def run_graph_with_interrupts(
             payload.update(interrupt_value)
             reasoning = interrupt_value.get("reasoning", reasoning)
 
+        crm_review = payload.get("review_kind") == "crm_email"
+        if crm_review and (
+            not handler.org_id
+            or handler.org_id != initial_state.get("org_id")
+            or payload.get("task_id") != task_id
+        ):
+            raise ValueError("Missing CRM email review scope")
+        if crm_review:
+            # Leave time to observe the committed decision. A late tab cannot revive a job.
+            deadline = (
+                min(started + get_task_timeout("crm"), time.monotonic() + handler.default_timeout)
+                - 3.0
+            )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("CRM review window has closed")
+            payload["review_expires_at"] = (
+                datetime.now(UTC) + timedelta(seconds=remaining)
+            ).isoformat()
+
         request_id = await handler.create_approval_request(
             agent_id=agent_id,
             action_category=action_category,
@@ -205,12 +219,17 @@ async def run_graph_with_interrupts(
         # Notify Colyseus that this agent is awaiting human approval.
         await _publish_agent_status(agent_id, "waiting_approval")
 
-        approval = await handler.wait_for_approval(request_id)
+        if crm_review:
+            approval = await handler.wait_for_crm_review(request_id, agent_id, payload)
+        else:
+            approval = await handler.wait_for_approval(request_id)
 
         resume_value = {
             "approved": approval.result == "approved",
             "feedback": approval.feedback,
         }
+        if crm_review:
+            resume_value["approval_request_id"] = approval.request_id
         logger.info(
             "Resuming task %s after approval %s (approved=%s)",
             task_id,
@@ -218,7 +237,26 @@ async def run_graph_with_interrupts(
             resume_value["approved"],
         )
 
-        result = await asyncio.to_thread(compiled.invoke, Command(resume=resume_value), config)
+        if not crm_review or not resume_value["approved"]:
+            result = await asyncio.to_thread(compiled.invoke, Command(resume=resume_value), config)
+            continue
+        if time.monotonic() >= deadline:
+            raise TimeoutError("CRM review window has closed")
+        expected = {**payload, "request_id": request_id, "org_id": handler.org_id}
+        del expected["review_expires_at"]
+        # A thread that has already started a provider call cannot be cancelled.
+        # Close any unused permission and join an in-flight send before reporting its outcome.
+        with current_email_review(expected, deadline) as permit:
+            submission = asyncio.create_task(
+                asyncio.to_thread(compiled.invoke, Command(resume=resume_value), config)
+            )
+            try:
+                result = await asyncio.shield(submission)
+            except asyncio.CancelledError:
+                permit.close()
+                result = await submission
+            except Exception:
+                return {"status": "error", "result": unconfirmed_email()}
 
     return result
 
@@ -337,7 +375,10 @@ async def process_task(task_data: dict) -> None:
     # below can present X-Selva-Tenant-Org. The audience resolution
     # below uses the same value.
     payload_for_audience = task_data.get("payload", {}) or {}
-    task_org_id = task_data.get("org_id") or payload_for_audience.get("org_id") or ""
+    # A CRM draft may name a contact. Its payload cannot select the reviewing tenant.
+    task_org_id = task_data.get("org_id") or ""
+    if graph_type != "crm":
+        task_org_id = task_org_id or payload_for_audience.get("org_id") or ""
 
     # Resolve the audience before loading skills so platform-only instructions
     # cannot be injected into tenant task prompts by a bad DB row or stale
@@ -425,9 +466,7 @@ async def process_task(task_data: dict) -> None:
         initial_state["sources"] = []
     elif graph_type == "crm":
         payload = task_data.get("payload", {})
-        initial_state["recipient"] = payload.get("contact_email") or payload.get(
-            "recipient", "unknown@example.com"
-        )
+        initial_state["recipient"] = payload.get("recipient")
         initial_state["crm_action"] = payload.get("crm_action", "email")
         # Pass contact context from dispatch payload
         initial_state["contact_email"] = payload.get("contact_email", "")
@@ -439,7 +478,7 @@ async def process_task(task_data: dict) -> None:
         initial_state["lead_id"] = task_data.get("lead_id") or payload.get("lead_id", "")
         initial_state["utm_source"] = payload.get("utm_source", "selva")
         initial_state["utm_campaign"] = payload.get("utm_campaign", "hot_lead_auto")
-        # Pass playbook data for conditional approval bypass
+        # Keep playbook attribution separate from the required human decision.
         playbook = task_data.get("playbook") or payload.get("playbook")
         if playbook:
             initial_state["playbook"] = playbook
@@ -590,9 +629,7 @@ async def process_task(task_data: dict) -> None:
         # at block exit so concurrent tasks don't leak context.
         raw_user_jwt = task_data.get("user_jwt")
         task_user_jwt = (
-            raw_user_jwt.strip()
-            if isinstance(raw_user_jwt, str) and raw_user_jwt.strip()
-            else None
+            raw_user_jwt.strip() if isinstance(raw_user_jwt, str) and raw_user_jwt.strip() else None
         )
         # with_task_org binds the task's tenant for every call_llm in the
         # graph (LLM spend + per-org routing) and collects failed LLM calls.
@@ -620,6 +657,17 @@ async def process_task(task_data: dict) -> None:
         else:
             api_status = "failed"
         api_result = _state_dict(result, "result") or {}
+        if graph_type == "crm":
+            if result.get("status") == "cancelled" and api_result.get("submission") == "denied":
+                api_status = "cancelled"
+            elif api_status == "completed" and (
+                result.get("status") != "completed"
+                or not confirmed_email(api_result, initial_state.get("recipient"))
+                or result.get("approval_request_id") != api_result.get("approval_request_id")
+            ):
+                api_status = "failed"
+                graph_status = "error"
+                api_result = unconfirmed_email()
         if llm_failures:
             # Fail visible: a graph that "completed" on top of failed LLM
             # calls (each node's own fallback text) is reported as failed,
@@ -660,7 +708,7 @@ async def process_task(task_data: dict) -> None:
         )
         await _emit_event(
             settings.nexus_api_url,
-            event_type="task.completed" if api_status == "completed" else "task.failed",
+            event_type=f"task.{api_status}",
             event_category="task",
             task_id=task_id,
             agent_id=agent_id,

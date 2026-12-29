@@ -1,7 +1,14 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, type FC } from 'react';
-import { CloseButton } from '@selva/ui';
+import {
+  CloseButton,
+  crmEmailReview,
+  CrmEmailPreview,
+  CRM_EMAIL_FEEDBACK_HELP,
+  useCrmEmailDecision,
+  cn,
+} from '@selva/ui';
 import type { ApprovalRequest, ActionCategory } from '@selva/shared-types';
 import { gameEventBus } from '@/game/PhaserGame';
 import { EVENT_CHAT_FOCUS } from '@/lib/constants';
@@ -43,7 +50,11 @@ interface ApprovalPanelProps {
   open: boolean;
   onClose: () => void;
   pendingApprovals: ApprovalRequest[];
-  onApprove: (requestId: string, feedback?: string) => Promise<boolean>;
+  onApprove: (
+    requestId: string,
+    feedback?: string,
+    reviewedEmail?: ApprovalRequest,
+  ) => Promise<boolean>;
   onDeny: (requestId: string, feedback?: string) => Promise<boolean>;
   connected: boolean;
 }
@@ -62,6 +73,7 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
   const [selectedFileIdx, setSelectedFileIdx] = useState<Record<string, number>>({});
   const trapRef = useFocusTrap<HTMLElement>(open);
   const { addToast } = useToast();
+  const { submitEmail, emailNotice } = useCrmEmailDecision();
 
   // Slide animation
   useEffect(() => {
@@ -93,7 +105,12 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
   const handleApprove = useCallback(
     async (request: ApprovalRequest) => {
       const feedback = feedbackMap[request.id];
-      const ok = await onApprove(request.id, feedback || undefined);
+      const email = crmEmailReview(request);
+      if (email && (!email.complete || expandedId !== request.id || feedback?.trim())) return;
+      const ok = email
+        ? await submitEmail(request.id, () => onApprove(request.id, undefined, request))
+        : await onApprove(request.id, feedback || undefined);
+      if (email && !ok) return;
       addToast(
         ok ? `Approved: ${request.agentName}` : `Approval failed for ${request.agentName} — try again`,
         ok ? 'success' : 'error',
@@ -106,13 +123,17 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
         });
       }
     },
-    [feedbackMap, onApprove, addToast],
+    [feedbackMap, onApprove, addToast, expandedId, submitEmail],
   );
 
   const handleDeny = useCallback(
     async (request: ApprovalRequest) => {
       const feedback = feedbackMap[request.id];
-      const ok = await onDeny(request.id, feedback || undefined);
+      const email = crmEmailReview(request);
+      const ok = email
+        ? await submitEmail(request.id, () => onDeny(request.id, feedback || undefined))
+        : await onDeny(request.id, feedback || undefined);
+      if (email && !ok) return;
       addToast(
         ok ? `Denied: ${request.agentName}` : `Deny failed for ${request.agentName} — try again`,
         ok ? 'warning' : 'error',
@@ -125,7 +146,7 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
         });
       }
     },
-    [feedbackMap, onDeny, addToast],
+    [feedbackMap, onDeny, addToast, submitEmail],
   );
 
   // Memoised so typing in the feedback textarea (which causes ApprovalPanel to
@@ -168,7 +189,16 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
               aria-label={connected ? 'Connected' : 'Disconnected'}
             />
           </div>
-          <CloseButton onClick={onClose} label="Close approval panel" shortcut="ESC" />
+          <CloseButton
+            onClick={onClose}
+            label="Close approval panel"
+            shortcut="ESC"
+            className={
+              sortedApprovals.some((request) => crmEmailReview(request))
+                ? '-my-2 min-h-11 min-w-11'
+                : undefined
+            }
+          />
         </div>
 
         {/* Content */}
@@ -181,6 +211,7 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
         ) : (
           <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
             {sortedApprovals.map((request, idx) => {
+              const email = crmEmailReview(request);
               const isExpanded = expandedId === request.id;
               const feedback = feedbackMap[request.id] ?? '';
               const affectedFiles = extractAffectedFiles(request.diff);
@@ -205,7 +236,12 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono text-[9px] text-cyan-400 shrink-0">
+                        <span
+                          className={cn(
+                            'font-mono text-[9px] text-cyan-400',
+                            email ? 'min-w-0 [overflow-wrap:anywhere]' : 'shrink-0',
+                          )}
+                        >
                           {request.agentName}
                         </span>
                         <span className="font-mono text-[8px] text-slate-500 shrink-0">
@@ -222,7 +258,12 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                         {timeAgo(request.createdAt)}
                       </span>
                     </div>
-                    {!isExpanded && (
+                    {!isExpanded && email && (
+                      <p className="mt-1 font-sans text-sm text-indigo-300">
+                        {email.complete ? 'Review email draft' : 'Incomplete email draft'}
+                      </p>
+                    )}
+                    {!isExpanded && !email && (
                       <>
                         <p className="mt-1 font-mono text-[8px] text-slate-400 truncate">
                           {request.reasoning.substring(0, 80)}
@@ -267,16 +308,19 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                   {/* Expanded details */}
                   {isExpanded && (
                     <div className="px-3 pb-3 space-y-2">
-                      {request.actionCategory === 'pricing_proposal' ? (
+                      {email && <CrmEmailPreview review={email} />}
+                      {!email && request.actionCategory === 'pricing_proposal' ? (
                         <PricingProposalDetails request={request} />
                       ) : null}
-                      <div className="border-l-2 border-indigo-500 bg-slate-800/50 p-3">
-                        <p className="font-mono text-[9px] text-slate-300 whitespace-pre-wrap">
-                          {request.reasoning}
-                        </p>
-                      </div>
+                      {!email && (
+                        <div className="border-l-2 border-indigo-500 bg-slate-800/50 p-3">
+                          <p className="font-mono text-[9px] text-slate-300 whitespace-pre-wrap">
+                            {request.reasoning}
+                          </p>
+                        </div>
+                      )}
 
-                      {request.diff && diffSections.length > 1 && (
+                      {!email && request.diff && diffSections.length > 1 && (
                         <div className="flex flex-wrap items-center gap-1">
                           <span className="font-mono text-[7px] uppercase text-slate-500">
                             Jump to:
@@ -317,7 +361,7 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                         </div>
                       )}
 
-                      {request.diff && diffSections.length > 0 && (
+                      {!email && request.diff && diffSections.length > 0 && (
                         <div className="max-h-48 overflow-auto">
                           <DiffViewer
                             diff={diffSections[activeFileIdx]?.body ?? request.diff}
@@ -326,7 +370,7 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                         </div>
                       )}
 
-                      {request.diff && diffSections.length === 0 && (
+                      {!email && request.diff && diffSections.length === 0 && (
                         <div className="max-h-48 overflow-auto">
                           <DiffViewer
                             diff={request.diff}
@@ -345,24 +389,45 @@ export const ApprovalPanel: FC<ApprovalPanelProps> = ({
                         }
                         onFocus={handleFocus}
                         onBlur={handleBlur}
+                        aria-label={email ? 'Feedback (optional)' : undefined}
+                        aria-describedby={email ? 'panel-edit-help' : undefined}
                         placeholder="Feedback (optional)..."
                         rows={2}
-                        className="w-full rounded bg-slate-800 border border-slate-700 px-3 py-2 font-mono text-[9px] text-slate-200 placeholder-slate-600 focus:border-indigo-500 focus:outline-none resize-none"
+                        className={cn(
+                          'w-full rounded bg-slate-800 border border-slate-700 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none resize-none',
+                          'placeholder-slate-600',
+                          email ? 'text-base sm:text-sm' : 'text-[9px]',
+                        )}
                       />
+                      {email && (
+                        <p id="panel-edit-help" className="font-sans text-sm text-slate-300">
+                          {CRM_EMAIL_FEEDBACK_HELP}
+                        </p>
+                      )}
                     </div>
                   )}
 
+                  {email && emailNotice(request.id)}
                   {/* Approve / Deny buttons - always visible */}
                   <div className="flex gap-2 px-3 pb-2">
                     <button
+                      disabled={!!email && (!isExpanded || !email.complete || !!feedback.trim())}
                       onClick={() => handleApprove(request)}
-                      className="flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-emerald-800"
+                      className={cn(
+                        'flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-emerald-800',
+                        email &&
+                          'min-h-11 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-50',
+                      )}
                     >
-                      Approve
+                      {email ? 'Approve email' : 'Approve'}
                     </button>
                     <button
                       onClick={() => handleDeny(request)}
-                      className="flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-red-700"
+                      className={cn(
+                        'flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-red-700',
+                        email &&
+                          'min-h-11 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300',
+                      )}
                     >
                       Deny
                     </button>

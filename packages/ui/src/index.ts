@@ -1,3 +1,9 @@
+export {
+  CRM_EMAIL_FEEDBACK_HELP,
+  CrmEmailPreview,
+  crmEmailReview,
+  useCrmEmailDecision,
+} from './crm-email-review';
 export { cn } from './utils';
 export { Button, type ButtonProps } from './button';
 export { ApprovalModal, type ApprovalModalProps } from './approval-modal';

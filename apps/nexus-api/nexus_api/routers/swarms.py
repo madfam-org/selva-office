@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from selva_orchestrator import ComputeTokenManager
 from selva_permissions import Audience as PermissionAudience
 from selva_permissions import is_audience_enforcement_enabled, resolve_audience
+from selva_permissions.crm import crm_recipient
 from selva_redis_pool import get_redis_pool
 from selva_skills import SkillAudience, get_skill_registry
 
@@ -990,6 +991,11 @@ async def dispatch_task(
     # Extract request_id for cross-service correlation.
     request_id = getattr(request.state, "request_id", None)
 
+    if body.graph_type == "crm" and not crm_recipient(body.payload):
+        raise HTTPException(
+            status_code=422, detail="CRM requires one explicit recipient for an email."
+        )
+
     # -- Validate custom workflow dispatch ------------------------------------
     workflow_yaml: str | None = None
     if body.graph_type == "custom":
@@ -1056,6 +1062,10 @@ async def dispatch_task(
 
     # -- Skill-based agent matching (when no explicit agents provided) --------
     assigned_agent_ids = body.assigned_agent_ids
+    # Never infer the CRM agent from skills or tenant availability.
+    if body.graph_type == "crm" and not assigned_agent_ids:
+        raise HTTPException(status_code=422, detail="CRM requires an explicitly assigned agent.")
+
     if not assigned_agent_ids and body.required_skills:
         # Auto-select agents by skill overlap
         try:
@@ -1111,6 +1121,19 @@ async def dispatch_task(
                 "Failed to auto-assign fallback agent",
                 exc_info=True,
             )
+
+    if body.graph_type == "crm":
+        # The worker reviews mail for the first assigned agent. No address or
+        # assignment can be inferred later from the description or contact.
+        try:
+            agent_id = uuid.UUID(assigned_agent_ids[0])
+        except (IndexError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="CRM requires a tenant agent.") from exc
+        agent_id_in_tenant = await db.scalar(
+            select(Agent.id).where(Agent.id == agent_id, Agent.org_id == tenant.org_id)
+        )
+        if agent_id_in_tenant is None or assigned_agent_ids[0] != str(agent_id_in_tenant):
+            raise HTTPException(status_code=422, detail="CRM requires a tenant agent.")
 
     # -- Tenant limit enforcement -----------------------------------------------
     tenant_config = None

@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-from email.utils import parseaddr
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
@@ -20,6 +21,57 @@ from .email_tools import _fetch_tenant_identity, _fetch_voice_mode, _resolve_age
 logger = logging.getLogger(__name__)
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def confirmed_email_id(value: object) -> str | None:
+    """Keep only a single, non-placeholder provider identifier."""
+    if not isinstance(value, str) or len(value) > 255 or value.casefold() in {
+        "unknown", "none", "null", "undefined", "true", "false", "pending", "error", "failed",
+        "0", "00000000-0000-0000-0000-000000000000",
+    }:
+        return None
+    return value if re.fullmatch(r"[A-Za-z0-9]+(?:[._:-][A-Za-z0-9]+)*", value) else None
+
+
+def _single_recipient(value: object) -> bool:
+    """A single bare mailbox, never a display name, list or fallback address."""
+    if not isinstance(value, str) or len(value) > 254 or value.casefold() == "unknown@example.com":
+        return False
+    if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", value):
+        return False
+    try:
+        address = Address(addr_spec=value)
+    except (ValueError, HeaderParseError, IndexError):
+        return False
+    return address.addr_spec == value and len(address.username) <= 64 and all(
+        re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+        for label in address.domain.split(".")
+    )
+
+
+def _receipt_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # A normal JSON decoder silently keeps the last conflicting id or recipient.
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate field in mail receipt")
+    return data
+
+
+def _accepted_email_id(response: httpx.Response, recipient: str) -> str | None:
+    """Resend single-message acceptance is an id, never proof of delivery."""
+    if not isinstance(response.status_code, int) or response.status_code not in (200, 201):
+        return None
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type and media_type != "application/json":
+        return None
+    data = response.json(object_pairs_hook=_receipt_object)
+    # No batch, nested result, extra status or error envelope is a known receipt.
+    if not isinstance(data, dict) or data.keys() - {"id", "to"}:
+        return None
+    if "to" in data and data["to"] not in (recipient, [recipient]):
+        return None
+    return confirmed_email_id(data.get("id"))
+
 
 # HTML sanitisation — allow-list parser via bleach.
 #
@@ -285,8 +337,8 @@ class SendMarketingEmailTool(BaseTool):
             return ToolResult(success=False, error="to_email and subject are required")
         # One bare address. ``Name<a@b.c>`` would be delivered but would not
         # match that person's entry in the opt-out list.
-        if not _EMAIL_RE.match(to_email) or parseaddr(to_email)[1] != to_email:
-            return ToolResult(success=False, error=f"Invalid email format: {to_email[:20]}...")
+        if not _single_recipient(to_email):
+            return ToolResult(success=False, error="Invalid email format.")
         if not org_id:
             return ToolResult(success=False, error="org_id is required for voice-mode gate")
 
@@ -407,6 +459,7 @@ class SendMarketingEmailTool(BaseTool):
 
         tracked_body = re.sub(r'href="([^"]*)"', _add_utm_to_link, body_html)
 
+        email_id: str | None = None
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 payload: dict[str, Any] = {
@@ -430,56 +483,61 @@ class SendMarketingEmailTool(BaseTool):
                     },
                     json=payload,
                 )
-                resp.raise_for_status()
-                data = resp.json()
+                email_id = _accepted_email_id(resp, to_email)
+        except (httpx.HTTPError, OSError, ValueError, RecursionError) as exc:
+            # A missing reply is ambiguous. A cleanup error after a validated
+            # receipt cannot revoke acceptance. Neither case warrants a resend.
+            logger.warning("Marketing email transport or receipt error (%s)", type(exc).__name__)
 
-            # Track in PostHog if available. When a lead_id is threaded
-            # through from the CRM graph, use it as distinct_id so the
-            # T3.2 attribution funnel stays single-sourced (do NOT use
-            # the recipient email — it would fork the funnel once the
-            # user authenticates via Janua/Dhanam).
-            try:
-                from nexus_api.analytics import track
-
-                lead_id = kwargs.get("lead_id") or ""
-                distinct_id = lead_id or to_email
-                track(
-                    distinct_id,
-                    "marketing_email_sent",
-                    {
-                        "subject": subject,
-                        "utm_campaign": utm_campaign,
-                        "agent_tool": "send_marketing_email",
-                        "lead_id": lead_id,
-                    },
-                )
-            except Exception:
-                pass
-
-            email_id = data.get("id", "unknown")
-            logger.info("Marketing email sent: to=%s subject=%s id=%s", to_email, subject, email_id)
-            try:
-                from ..service_tracking import emit_service_usage
-
-                emit_service_usage(
-                    "resend",
-                    "marketing_email_sent",
-                    1,
-                    {
-                        "to": to_email,
-                        "subject": subject,
-                        "email_id": email_id,
-                        "utm_campaign": utm_campaign,
-                    },
-                )
-            except Exception:
-                pass
-
+        if email_id is None:
             return ToolResult(
-                success=True,
-                output=f"Marketing email sent to {to_email}: '{subject}' (id: {email_id})",
-                data={"email_id": email_id, "to": to_email, "utm_campaign": utm_campaign},
+                success=False,
+                error="Email send unconfirmed. Check the provider before any retry.",
             )
-        except httpx.HTTPError as exc:
-            logger.error("Marketing email failed: %s", exc)
-            return ToolResult(success=False, error=f"Email send failed: {exc}")
+
+        # Track in PostHog if available. When a lead_id is threaded
+        # through from the CRM graph, use it as distinct_id so the
+        # T3.2 attribution funnel stays single-sourced (do NOT use
+        # the recipient email — it would fork the funnel once the
+        # user authenticates via Janua/Dhanam).
+        try:
+            from nexus_api.analytics import track
+
+            lead_id = kwargs.get("lead_id") or ""
+            distinct_id = lead_id or to_email
+            track(
+                distinct_id,
+                "marketing_email_sent",
+                {
+                    "subject": subject,
+                    "utm_campaign": utm_campaign,
+                    "agent_tool": "send_marketing_email",
+                    "lead_id": lead_id,
+                },
+            )
+        except Exception:
+            pass
+
+        logger.info("Marketing email accepted by provider")
+        try:
+            from ..service_tracking import emit_service_usage
+
+            emit_service_usage(
+                "resend",
+                "marketing_email_sent",
+                1,
+                {
+                    "to": to_email,
+                    "subject": subject,
+                    "email_id": email_id,
+                    "utm_campaign": utm_campaign,
+                },
+            )
+        except Exception:
+            pass
+
+        return ToolResult(
+            success=True,
+            output=f"Marketing email accepted by provider for {to_email}: '{subject}' (id: {email_id})",
+            data={"email_id": email_id, "to": to_email, "utm_campaign": utm_campaign},
+        )

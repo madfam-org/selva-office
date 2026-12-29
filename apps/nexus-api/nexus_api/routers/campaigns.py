@@ -32,10 +32,6 @@ from ..schemas.tulana_campaign import (
     TulanaImportResponse,
 )
 from ..services.campaign_copy import generate_campaign_copy
-from ..services.phynd_campaign_import import (
-    build_campaign_import_payload,
-    push_campaign_import,
-)
 from ..services.scheduled_actions import enqueue_campaign_social_schedule
 from ..services.tulana_campaign import import_tulana_packs, validate_pack
 from ..services.tulana_feedback import push_tulana_buyer_signal
@@ -199,14 +195,21 @@ async def import_tulana_pack(
 )
 async def crm_campaign_handoff(
     body: CrmCampaignHandoffRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),  # noqa: B008
     tenant: TenantContext = Depends(get_tenant),  # noqa: B008
     idem: IdempotencyContext = Depends(get_idempotency_context),  # noqa: B008
 ) -> CrmCampaignHandoffResponse:
-    """Stage human-approved campaign drafts for Phynd CRM handoff (Phase 2.4)."""
-    cached = getattr(idem, "cached", None)
-    if getattr(idem, "is_replay", False) and cached is not None:
+    """Replay a prior receipt. New CRM handoffs require a recipient and an assigned agent."""
+    cached = idem.cached
+    # A missing status must not become a queued receipt via the response model's default.
+    if (
+        idem.is_replay
+        and cached is not None
+        and cached.get("status") == "queued"
+        and all(
+            isinstance(cached.get(key), str) and cached[key].strip()
+            for key in ("handoff_id", "task_id", "message")
+        )
+    ):
         return CrmCampaignHandoffResponse.model_validate(cached)
 
     validation = validate_pack(body.tulana_pack, allow_blocked=False)
@@ -216,130 +219,21 @@ async def crm_campaign_handoff(
             detail={"message": "Invalid Tulana pack", "errors": validation.errors},
         )
 
-    settings = get_settings()
-    request_id = getattr(request.state, "request_id", None)
-    from selva_permissions import resolve_audience
-
-    task_audience = resolve_audience(tenant.org_id).value
-    handoff_id = str(uuid.uuid4())
-    idempotency_key = (
-        request.headers.get("Idempotency-Key") or f"crm-handoff:{handoff_id}:{body.sku_key}"
+    # This campaign contract supplies neither an individual recipient nor a
+    # verified tenant agent. A list or audience cannot authorize either step.
+    raise HTTPException(
+        status_code=422,
+        detail=[
+            {
+                "loc": ["body"],
+                "type": "crm_handoff_unavailable",
+                "msg": (
+                    "Campaign handoff is unavailable. It requires an explicit recipient "
+                    "and an assigned tenant agent. Nothing was queued or imported."
+                ),
+            }
+        ],
     )
-    task_id = uuid.uuid4()
-    canonical_envelope: dict[str, Any] = {
-        "schema": "selva.task-envelope/v1",
-        "task_id": str(task_id),
-        "org_id": tenant.org_id,
-        "audience": task_audience,
-        "graph_type": "crm",
-        "idempotency_key": idempotency_key,
-        "source": "tulana-crm-handoff",
-        "desired_state_hash": None,
-        "request_id": request_id,
-    }
-    payload: dict[str, Any] = {
-        "campaign_category": "crm_campaign_handoff",
-        "handoff_id": handoff_id,
-        "sku_key": body.sku_key,
-        "audience": body.audience,
-        "campaign_name": body.campaign_name or f"{body.sku_key} → {body.audience}",
-        "draft_variants": body.draft_variants,
-        "phynd_list_id": body.phynd_list_id,
-        "tulana_pack": body.tulana_pack.model_dump(mode="json"),
-        "require_approval": True,
-        "_selva_envelope": canonical_envelope,
-    }
-    task = SwarmTask(
-        id=task_id,
-        title=f"CRM handoff: {body.sku_key}",
-        description=f"Hand approved drafts to Phynd CRM for {body.audience}"[:2000],
-        graph_type="crm",
-        assigned_agent_ids=[],
-        payload=payload,
-        status="queued",
-        kanban_status="review",
-        priority="high",
-        labels=["campaign", "crm-handoff", body.sku_key],
-        org_id=tenant.org_id,
-    )
-    db.add(task)
-    await db.flush()
-
-    task_msg_data: dict[str, Any] = {
-        "schema": "selva.task-envelope/v1",
-        "task_id": str(task.id),
-        "org_id": tenant.org_id,
-        "audience": task_audience,
-        "graph_type": "crm",
-        "idempotency_key": idempotency_key,
-        "source": "tulana-crm-handoff",
-        "description": task.description,
-        "assigned_agent_ids": [],
-        "required_skills": ["campaign-planning"],
-        "payload": task.payload,
-        "request_id": request_id,
-    }
-    outbox = SwarmTaskOutbox(
-        task_id=task.id,
-        org_id=tenant.org_id,
-        stream_name="selva:task-stream",
-        payload=task_msg_data,
-    )
-    db.add(outbox)
-    await db.flush()
-
-    try:
-        pool = get_redis_pool(url=settings.redis_url)
-        msg_id = await pool.execute_with_retry(
-            "xadd",
-            "selva:task-stream",
-            {"data": json.dumps(task_msg_data)},
-        )
-        task.stream_message_id = str(msg_id)
-        outbox.status = "sent"
-        outbox.stream_message_id = str(msg_id)
-        outbox.sent_at = datetime.now(UTC)
-        await db.flush()
-    except Exception:
-        logger.warning(
-            "Redis publish failed for CRM handoff task %s; outbox row retained",
-            task.id,
-            exc_info=True,
-        )
-
-    # Bridge the handoff into PhyndCRM's import endpoint (RFC 0031 loop). Inert
-    # until PHYND_CRM_URL + PHYND_CAMPAIGN_IMPORT_SECRET are set — until then the
-    # Redis task above is still the operative handoff. Never fails the handoff:
-    # push_campaign_import catches its own errors and returns a status dict.
-    pack = body.tulana_pack
-    import_result = await push_campaign_import(
-        build_campaign_import_payload(
-            handoff_id=handoff_id,
-            sku_key=body.sku_key,
-            platform=pack.platform or body.sku_key.split("__", 1)[0],
-            audience=body.audience,
-            campaign_name=body.campaign_name or f"{body.sku_key} → {body.audience}",
-            value_prop=pack.value_prop or body.audience,
-            ga_readiness=str(pack.ga_readiness),
-            # Legacy string variants from the handoff become minimal structured
-            # variants (body-only); rich variants come from generate-copy and are
-            # sent when the caller supplies them via the copy endpoint first.
-            draft_variants=[{"format": "legacy_string", "body": v} for v in body.draft_variants],
-            proof_points=[p.model_dump(mode="json") for p in pack.proof_points],
-        )
-    )
-    logger.info(
-        "CRM handoff %s → PhyndCRM import: %s", handoff_id, import_result.get("status")
-    )
-
-    response = CrmCampaignHandoffResponse(
-        handoff_id=handoff_id,
-        task_id=str(task.id),
-        status="queued",
-        message="Campaign handoff queued for Phynd CRM staging (HITL required)",
-    )
-    await idem.save(response.model_dump(mode="json"))
-    return response
 
 
 @router.post(

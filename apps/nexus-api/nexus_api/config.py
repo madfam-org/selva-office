@@ -141,10 +141,9 @@ class Settings(BaseSettings):
 
     # -- Phynd-CRM ------------------------------------------------------------
     phynd_crm_url: str | None = None
-    # HMAC secret for the campaign-import bridge (Selva crm-handoff → PhyndCRM
-    # POST /api/v1/campaigns/import). Must match PhyndCRM's
-    # PHYND_CAMPAIGN_IMPORT_SECRET. Empty → bridge stays inert (handoff still
-    # enqueues the Redis task; nothing is POSTed).
+    # The optional PhyndCRM import helper needs a matching
+    # PHYND_CAMPAIGN_IMPORT_SECRET. The campaign handoff route never calls
+    # this helper. Configuring it does not enable new handoffs.
     phynd_campaign_import_secret: str = ""
     # Service token for PhyndCRM tRPC service auth (campaignAuthorizations
     # read/write scopes — the owner money-gate proxy). Matches PhyndCRM's

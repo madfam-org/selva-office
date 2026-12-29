@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from html import unescape
+from threading import Lock
 from typing import Any, TypedDict
 
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, StateGraph
 from langgraph.types import interrupt
+
+from selva_permissions.crm import crm_recipient
 
 from ..event_emitter import instrumented_node
 from .base import BaseGraphState
@@ -52,10 +61,72 @@ def _emit_playbook_sent_safe(
 # -- State --------------------------------------------------------------------
 
 
+@dataclass
+class EmailReview:
+    """Single-use worker permission. Never serialize this in graph checkpoints."""
+
+    expected: dict[str, str]
+    deadline: float
+    _claimed: bool = False
+    _lock: Lock = field(default_factory=Lock)
+
+    def claim(self, actual: dict[str, str]) -> bool:
+        with self._lock:
+            if self._claimed or self.expected != actual or time.monotonic() >= self.deadline:
+                return False
+            self._claimed = True
+            return True
+
+    def close(self) -> None:
+        with self._lock:
+            self._claimed = True
+
+
+_email_review: ContextVar[EmailReview | None] = ContextVar("crm_email_review", default=None)
+
+
+@contextmanager
+def current_email_review(expected: dict[str, str], deadline: float) -> Iterator[EmailReview]:
+    """Bind the verified API decision only during this invocation."""
+    review = EmailReview(dict(expected), deadline)
+    token = _email_review.set(review)
+    try:
+        yield review
+    finally:
+        review.close()
+        _email_review.reset(token)
+
+
+def unconfirmed_email(reason: str = "CRM email send unconfirmed.") -> dict[str, Any]:
+    return {"submission": "unconfirmed", "error": reason, "retryable": False}
+
+
+def confirmed_email(result: dict[str, Any], recipient: object) -> bool:
+    """Check the terminal receipt independently of the graph status."""
+    from selva_tools.builtins.marketing_tools import confirmed_email_id
+
+    return (
+        isinstance(recipient, str)
+        and bool(recipient)
+        and result.get("recipient") == recipient
+        and result.get("action") == "email"
+        and result.get("email_sent") is True
+        and result.get("submission") == "accepted"
+        and not result.get("error")
+        and "delivered" not in result
+        and bool(confirmed_email_id(result.get("email_id")))
+        and result.get("message_id") == result["email_id"]
+        and isinstance(result.get("approval_request_id"), str)
+        and bool(result["approval_request_id"].strip())
+    )
+
+
 class CRMState(BaseGraphState, TypedDict, total=False):
     """Extended state for the CRM communication workflow."""
 
     draft_content: str | None
+    org_id: str
+    approved_email: dict[str, str] | None
     recipient: str | None
     crm_action: str | None
     contact_email: str
@@ -72,21 +143,54 @@ class CRMState(BaseGraphState, TypedDict, total=False):
     utm_campaign: str
 
 
-# -- Node functions -----------------------------------------------------------
+def _review(state: CRMState) -> dict[str, str] | None:
+    recipient = crm_recipient(state)
+    draft = state.get("draft_content")
+    name = state.get("contact_name") or "usted"
+    if not recipient:
+        return None
+    if not isinstance(name, str) or not name.isprintable():
+        return None
+    if not isinstance(draft, str) or "[llm unavailable" in draft.lower():
+        return None
+    # Reject whitespace and empty formatting before adding a template or signature.
+    if not unescape(re.sub(r"<[^>]*>", "", draft)).strip():
+        return None
+    return {
+        "action": "email",
+        "review_kind": "crm_email",
+        "recipient": recipient,
+        "subject": f"Oportunidad para {name}",
+        "draft_content": draft,
+        "category": "email_send",
+        "action_category": "email_send",
+        "reasoning": "Review the recipient, subject and draft before approving this CRM email.",
+    }
+
+
+def _stop(state: CRMState, reason: str, *, uncertain: bool = False) -> CRMState:
+    return {
+        **state,
+        "messages": [*state.get("messages", []), AIMessage(content=reason)],
+        "status": "error",
+        "result": unconfirmed_email(reason)
+        if uncertain
+        else {"email_sent": False, "submission": "not_sent", "error": reason, "retryable": False},
+        "approved_email": None,
+        "approval_request_id": None,
+    }
 
 
 @instrumented_node
 def fetch_context(state: CRMState) -> CRMState:
-    """Fetch CRM context for the target recipient and action.
-
-    Calls the Phynd-CRM adapter when ``PHYND_CRM_URL`` is configured,
-    falling back to mock data otherwise.
-    """
+    """Use only an explicit address and real history, if available."""
     messages = state.get("messages", [])
-    # `recipient: str | None` in CRMState — coerce explicit None to the
-    # default so downstream str-typed adapter calls don't get a None.
-    recipient: str = state.get("recipient") or "unknown@example.com"
-    crm_action: str = state.get("crm_action") or "email"
+    if not state.get("org_id") or not state.get("task_id"):
+        return _stop(state, "CRM email requires a scoped task.")
+    recipient = crm_recipient(state)
+    if recipient is None:
+        return _stop(state, "CRM email requires an explicit recipient and email action.")
+    crm_action = "email"
 
     context_data: dict = {
         "recipient": recipient,
@@ -110,18 +214,11 @@ def fetch_context(state: CRMState) -> CRMState:
             context_data["contact_history"] = [
                 {"date": a.due_date or "", "type": a.type, "subject": a.title} for a in activities
             ]
-            context_data["account_status"] = profile.billing_status or "active"
-            context_data["last_interaction_days_ago"] = 0
-        else:
-            raise RuntimeError("PHYND_CRM_URL not set")
+            context_data["account_status"] = profile.billing_status
     except Exception:
-        logger.debug("Using mock CRM context (Phynd-CRM unavailable)")
-        context_data["contact_history"] = [
-            {"date": "2026-03-01", "type": "email", "subject": "Follow-up on proposal"},
-            {"date": "2026-02-15", "type": "meeting", "subject": "Initial discovery call"},
-        ]
-        context_data["account_status"] = "active"
-        context_data["last_interaction_days_ago"] = 5
+        logger.debug("CRM history unavailable")
+    if "contact_history" not in context_data:
+        context_data.update(contact_history=[], history_unavailable=True)
 
     context_message = AIMessage(
         content=f"CRM context fetched for {recipient}: {len(context_data['contact_history'])} "
@@ -141,11 +238,7 @@ def fetch_context(state: CRMState) -> CRMState:
 
 @instrumented_node
 def draft_communication(state: CRMState) -> CRMState:
-    """Draft the outbound communication based on CRM context.
-
-    Calls the inference router to generate a personalised draft.
-    Falls back to a static template when no LLM is available.
-    """
+    """Draft an email for human review or stop on unavailable inference."""
     messages = state.get("messages", [])
     recipient = state.get("recipient", "unknown")
     crm_action = state.get("crm_action", "email")
@@ -211,31 +304,10 @@ def draft_communication(state: CRMState) -> CRMState:
             )
         )
     except Exception:
-        locale = state.get("locale", "")
-        if not locale:
-            wf_vars = state.get("workflow_variables", {})
-            locale = wf_vars.get("locale", "en") if isinstance(wf_vars, dict) else "en"
+        return _stop(state, "CRM email draft unavailable.")
 
-        if locale == "es-MX":
-            draft = (
-                f"Asunto: Seguimiento a nuestra conversacion reciente\n\n"
-                f"Estimado/a {recipient},\n\n"
-                f"Agradezco su tiempo durante nuestra conversacion reciente. "
-                f"Me permito dar seguimiento a los puntos clave que discutimos.\n\n"
-                f"Quedo a sus ordenes para cualquier comentario.\n\n"
-                f"Atentamente,\n"
-                f"Agente CRM Selva"
-            )
-        else:
-            draft = (
-                f"Subject: Follow-up on our recent discussion\n\n"
-                f"Dear {recipient},\n\n"
-                f"Thank you for your time during our recent conversation. "
-                f"I wanted to follow up on the key points we discussed.\n\n"
-                f"Looking forward to hearing from you.\n\n"
-                f"Best regards,\n"
-                f"Selva CRM Agent"
-            )
+    if _review({**state, "draft_content": draft}) is None:
+        return _stop(state, "CRM email draft unavailable.")
 
     draft_message = AIMessage(
         content=f"Draft {crm_action} prepared for {recipient}.",
@@ -255,172 +327,142 @@ def draft_communication(state: CRMState) -> CRMState:
 
 @instrumented_node
 def approval_gate(state: CRMState) -> CRMState:
-    """Interrupt execution to require human approval for outbound CRM actions.
+    """Every CRM email must pause for a decision about this exact draft."""
+    review = _review(state)
+    if review is None or not state.get("org_id") or not state.get("task_id"):
+        return _stop(state, "CRM email requires a scoped task, recipient, subject and draft.")
 
-    The Tactician must review the drafted communication and approve or
-    deny it before it is sent.
-    """
-    draft = state.get("draft_content", "") or ""
-    recipient: str = state.get("recipient") or "unknown"
-    crm_action: str = state.get("crm_action") or "email"
+    decision = interrupt(review)
+    if not isinstance(decision, dict):
+        return _stop(state, "Missing CRM approval decision.")
 
-    approval_context = {
-        "action": crm_action,
-        "recipient": recipient,
-        "draft_content": draft,
-        "category": "email_send" if crm_action == "email" else "crm_update",
-    }
-
-    # Pause graph execution until the human responds.
-    decision = interrupt(approval_context)
-
-    if decision.get("approved", False):
-        approve_message = AIMessage(
-            content=f"CRM action approved: {crm_action} to {recipient}.",
-            additional_kwargs={"action_category": "email_send"},
-        )
+    request_id = decision.get("approval_request_id")
+    if decision.get("approved") is True and str(decision.get("feedback") or "").strip():
+        return _stop(state, "Deny the email to request changes.")
+    if decision.get("approved") is True and isinstance(request_id, str) and request_id.strip():
         return {
             **state,
-            "messages": [*state.get("messages", []), approve_message],
+            "messages": [*state.get("messages", []), AIMessage(content="CRM email approved.")],
+            "approval_request_id": request_id,
+            "approved_email": {
+                **review,
+                "task_id": state.get("task_id", ""),
+                "org_id": state.get("org_id", ""),
+                "request_id": request_id,
+            },
             "status": "approved",
         }
 
-    # Denied.
-    feedback = decision.get("feedback", "No feedback provided")
-    deny_message = AIMessage(
-        content=f"CRM action denied. Feedback: {feedback}",
-        additional_kwargs={"action_category": "email_send"},
-    )
-    return {
-        **state,
-        "messages": [*state.get("messages", []), deny_message],
-        "status": "denied",
-    }
-
-
-def _not_sent(state: CRMState, send_result: dict, reason: str) -> CRMState:
-    """End the task as failed, saying why the email did not go out."""
+    feedback = decision.get("feedback") or "No feedback provided"
     return {
         **state,
         "messages": [
             *state.get("messages", []),
-            AIMessage(content=f"CRM email to {send_result['recipient']} was not sent. {reason}"),
+            AIMessage(content=f"CRM action denied. Feedback: {feedback}"),
         ],
-        "status": "error",
-        "result": {**send_result, "delivered": False, "email_sent": False, "error": reason},
+        "approval_request_id": None,
+        "approved_email": None,
+        "status": "denied",
     }
 
 
 @instrumented_node
 def send(state: CRMState) -> CRMState:
-    """Execute the approved outbound CRM action.
-
-    Sends the drafted email, then logs it in Phynd-CRM as an activity when
-    configured. An email that was refused or failed is not logged there, and the
-    task ends as failed with the reason.
-    """
-    messages = state.get("messages", [])
-    recipient: str = state.get("recipient") or "unknown"
-    crm_action: str = state.get("crm_action") or "email"
-
-    # Skip sending if the action was denied at the gate.
+    """Submit the reviewed email once and record only confirmed acceptance."""
     if state.get("status") == "denied":
-        return {**state, "status": "cancelled"}
+        return {
+            **state,
+            "status": "cancelled",
+            "result": {"email_sent": False, "submission": "denied", "retryable": False},
+        }
+    if state.get("status") == "error":
+        return state
 
-    # Permission check before sending outbound communication.
     from selva_permissions.types import PermissionLevel
+    from selva_tools.builtins.marketing_tools import SendMarketingEmailTool, confirmed_email_id
 
     from .base import check_permission
 
-    perm = check_permission(state, "email_send")
-    if perm.level == PermissionLevel.DENY:
-        deny_msg = AIMessage(content="Email send denied by permission engine.")
-        return {
-            **state,
-            "messages": [*messages, deny_msg],
-            "status": "blocked",
-        }
+    if check_permission(state, "email_send").level == PermissionLevel.DENY:
+        return {**_stop(state, "Email send denied by permission engine."), "status": "blocked"}
 
+    review = _review(state)
+    request_id = state.get("approval_request_id")
+    if (
+        state.get("status") != "approved"
+        or review is None
+        or not request_id
+        or not state.get("org_id")
+        or not state.get("task_id")
+        or state.get("approved_email")
+        != {
+            **review,
+            "task_id": state.get("task_id", ""),
+            "org_id": state.get("org_id", ""),
+            "request_id": request_id,
+        }
+    ):
+        return _stop(state, "Missing or stale CRM email approval.")
+
+    permit = _email_review.get()
+    approved = state.get("approved_email")
+    if permit is None or approved is None or not permit.claim(approved):
+        return _stop(state, "This CRM email review is no longer active.")
+
+    recipient = review["recipient"]
+    lead_id = state.get("lead_id") or ""
+    campaign = state.get("utm_campaign") or "hot_lead_auto"
+    effective_utm = f"{campaign}__{lead_id}" if lead_id else campaign
+    try:
+        result = _run_async(
+            SendMarketingEmailTool().execute(
+                to_email=recipient,
+                subject=review["subject"],
+                body_html=review["draft_content"],
+                utm_campaign=effective_utm,
+                lead_id=lead_id,
+                org_id=state.get("org_id"),
+            )
+        )
+    except Exception as exc:
+        return _stop(
+            state,
+            f"CRM email send unconfirmed ({type(exc).__name__}). Check the provider.",
+            uncertain=True,
+        )
+
+    if result.success is not True or result.error:
+        if (
+            result.success is False
+            and result.error
+            and isinstance(result.data, dict)
+            and result.data.get("opt_out_gate") is True
+        ):
+            return _stop(state, result.error)
+        return _stop(state, "CRM email send unconfirmed. Check the provider.", uncertain=True)
+    data = result.data
+    email_id = confirmed_email_id(data.get("email_id")) if isinstance(data, dict) else None
+    if not email_id or not isinstance(data, dict) or data.get("to") != recipient:
+        return _stop(state, "CRM email send unconfirmed. Check the provider.", uncertain=True)
+
+    # Provider acceptance is evidence of submission. Only the provider can confirm delivery.
     send_result: dict = {
-        "action": crm_action,
+        "action": "email",
         "recipient": recipient,
-        "delivered": True,
-        "message_id": f"msg-{state.get('task_id', 'unknown')}",
+        "message_id": email_id,
+        "email_id": email_id,
+        "email_sent": True,
+        "submission": "accepted",
+        "approval_request_id": request_id,
+        "lead_id": lead_id,
     }
-
-    # Actually send the drafted email
-    _email_re = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    draft_content = state.get("draft_content", "")
-    to_email = state.get("contact_email") or state.get("recipient", "")
-
-    # Abort if LLM returned a placeholder (e.g. due to $0 credits)
-    if draft_content and "[LLM unavailable" in draft_content:
-        logger.warning("LLM returned placeholder — aborting email send")
-        return {
-            **state,
-            "messages": [*messages, AIMessage(content="Draft failed — LLM unavailable.")],
-            "status": "error",
-            "result": {"error": "llm_unavailable"},
-        }
-
-    # T3.2 — thread lead_id through the email hop. Tool call metadata
-    # carries the attribution chain so downstream (Stripe / Dhanam) can
-    # read it back from the UTM cookie on the customer's browser.
-    lead_id = state.get("lead_id", "") or ""
-    utm_campaign = state.get("utm_campaign", "hot_lead_auto") or "hot_lead_auto"
-
-    if to_email and _email_re.match(to_email) and draft_content:
-        try:
-            from selva_tools.builtins.marketing_tools import SendMarketingEmailTool
-
-            tool = SendMarketingEmailTool()
-            subject = f"Oportunidad para {state.get('contact_name', 'usted')}"
-            # If we have a lead_id, append it to utm_campaign so the
-            # tracking pixel on the recipient's browser carries it
-            # through to Dhanam checkout. Dhanam reads `utm_campaign`
-            # from the cookie at checkout time.
-            effective_utm = f"{utm_campaign}__{lead_id}" if lead_id else utm_campaign
-            email_result = _run_async(
-                tool.execute(
-                    to_email=to_email,
-                    subject=subject,
-                    body_html=draft_content,
-                    utm_campaign=effective_utm,
-                    lead_id=lead_id,
-                    org_id=state.get("org_id"),
-                )
-            )
-            send_result["email_id"] = (
-                email_result.data.get("email_id") if email_result.success else None
-            )
-            send_result["email_sent"] = email_result.success
-            send_result["lead_id"] = lead_id
-            if email_result.success:
-                masked = (
-                    to_email[:3] + "***@" + to_email.split("@")[-1] if "@" in to_email else "***"
-                )
-                logger.info(
-                    "Email sent to %s (id: %s, lead_id: %s)",
-                    masked,
-                    send_result.get("email_id"),
-                    lead_id or "-",
-                )
-                # T3.2 — emit `playbook.sent` on successful send. Done
-                # here (not in the tool) so the tool stays reusable by
-                # non-attribution flows (e.g. direct agent outreach).
-                _emit_playbook_sent_safe(
-                    lead_id=lead_id,
-                    playbook=state.get("playbook"),
-                    task_id=state.get("task_id", ""),
-                    to_email=to_email,
-                    utm_campaign=effective_utm,
-                )
-            else:
-                logger.warning("Email send failed: %s", email_result.error)
-                return _not_sent(state, send_result, email_result.error or "email send failed")
-        except Exception as e:
-            logger.warning("Email send failed: %s", e)
-            return _not_sent(state, send_result, f"email send failed ({type(e).__name__})")
+    _emit_playbook_sent_safe(
+        lead_id=lead_id,
+        playbook=state.get("playbook"),
+        task_id=state.get("task_id", ""),
+        to_email=recipient,
+        utm_campaign=effective_utm,
+    )
 
     # Log the activity in Phynd-CRM if available, now that it has happened.
     try:
@@ -436,8 +478,8 @@ def send(state: CRMState) -> CRMState:
             draft = state.get("draft_content", "") or ""
             activity = _run_async(
                 adapter.create_activity(
-                    type=crm_action,
-                    title=f"Selva: {crm_action} to {recipient}",
+                    type="email",
+                    title=f"Selva: email to {recipient}",
                     description=draft[:500],
                     entity_type="contact",
                     entity_id=contact_uuid,
@@ -454,13 +496,14 @@ def send(state: CRMState) -> CRMState:
         logger.debug("Phynd-CRM activity logging skipped (unavailable)")
 
     send_message = AIMessage(
-        content=f"CRM {crm_action} sent to {recipient} successfully.",
+        content="CRM email accepted for sending.",
         additional_kwargs={"action_category": "email_send", "send_result": send_result},
     )
 
     return {
         **state,
-        "messages": [*messages, send_message],
+        "messages": [*state.get("messages", []), send_message],
+        "approved_email": None,
         "status": "completed",
         "result": send_result,
     }
@@ -469,23 +512,8 @@ def send(state: CRMState) -> CRMState:
 # -- Graph construction -------------------------------------------------------
 
 
-def _should_skip_approval(state: CRMState) -> str:
-    """Skip HITL approval when playbook allows autonomous execution."""
-    playbook = state.get("playbook")
-    if playbook and isinstance(playbook, dict) and not playbook.get("require_approval", True):
-        return "send"
-    return "approval_gate"
-
-
 def build_crm_graph() -> StateGraph:
-    """Construct and compile the CRM workflow state graph.
-
-    Flow::
-
-        fetch_context -> draft_communication -+-> approval_gate (interrupt) -> send -> END
-                                              |                                ^
-                                              +-- (playbook autonomous) -------+
-    """
+    """Always review an email, even when a playbook launched its task."""
     graph = StateGraph(CRMState)
 
     graph.add_node("fetch_context", fetch_context)
@@ -494,14 +522,15 @@ def build_crm_graph() -> StateGraph:
     graph.add_node("send", send)
 
     graph.set_entry_point("fetch_context")
-    graph.add_edge("fetch_context", "draft_communication")
+    graph.add_conditional_edges(
+        "fetch_context",
+        lambda s: END if s.get("status") == "error" else "draft_communication",
+        [END, "draft_communication"],
+    )
     graph.add_conditional_edges(
         "draft_communication",
-        _should_skip_approval,
-        {
-            "send": "send",
-            "approval_gate": "approval_gate",
-        },
+        lambda s: END if s.get("status") == "error" else "approval_gate",
+        [END, "approval_gate"],
     )
     graph.add_edge("approval_gate", "send")
     graph.add_edge("send", END)

@@ -162,14 +162,19 @@ Heartbeat → PhyndCRM hot leads → auto-dispatch (HITL)
 | 2.1 | Tulana import API | ✅ `POST /api/v1/campaigns/import-tulana-pack` + schema validation (`routers/campaigns.py`) |
 | 2.2 | `sku_campaign_planning` | ✅ `campaign` graph (`load_tulana_pack` → `plan_lane` → `draft_copy`); import dispatches `graph_type=campaign` |
 | 2.3 | `campaign_draft` | ✅ `campaign` graph drafts from proof points; `guard_campaign_draft()` scrubs `do_not_claim`; auto `schedule_social` after `draft_copy` |
-| 2.4 | Phynd handoff | ✅ `POST /api/v1/campaigns/crm-handoff` with idempotency + HITL |
+| 2.4 | Phynd handoff | Held. Fresh valid requests receive `422 crm_handoff_unavailable`. A 201 can replay a historical queue receipt. |
 | 2.5 | Scheduled social executor | ✅ Enqueue API + `POST /campaigns/schedule-social`; worker drain (`social_post_executor`); **`schedules` cron materializer** → `scheduled_actions` |
 | 2.6 | Feedback loop | ✅ `POST /api/v1/campaigns/tulana-feedback` → Tulana buyer-signal API |
-| 2.7 | Campaign UI | ✅ Office **Campaign Dashboard** (`/office` → Campaigns): Tulana import, task lane, HITL social queue, CRM handoff, Tulana feedback, readiness badges |
+| 2.7 | Campaign UI | The Office Campaign Dashboard keeps Tulana import, task lanes, drafts, social review, feedback and readiness badges. CRM submission is unavailable. |
 
-**Permission policy:** Campaign sends stay **ASK** until lane has 30 days zero incidents; operator promotes specific lanes to ALLOW.
+Campaign lanes stay **ASK** until an operator promotes a specific lane to
+**ALLOW** after 30 incident-free days. Every campaign email still needs human
+approval. Lane promotion cannot lift
+the [CRM handoff hold](./INTEGRATION.md#crm-handoff-limits).
 
-**Gate to Phase 3:** ✅ API path proven (`verify-campaign-loop.sh --staging`). Optional UI soak on `/office` → Campaigns. Then begin phygital graph (Phase 3).
+The earlier staging result predates this hold. The Phase 2 campaign loop
+gate remains unmet. Review the recipient, assigned agent, consent, approval and draft
+identity requirements before enabling any new handoff.
 
 ---
 

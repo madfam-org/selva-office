@@ -1,16 +1,9 @@
 """Selva → PhyndCRM campaign-import bridge (RFC 0031 campaign loop).
 
-The `crm-handoff` endpoint enqueues a Redis task for the CRM graph, but nothing
-POSTed the campaign into PhyndCRM — the loop's first structural break. This
-bridge closes it: it maps a governed crm-handoff payload (Selva `generate-copy`
-draft variants + the Tulana pack) onto PhyndCRM's
-`POST /api/v1/campaigns/import` contract and HMAC-signs it the way PhyndCRM's
-`validateWebhookSignature` expects.
-
-Inert until configured: if `phynd_crm_url` or `phynd_campaign_import_secret` is
-unset, `push_campaign_import` is a no-op that returns a skipped result, so the
-handoff still enqueues its task and nothing breaks. This lets the full loop be
-exercised (dry-run) before the shared secret exists.
+The campaign handoff route no longer stages drafts or invokes this bridge.
+Direct callers must establish their own prerequisites before using it.
+Missing configuration skips the import. A successful POST records transport
+only and does not establish review, consent or email delivery.
 
 Signature scheme (must match phynd-crm/packages/federation webhook-validator):
     x-webhook-signature: sha256=<hex hmac-sha256 of the raw JSON body>
@@ -96,10 +89,7 @@ def _sign(body: str, secret: str) -> str:
 async def push_campaign_import(payload: dict[str, Any]) -> dict[str, Any]:
     """HMAC-POST a campaign-import payload to PhyndCRM.
 
-    Returns ``{"status": "skipped", ...}`` when the bridge is unconfigured (so
-    callers stay dry-run-safe), or ``{"status": "sent", "http_status": ...}`` on
-    a delivered POST. Never raises into the handoff path — a bridge failure must
-    not fail the handoff (the Redis task is still enqueued for the CRM graph).
+    Return a skipped, sent or error result. This helper does not queue tasks.
     """
     base, secret = _phynd_config()
     if not base or not secret:

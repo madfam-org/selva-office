@@ -31,7 +31,9 @@ class TestCRMSendAttributionThreading:
         class _FakeTool:
             async def execute(self, **kwargs):  # type: ignore[no-untyped-def]
                 captured_kwargs.update(kwargs)
-                return _FakeToolResult(success=True, data={"email_id": "em-abc-123"})
+                return _FakeToolResult(
+                    success=True, data={"email_id": "em-abc-123", "to": kwargs["to_email"]}
+                )
 
         with (
             patch(
@@ -47,20 +49,29 @@ class TestCRMSendAttributionThreading:
                 side_effect=lambda lead_id, **kw: posthog_calls.append((lead_id, kw)),
             ),
         ):
-            result = crm_graph.send(
-                {
-                    "messages": [],
-                    "task_id": "task-attr-1",
-                    "recipient": "lupita@acme.mx",
-                    "contact_email": "lupita@acme.mx",
-                    "contact_name": "Lupita",
-                    "crm_action": "email",
-                    "draft_content": "<p>Hola Lupita!</p>",
-                    "lead_id": "lead-attr-abc",
-                    "utm_campaign": "hot_lead_auto",
-                    "playbook": {"name": "Lead Response", "require_approval": False},
-                }
-            )
+            with patch.object(
+                crm_graph,
+                "interrupt",
+                return_value={"approved": True, "approval_request_id": "request-1"},
+            ):
+                reviewed = crm_graph.approval_gate(
+                    {
+                        "messages": [],
+                        "task_id": "task-attr-1",
+                        "recipient": "lupita@acme.mx",
+                        "contact_email": "lupita@acme.mx",
+                        "contact_name": "Lupita",
+                        "crm_action": "email",
+                        "org_id": "review-org",
+                        "draft_content": "<p>Hola Lupita!</p>",
+                        "lead_id": "lead-attr-abc",
+                        "utm_campaign": "hot_lead_auto",
+                        "playbook": {"name": "Lead Response", "require_approval": False},
+                    }
+                )
+
+            with crm_graph.current_email_review(reviewed["approved_email"], float("inf")):
+                result = crm_graph.send(reviewed)
 
         assert result["status"] == "completed"
         assert result["result"]["email_sent"] is True
@@ -87,7 +98,9 @@ class TestCRMSendAttributionThreading:
 
         class _FakeTool:
             async def execute(self, **kwargs):  # type: ignore[no-untyped-def]
-                return _FakeToolResult(success=True)
+                return _FakeToolResult(
+                    success=True, data={"email_id": "em-xyz", "to": kwargs["to_email"]}
+                )
 
         posthog_calls: list[tuple] = []
 
@@ -105,19 +118,28 @@ class TestCRMSendAttributionThreading:
                 side_effect=lambda lead_id, **kw: posthog_calls.append((lead_id, kw)),
             ),
         ):
-            result = crm_graph.send(
-                {
-                    "messages": [],
-                    "task_id": "task-no-attr",
-                    "recipient": "u@x.com",
-                    "contact_email": "u@x.com",
-                    "contact_name": "U",
-                    "crm_action": "email",
-                    "draft_content": "<p>hi</p>",
-                    "playbook": {"name": "Lead Response", "require_approval": False},
-                    # No lead_id
-                }
-            )
+            with patch.object(
+                crm_graph,
+                "interrupt",
+                return_value={"approved": True, "approval_request_id": "request-1"},
+            ):
+                reviewed = crm_graph.approval_gate(
+                    {
+                        "messages": [],
+                        "task_id": "task-no-attr",
+                        "recipient": "u@x.com",
+                        "contact_email": "u@x.com",
+                        "contact_name": "U",
+                        "crm_action": "email",
+                        "org_id": "review-org",
+                        "draft_content": "<p>hi</p>",
+                        "playbook": {"name": "Lead Response", "require_approval": False},
+                        # No lead_id
+                    }
+                )
+
+            with crm_graph.current_email_review(reviewed["approved_email"], float("inf")):
+                result = crm_graph.send(reviewed)
 
         assert result["status"] == "completed"
         assert posthog_calls == []

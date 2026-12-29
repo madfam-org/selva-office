@@ -137,7 +137,7 @@ class TestCRMPermissionCheck:
 
         assert result["status"] == "blocked"
 
-    def test_send_proceeds_when_permission_allowed(self) -> None:
+    def test_send_still_needs_review_when_permission_allowed(self) -> None:
         from selva_workers.graphs.crm import send
 
         mock_result = PermissionResult(
@@ -161,4 +161,5 @@ class TestCRMPermissionCheck:
                 }
             )
 
-        assert result["status"] == "completed"
+        assert result["status"] == "error"
+        assert result["result"]["email_sent"] is False

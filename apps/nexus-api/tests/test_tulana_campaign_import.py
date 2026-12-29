@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -127,25 +127,108 @@ async def test_import_idempotency_replay(client, auth_headers) -> None:
     assert r1.json() == r2.json()
 
 
-@pytest.mark.asyncio
-async def test_crm_handoff_endpoint(client, auth_headers) -> None:
+def _handoff_body(**extra: object) -> dict[str, object]:
     pack = _valid_pack()
-    payload = {
+    return {
         "sku_key": pack.sku_key,
         "audience": pack.audience,
         "draft_variants": ["Subject A", "Subject B"],
         "tulana_pack": pack.model_dump(mode="json"),
+        **extra,
     }
-    response = await client.post(
-        "/api/v1/campaigns/crm-handoff",
-        json=payload,
-        headers=auth_headers,
-    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"phynd_list_id": "fixture-list", "audience": "audience@example.invalid"},
+        {"recipient": "fixture@example.invalid"},
+        {"assigned_agent_ids": ["fixture-agent"]},
+        {"recipient": "fixture@example.invalid", "assigned_agent_ids": ["fixture-agent"]},
+    ],
+)
+async def test_crm_handoff_requires_reviewable_mail(client, auth_headers, extra) -> None:
+    from nexus_api.routers import campaigns
+
+    # This contract has no recipient or assignment, even with extra JSON fields.
+    with (
+        patch.object(campaigns, "SwarmTask", wraps=campaigns.SwarmTask) as task,
+        patch.object(campaigns, "SwarmTaskOutbox", wraps=campaigns.SwarmTaskOutbox) as outbox,
+        patch("nexus_api.routers.campaigns.get_redis_pool") as queue,
+        patch(
+            "nexus_api.services.phynd_campaign_import._phynd_config", return_value=(None, "")
+        ) as bridge,
+    ):
+        queue.return_value.execute_with_retry = AsyncMock(return_value="fixture-event")
+        response = await client.post(
+            "/api/v1/campaigns/crm-handoff",
+            json=_handoff_body(**extra),
+            headers=auth_headers,
+        )
+    task.assert_not_called()
+    outbox.assert_not_called()
+    queue.assert_not_called()
+    bridge.assert_not_called()
+    assert response.status_code == 422
+    (detail,) = response.json()["detail"]
+    assert detail["type"] == "crm_handoff_unavailable"
+    assert "recipient" in detail["msg"] and "assigned" in detail["msg"]
+    assert not ({"handoff_id", "task_id", "status"} & response.json().keys())
+
+
+@pytest.mark.asyncio
+async def test_crm_handoff_only_replays_prior_receipt(client, auth_headers) -> None:
+    receipt = {
+        "handoff_id": "prior-handoff",
+        "task_id": "prior-task",
+        "status": "queued",
+        "message": "Campaign handoff queued for Phynd CRM staging (HITL required)",
+    }
+    pool = AsyncMock()
+    pool.execute_with_retry.return_value = receipt
+    with (
+        patch("selva_redis_pool.get_redis_pool", return_value=pool),
+        patch("nexus_api.routers.campaigns.SwarmTask") as task,
+        patch(
+            "nexus_api.services.phynd_campaign_import._phynd_config", return_value=(None, "")
+        ) as bridge,
+    ):
+        response = await client.post(
+            "/api/v1/campaigns/crm-handoff",
+            json=_handoff_body(),
+            headers={**auth_headers, "Idempotency-Key": "prior-handoff"},
+        )
     assert response.status_code == 201
-    body = response.json()
-    assert body["status"] == "queued"
-    assert body["task_id"]
-    assert body["handoff_id"]
+    assert response.json() == receipt
+    pool.execute_with_retry.assert_awaited_once_with("get", ANY)
+    task.assert_not_called()
+    bridge.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cached",
+    [
+        None,
+        {"task_id": "t", "handoff_id": "h", "message": "missing state"},
+        {"task_id": " ", "handoff_id": "h", "status": "queued", "message": "incomplete"},
+    ],
+)
+async def test_crm_handoff_never_saves_a_refusal(client, auth_headers, cached) -> None:
+    pool = AsyncMock()
+    pool.execute_with_retry.return_value = cached
+    with patch("selva_redis_pool.get_redis_pool", return_value=pool):
+        for _ in range(2):
+            response = await client.post(
+                "/api/v1/campaigns/crm-handoff",
+                json=_handoff_body(),
+                headers={**auth_headers, "Idempotency-Key": "unavailable"},
+            )
+            assert response.status_code == 422
+            assert response.json()["detail"][0]["type"] == "crm_handoff_unavailable"
+    assert pool.execute_with_retry.await_args_list == [call("get", ANY)] * 2
 
 
 @pytest.mark.asyncio

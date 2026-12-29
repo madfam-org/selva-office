@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback, type FC } from 'react';
+import { CrmEmailPreview, crmEmailReview, useCrmEmailDecision, cn } from '@selva/ui';
 import type { Department, Agent, ApprovalRequest, ChatMessage } from '@selva/shared-types';
 import type { VoiceMode } from '@/hooks/useVoiceMode';
 import { VoiceModeButton } from '@/components/VoiceModeButton';
@@ -43,7 +44,11 @@ interface SimplifiedViewProps {
   pendingApprovals: ApprovalRequest[];
   chatMessages: ChatMessage[];
   onSendChat: (content: string) => void;
-  onApprove: (requestId: string, feedback?: string) => Promise<boolean>;
+  onApprove: (
+    requestId: string,
+    feedback?: string,
+    reviewedEmail?: ApprovalRequest,
+  ) => Promise<boolean>;
   onDeny: (requestId: string, feedback?: string) => Promise<boolean>;
   onDispatchTask: () => void;
   onOpenMarketplace?: () => void;
@@ -73,6 +78,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
   approvalsConnected,
 }) => {
   const [chatInput, setChatInput] = useState('');
+  const { submitEmail, emailNotice } = useCrmEmailDecision();
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll chat on new messages
@@ -93,6 +99,7 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
     [chatInput, onSendChat],
   );
 
+  const queue = pendingApprovals.map((approval) => ({ approval, email: crmEmailReview(approval) }));
   const totalAgents = departments.reduce((sum, d) => sum + d.agents.length, 0);
 
   return (
@@ -259,13 +266,15 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
               </div>
             ) : (
               <div className="space-y-2">
-                {pendingApprovals.map((approval) => (
-                  <div
-                    key={approval.id}
-                    className="retro-panel p-3 animate-fade-in-up"
-                  >
+                {queue.map(({ approval, email }) => (
+                  <div key={approval.id} className="retro-panel p-3 animate-fade-in-up">
                     <div className="mb-2 flex items-center gap-2">
-                      <span className="font-mono text-[9px] text-cyan-400">
+                      <span
+                        className={cn(
+                          'font-mono text-[9px] text-cyan-400',
+                          email && 'min-w-0 [overflow-wrap:anywhere]',
+                        )}
+                      >
                         {approval.agentName}
                       </span>
                       <span className="font-mono text-[8px] text-slate-500">
@@ -277,22 +286,46 @@ export const SimplifiedView: FC<SimplifiedViewProps> = ({
                         {approval.urgency}
                       </span>
                     </div>
-                    <p className="mb-2 font-mono text-[8px] text-slate-400">
-                      {approval.reasoning.length > 120
-                        ? `${approval.reasoning.substring(0, 120)}...`
-                        : approval.reasoning}
-                    </p>
+                    {email ? (
+                      <CrmEmailPreview review={email} />
+                    ) : (
+                      <p className="mb-2 font-mono text-[8px] text-slate-400">
+                        {approval.reasoning.length > 120
+                          ? `${approval.reasoning.substring(0, 120)}...`
+                          : approval.reasoning}
+                      </p>
+                    )}
+                    {email && emailNotice(approval.id)}
                     <div className="flex gap-2">
                       <button
-                        onClick={() => onApprove(approval.id)}
-                        className="flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-emerald-800"
-                        aria-label={`Approve action by ${approval.agentName}`}
+                        disabled={email?.complete === false}
+                        onClick={() => {
+                          if (email?.complete) {
+                            void submitEmail(approval.id, () =>
+                              onApprove(approval.id, undefined, approval),
+                            );
+                          } else if (!email) void onApprove(approval.id);
+                        }}
+                        className={cn(
+                          'flex-1 rounded bg-emerald-700 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-emerald-800',
+                          email &&
+                            'min-h-11 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300 disabled:cursor-not-allowed disabled:opacity-50',
+                        )}
+                        aria-label={email ? undefined : `Approve action by ${approval.agentName}`}
                       >
-                        Approve
+                        {email ? 'Approve email' : 'Approve'}
                       </button>
                       <button
-                        onClick={() => onDeny(approval.id)}
-                        className="flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-red-700"
+                        onClick={() =>
+                          email
+                            ? submitEmail(approval.id, () => onDeny(approval.id))
+                            : onDeny(approval.id)
+                        }
+                        className={cn(
+                          'flex-1 rounded bg-red-800 px-3 py-1.5 font-mono text-[9px] uppercase text-solid-fg transition-colors hover:bg-red-700',
+                          email &&
+                            'min-h-11 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300',
+                        )}
                         aria-label={`Deny action by ${approval.agentName}`}
                       >
                         Deny
