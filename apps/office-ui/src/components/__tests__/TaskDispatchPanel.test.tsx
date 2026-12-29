@@ -42,14 +42,43 @@ describe('TaskDispatchPanel', () => {
     expect(screen.queryByText('Dispatch Task')).not.toBeInTheDocument();
   });
 
-  it('renders all graph type buttons', () => {
-    renderPanel();
-    expect(screen.getByText('coding')).toBeInTheDocument();
-    expect(screen.getByText('research')).toBeInTheDocument();
-    expect(screen.getByText('crm')).toBeInTheDocument();
-    expect(screen.getByText('deployment')).toBeInTheDocument();
-    expect(screen.getByText('sequential')).toBeInTheDocument();
-    expect(screen.getByText('parallel')).toBeInTheDocument();
+  it('starts with six supported choices and no implicit work', () => {
+    const { props } = renderPanel();
+    const choices = screen.getAllByRole('radio');
+    expect(choices.map((choice) => (choice as HTMLInputElement).value)).toEqual([
+      'coding', 'research', 'crm', 'deployment', 'puppeteer', 'meeting',
+    ]);
+    expect(screen.getByRole('group', { name: /Task type/ })).toBeInTheDocument();
+    choices.forEach((choice) => expect(choice).not.toBeChecked());
+    fireEvent.change(screen.getByLabelText(/Description/), { target: { value: 'Review' } });
+    const submit = screen.getByText('Dispatch');
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(props.onDispatch).not.toHaveBeenCalled();
+  });
+
+  it('lets the operator change the selection and retains it after a refusal', async () => {
+    const { props } = renderPanel();
+    const research = screen.getByRole('radio', { name: 'Research' });
+    const meeting = screen.getByRole('radio', { name: 'Meeting' });
+    fireEvent.click(research);
+    fireEvent.click(meeting);
+    expect(research).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText(/Description/), { target: { value: 'Review' } });
+    fireEvent.click(screen.getByText('Dispatch'));
+    await waitFor(() => {
+      expect(props.onDispatch).toHaveBeenCalledWith(expect.objectContaining({ graph_type: 'meeting' }));
+    });
+    expect(meeting).toBeChecked();
+    expect(screen.getByLabelText(/Description/)).toHaveValue('Review');
+  });
+
+  it('requires a fresh choice when reopened', () => {
+    const { rerender, props } = renderPanel();
+    fireEvent.click(screen.getByRole('radio', { name: 'Coding' }));
+    rerender(<TaskDispatchPanel {...props} open={false} />);
+    rerender(<TaskDispatchPanel {...props} />);
+    expect(screen.getByRole('radio', { name: 'Coding' })).not.toBeChecked();
   });
 
   it('calls onDispatch with form values on submit', async () => {
@@ -67,7 +96,7 @@ describe('TaskDispatchPanel', () => {
     const textarea = screen.getByPlaceholderText('Describe the task...');
     fireEvent.change(textarea, { target: { value: 'Fix the login bug' } });
 
-    const codingBtn = screen.getByText('coding');
+    const codingBtn = screen.getByRole('radio', { name: 'Coding' });
     fireEvent.click(codingBtn);
 
     const submitBtn = screen.getByText('Dispatch');
@@ -81,6 +110,9 @@ describe('TaskDispatchPanel', () => {
         } satisfies Partial<DispatchRequest>),
       );
     });
+    await waitFor(() => expect(codingBtn).not.toBeChecked());
+    fireEvent.change(textarea, { target: { value: 'Another task' } });
+    expect(submitBtn).toBeDisabled();
   });
 
   it('disables submit when description is empty', () => {
@@ -92,7 +124,7 @@ describe('TaskDispatchPanel', () => {
   it('disables submit when status is submitting', () => {
     renderPanel({ status: 'submitting' });
 
-    // Fill in description so only the status check matters
+    expect(screen.getByRole('radio', { name: 'Coding' })).toBeDisabled();
     const textarea = screen.getByPlaceholderText('Describe the task...');
     fireEvent.change(textarea, { target: { value: 'Something' } });
 
@@ -190,6 +222,7 @@ describe('TaskDispatchPanel', () => {
     const textarea = screen.getByPlaceholderText('Describe the task...');
     fireEvent.change(textarea, { target: { value: 'Deploy to staging' } });
 
+    fireEvent.click(screen.getByRole('radio', { name: 'Deployment' }));
     const repoInput = screen.getByPlaceholderText(
       '/path/to/repo or owner/repo...',
     );

@@ -107,7 +107,7 @@ runner = CliRunner()
 @patch("selva_sdk.cli._get_client")
 def test_dispatch_command(mock_get: MagicMock) -> None:
     mock_get.return_value = _mock_client()
-    result = runner.invoke(cli, ["dispatch", "Fix login bug"])
+    result = runner.invoke(cli, ["dispatch", "Fix login bug", "--graph-type", "coding"])
     assert result.exit_code == 0
     data = json.loads(result.output)
     assert data["id"] == "aaaa-bbbb-cccc"
@@ -189,7 +189,7 @@ def test_dispatch_error_display(mock_get: MagicMock) -> None:
     mock = _mock_client()
     mock.dispatch.side_effect = SelvaError("Budget exceeded", 402)
     mock_get.return_value = mock
-    result = runner.invoke(cli, ["dispatch", "Test"])
+    result = runner.invoke(cli, ["dispatch", "Test", "--graph-type", "research"])
     assert result.exit_code == 1
     assert "Error: Budget exceeded" in result.output
 

@@ -2,9 +2,36 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, Self
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+# Execution only. Historic responses and manual cards retain arbitrary labels.
+DispatchGraph = Literal[
+    "coding",
+    "research",
+    "crm",
+    "deployment",
+    "puppeteer",
+    "meeting",
+    "billing",
+    "accounting",
+    "sales",
+    "intelligence",
+    "operations",
+    "campaign",
+    "calibration",
+    "custom",
+]
+
+
+def check_workflow(graph_type: DispatchGraph, workflow_id: str | None) -> None:
+    if graph_type == "custom":
+        try:
+            UUID(workflow_id or "")
+        except ValueError as exc:
+            raise ValueError("A custom task requires a saved workflow UUID.") from exc
 
 
 class DispatchRequest(BaseModel):
@@ -12,7 +39,7 @@ class DispatchRequest(BaseModel):
 
     title: str | None = None
     description: str = Field(..., min_length=1)
-    graph_type: str = Field(default="coding")
+    graph_type: DispatchGraph
     assigned_agent_ids: list[str] = Field(default_factory=list)
     required_skills: list[str] = Field(default_factory=list)
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -20,6 +47,11 @@ class DispatchRequest(BaseModel):
     priority: str = Field(default="medium")
     labels: list[str] = Field(default_factory=list)
     due_date: str | None = None
+
+    @model_validator(mode="after")
+    def require_custom_workflow(self) -> Self:
+        check_workflow(self.graph_type, self.workflow_id)
+        return self
 
 
 class AgentResponse(BaseModel):
