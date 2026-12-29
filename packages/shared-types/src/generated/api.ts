@@ -3984,7 +3984,7 @@ export interface paths {
         put?: never;
         /**
          * Crm Campaign Handoff
-         * @description Stage human-approved campaign drafts for Phynd CRM handoff (Phase 2.4).
+         * @description Replay a prior receipt. New CRM handoffs require a recipient and an assigned agent.
          */
         post: operations["crm_campaign_handoff_api_v1_campaigns_crm_handoff_post"];
         delete?: never;

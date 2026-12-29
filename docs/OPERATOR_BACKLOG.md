@@ -47,7 +47,8 @@ Items are roughly priority-ordered. Highest value at top.
 
 **Phase 2 engineering (2026-05-30):** Campaign API, worker graph, scheduled social
 executor, schedule materializer, and office-ui Campaign Dashboard are merged to
-`main` (#179). **API operator gate met** via `./scripts/verify-campaign-loop.sh --staging`.
+`main` (#179). The earlier staging result predates the
+[CRM handoff hold](INTEGRATION.md#crm-handoff-limits).
 Optional UI soak remains; Phase 0 remediation is the critical path — see
 [PHASE_0_REMEDIATION_PLAN.md](PHASE_0_REMEDIATION_PLAN.md).
 
@@ -336,15 +337,14 @@ attribution, resolve the PUBLIC-repo state, and create the missing RFC 0031 /
 
 ### 5b. Staging campaign loop soak (Phase 2 gate)
 
-- **Status (2026-05-30)**: **DONE (API loop green)** —
-  `./scripts/verify-campaign-loop.sh --staging` passes end-to-end including
-  `tulana-feedback (200)` after Tulana `0161187` + cache-bust deploy
-  (`cc4d3b645469…`). Use worker auth via `STAGING_WORKER_API_TOKEN` in CI.
-- **What**: Optional UI soak on `https://staging.selva.town/office` → **Campaigns**.
-- **Why blocking**: Phase 2 program gate required a proven Tulana → Selva → Phynd
-  → Tulana loop — **API path now proven**; optional UI soak remains.
-- **Owner**: Operator (Janua staging login + Tulana export JSON).
-- **Unblocks**: Phase 3 phygital work; autonomy graduation for campaign lanes.
+- **Held.** The May 30 run recorded Tulana feedback after Tulana `0161187`.
+  It predates the current [CRM handoff limits](INTEGRATION.md#crm-handoff-limits).
+- Do not run the legacy staging loop or use a worker credential to exercise it.
+  It can import a pack, schedule a post and forward feedback. Its historical
+  success condition cannot prove the current CRM gate.
+- This gate remains unmet until a separately reviewed contract binds a named
+  recipient, an assigned agent, consent and human approval to the exact draft.
+  Queued work needs its own review.
 - **Cross-refs**:
   - [docs/INTEGRATION.md](INTEGRATION.md) — campaign endpoints + UI
   - [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md)
@@ -356,7 +356,7 @@ attribution, resolve the PUBLIC-repo state, and create the missing RFC 0031 /
 ### 3b. Deploy Tulana buyer-signal ingest route — **DONE (2026-05-30)**
 
 - **Status**: Shipped in `madfam-org/tulana@0161187` + digest `cc4d3b645469…`.
-  `./scripts/verify-campaign-loop.sh --staging` → `tulana-feedback (200)`.
+  The May 30 check returned `tulana-feedback (200)` under the earlier contract.
 - **Unblocks**: Full Phase 2 Tulana ↔ Selva feedback loop; buyer-signal WTP evidence.
 - **Cross-refs**:
   - `apps/nexus-api/nexus_api/services/tulana_feedback.py`

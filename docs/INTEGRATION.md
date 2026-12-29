@@ -231,8 +231,9 @@ For the full Enclii API surface, read the `llms-full.txt` file in the Enclii rep
 
 ## Tulana campaign orchestration (Phase 2)
 
-Selva imports Tulana SKU campaign packs, ranks them, generates proof-backed drafts,
-schedules social posts (HITL), hands off to Phynd CRM, and pushes outcomes to Tulana.
+Selva imports and ranks Tulana SKU campaign packs, generates proof-backed drafts,
+schedules social posts for approval and sends feedback to Tulana. New CRM handoffs
+are unavailable.
 Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md).
 
 ### REST API
@@ -240,7 +241,7 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
 | Endpoint | Auth | Purpose |
 |----------|------|---------|
 | `POST /api/v1/campaigns/import-tulana-pack` | Bearer (Janua JWT) | Validate Tulana export JSON, rank SKUs, optional `dispatch_tasks` |
-| `POST /api/v1/campaigns/crm-handoff` | Bearer | HITL-gated Phynd CRM staging for approved drafts |
+| `POST /api/v1/campaigns/crm-handoff` | Bearer, non-guest | A valid new request returns 422. A complete historical queue receipt can replay with 201. |
 | `POST /api/v1/campaigns/schedule-social` | Bearer (organization member) | Queue Tulana social cadence posts (`scheduled_actions`); each waits for approval |
 | `POST /api/v1/campaigns/tulana-feedback` | Bearer | Push campaign outcomes to Tulana buyer-signal API |
 | `GET /api/v1/scheduled-actions/` | Bearer | List org scheduled social rows (filter `?status=pending`) |
@@ -249,6 +250,27 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
 | `GET /api/v1/schedules/` | Bearer (organization administrator) | List the organization's schedules |
 | `PATCH /api/v1/schedules/{id}/hitl` | Bearer (organization administrator) | Approve or deny a schedule |
 | `DELETE /api/v1/schedules/{id}` | Bearer (organization administrator) | Cancel a schedule |
+
+### CRM handoff limits
+
+The request can include an audience, a list and draft variants. It cannot bind an
+individual recipient and an assigned agent from the organization. Each email
+needs human approval. Keep existing tasks and outbox entries on hold for
+separate review. The new gate does not cancel or retry them.
+
+- A fresh request that passes authentication, schema and pack checks returns
+  HTTP 422 with `detail[0].loc` equal to `["body"]` and `detail[0].type` equal to
+  `crm_handoff_unavailable`. It creates no task, outbox entry, import or receipt.
+  Other 422 responses can indicate an invalid pack or malformed input.
+- A matching idempotency key can replay an earlier complete `queued` receipt
+  within its cache lifetime (24 hours by default). The key is scoped to the
+  organization, HTTP method and path. No request hash binds it to the draft.
+  A typed request with edited copy can return that 201 before pack checks.
+  The receipt only records an earlier queue entry. It cannot confirm this
+  draft, an import, human approval or delivery.
+- Keep live verification off. The endpoint has no read-only lookup. Do not
+  resubmit a draft to inspect history or use a prior receipt to signal a new
+  campaign outcome. OpenAPI path presence alone cannot establish this hold.
 
 ### Recurring schedules and approval
 
@@ -265,10 +287,9 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
   worker could not run is refused with a 422 (`selva_workflows.cron`, used by
   both sides).
 - `action` is `social_post`, the only action the worker runs.
-- The queue does not send email. Every route above answers 422 to
-  `payload.platform: email`, and the worker marks an email row queued before that
-  as failed without trying it. Campaign email goes through PhyndCRM
-  (`/campaigns/crm-handoff`), which checks consent and opt-outs before each send.
+- The social queue rejects email. The worker marks legacy email rows failed
+  without sending them. The [CRM handoff limits](#crm-handoff-limits) apply
+  independently.
 - Posts go out from accounts configured in the worker's environment and picked
   with `payload.persona_id`; they are not separate per organization.
 
@@ -277,6 +298,8 @@ Contract: [TULANA_SKU_CAMPAIGN_ORCHESTRATION_2026-05-29.md](./TULANA_SKU_CAMPAIG
 Open **Campaigns** from the HUD (left controls) or Dashboard panel. Tabs: Import,
 Campaign Tasks, Scheduled Posts, Recurring Posts, Handoff & Feedback, Authorize.
 
+- **Handoff & Feedback** keeps draft editing, social scheduling and Tulana
+  feedback available. It explains the CRM hold and offers no CRM submission.
 - Both post tabs show the text, platform, account and destination before anyone
   approves. `components/campaigns/post.ts` reads a payload with the rules of the
   worker's `_build_tool_kwargs`: change both together.
@@ -297,7 +320,8 @@ Tests: `apps/nexus-api/tests/test_tulana_campaign_import.py`,
 `test_scheduled_actions_router.py`, `test_schedules_api.py`,
 `test_schedules_worker_postgres.py`, `apps/workers/tests/test_campaign_graph.py`,
 `test_schedule_materializer.py`, `test_social_post_executor.py`; in
-`apps/office-ui/src`, `components/__tests__/CampaignDashboard.schedules.test.tsx`,
+`apps/office-ui/src`, `components/__tests__/CampaignDashboard.handoff.test.tsx`,
+`components/__tests__/CampaignDashboard.schedules.test.tsx`,
 `components/__tests__/PostContent.test.tsx`, `lib/__tests__/cron.test.ts`.
 
 Tulana webhook outcomes (pricing apply) use existing `TULANA_API_URL` +

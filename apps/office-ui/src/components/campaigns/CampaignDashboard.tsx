@@ -68,8 +68,8 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     status: campaignStatus,
     error: campaignError,
     lastImport,
+    lastHandoff,
     importPacks,
-    submitHandoff,
     submitSchedule,
     submitFeedback,
     reset: resetCampaigns,
@@ -156,35 +156,6 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     addToast,
     refreshBoard,
   ]);
-
-  const handleHandoff = useCallback(async () => {
-    if (!selectedPack) {
-      addToast('Select a Tulana pack first', 'warning');
-      return;
-    }
-    const variants = draftVariants
-      .split('\n---\n')
-      .map((v) => v.trim())
-      .filter(Boolean);
-    if (!variants.length) {
-      addToast('Add at least one draft variant', 'warning');
-      return;
-    }
-    const result = await submitHandoff(
-      {
-        sku_key: selectedPack.sku_key,
-        audience: selectedPack.audience,
-        draft_variants: variants,
-        tulana_pack: selectedPack,
-        campaign_name: `${selectedPack.sku_key} → ${selectedPack.audience}`,
-      },
-      `crm-handoff-ui:${selectedPack.sku_key}`,
-    );
-    if (result) {
-      addToast('CRM handoff queued (HITL)', 'success');
-      await refreshBoard();
-    }
-  }, [selectedPack, draftVariants, submitHandoff, addToast, refreshBoard]);
 
   const handleScheduleSocial = useCallback(async () => {
     if (!selectedPack) {
@@ -279,7 +250,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
               Campaign Dashboard
             </h2>
             <p className="font-mono text-[8px] text-slate-500 mt-1">
-              Tulana packs · lanes · drafts · HITL social · CRM handoff
+              Tulana packs · lanes · drafts · HITL social · feedback
             </p>
           </div>
           <CloseButton onClick={onClose} label="Close campaigns" shortcut="ESC" />
@@ -433,114 +404,126 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
 
           {tab === 'actions' && (
             <div className="grid gap-4 lg:grid-cols-2 max-w-5xl">
-              <div className="space-y-3">
-                <h3 className="pixel-text text-[8px] uppercase text-slate-500">Active SKU</h3>
-                <select
-                  value={selectedPack?.sku_key ?? ''}
-                  onChange={(e) => {
-                    const pack =
-                      lastImport?.accepted.find((p) => p.sku_key === e.target.value) ?? null;
-                    setSelectedPack(pack);
-                  }}
-                  className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 font-mono text-[9px] text-slate-200"
-                >
-                  <option value="">Select imported SKU…</option>
-                  {(lastImport?.accepted ?? []).map((pack) => (
-                    <option key={pack.sku_key} value={pack.sku_key}>
-                      {pack.sku_key} ({pack.audience})
-                    </option>
-                  ))}
-                </select>
+              <div className="min-w-0 space-y-4">
+                <label className="block min-w-0 space-y-1">
+                  <span className="block text-sm font-medium text-ink">Active SKU</span>
+                  <select
+                    value={selectedPack?.sku_key ?? ''}
+                    onChange={(e) => {
+                      const pack =
+                        lastImport?.accepted.find((p) => p.sku_key === e.target.value) ?? null;
+                      setSelectedPack(pack);
+                    }}
+                    className="h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink font-mono"
+                  >
+                    <option value="">Select imported SKU…</option>
+                    {(lastImport?.accepted ?? []).map((pack) => (
+                      <option key={pack.sku_key} value={pack.sku_key}>
+                        {pack.sku_key} ({pack.audience})
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 {selectedPack && (
-                  <div className="retro-panel p-3 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[9px] text-slate-200">
-                        {selectedPack.sku_key}
-                      </span>
+                  <div className="retro-panel space-y-2 p-4 [overflow-wrap:anywhere]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm text-ink">{selectedPack.sku_key}</span>
                       <TulanaReadinessBadge readiness={selectedPack.ga_readiness} />
                     </div>
-                    <p className="font-mono text-[8px] text-slate-400">{selectedPack.audience}</p>
+                    <p className="text-sm leading-5 text-ink-muted">{selectedPack.audience}</p>
                     {selectedPack.value_prop && (
-                      <p className="font-mono text-[8px] text-slate-300">{selectedPack.value_prop}</p>
+                      <p className="text-sm leading-6 text-slate-300">{selectedPack.value_prop}</p>
                     )}
                   </div>
                 )}
 
                 <label className="block">
-                  <span className="pixel-text text-[8px] uppercase text-slate-500">
+                  <span className="text-sm font-medium text-ink">
                     Draft variants (separate with ---)
                   </span>
                   <textarea
                     value={draftVariants}
                     onChange={(e) => setDraftVariants(e.target.value)}
                     rows={6}
-                    className="mt-1 w-full rounded border border-slate-700 bg-slate-800/80 px-2 py-1.5 font-mono text-[9px] text-slate-200"
+                    className="mt-1 min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink placeholder:text-ink-faint"
                     placeholder="Variant A…&#10;---&#10;Variant B…"
                   />
                 </label>
               </div>
 
-              <div className="space-y-4">
-                <div className="retro-panel p-3 space-y-2">
-                  <h4 className="pixel-text text-[8px] uppercase text-emerald-400">CRM handoff</h4>
-                  <p className="font-mono text-[8px] text-slate-500">
-                    Queue Phynd CRM staging with HITL approval.
+              <div className="min-w-0 space-y-4">
+                <section aria-label="CRM handoff" className="retro-panel space-y-2 p-4">
+                  <h3 className="text-base font-semibold leading-6 text-ink">
+                    Phynd CRM handoff unavailable
+                  </h3>
+                  <p className="max-w-[60ch] text-sm leading-6 text-slate-300">
+                    You can edit the draft here. Sending requires a named recipient, an assigned
+                    agent from your organization and human approval for each email.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleHandoff()}
-                    disabled={campaignStatus === 'loading'}
-                    className="rounded bg-emerald-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg retro-btn disabled:opacity-50"
-                  >
-                    Submit CRM Handoff
-                  </button>
-                </div>
+                  {lastHandoff?.status === 'queued' && (
+                    <p className="max-w-[60ch] text-sm leading-6 text-slate-300">
+                      The previous receipt shows that an earlier request entered the queue. It
+                      cannot confirm this draft, a CRM import or delivery.
+                    </p>
+                  )}
+                </section>
 
-                <div className="retro-panel p-3 space-y-2">
-                  <h4 className="pixel-text text-[8px] uppercase text-cyan-400">Schedule social</h4>
-                  <div className="flex flex-wrap gap-2">
-                    <select
-                      value={socialPlatform}
-                      onChange={(e) => setSocialPlatform(e.target.value as SocialPlatform)}
-                      className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-mono text-[8px] text-slate-200"
-                    >
-                      <option value="reddit">Reddit</option>
-                      <option value="bluesky">Bluesky</option>
-                      <option value="mastodon">Mastodon</option>
-                    </select>
+                <div className="retro-panel space-y-2 p-4 [overflow-wrap:anywhere]">
+                  <h3 className="text-base font-semibold leading-6 text-ink">Schedule social</h3>
+                  <div className="grid gap-3 xl:grid-cols-2">
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-sm font-medium text-ink">Platform</span>
+                      <select
+                        value={socialPlatform}
+                        onChange={(e) => setSocialPlatform(e.target.value as SocialPlatform)}
+                        className="h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink"
+                      >
+                        <option value="reddit">Reddit</option>
+                        <option value="bluesky">Bluesky</option>
+                        <option value="mastodon">Mastodon</option>
+                      </select>
+                    </label>
                     {socialPlatform === 'reddit' && (
-                      <input
-                        value={redditSubreddit}
-                        onChange={(e) => setRedditSubreddit(e.target.value)}
-                        placeholder="subreddit"
-                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-mono text-[8px] text-slate-200"
-                      />
+                      <label className="block min-w-0 space-y-1">
+                        <span className="block text-sm font-medium text-ink">Subreddit</span>
+                        <input
+                          value={redditSubreddit}
+                          onChange={(e) => setRedditSubreddit(e.target.value)}
+                          placeholder="subreddit"
+                          className="min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink"
+                        />
+                      </label>
                     )}
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleScheduleSocial()}
                     disabled={campaignStatus === 'loading'}
-                    className="rounded bg-cyan-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg retro-btn disabled:opacity-50"
+                    className="rounded bg-cyan-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Schedule Post (HITL)
                   </button>
                 </div>
 
-                <div className="retro-panel p-3 space-y-2">
-                  <h4 className="pixel-text text-[8px] uppercase text-purple-400">Tulana feedback</h4>
-                  <textarea
-                    value={feedbackSummary}
-                    onChange={(e) => setFeedbackSummary(e.target.value)}
-                    rows={3}
-                    placeholder="Campaign outcome summary for Tulana buyer signals…"
-                    className="w-full rounded border border-slate-700 bg-slate-800/80 px-2 py-1.5 font-mono text-[9px] text-slate-200"
-                  />
+                <div className="retro-panel space-y-2 p-4 [overflow-wrap:anywhere]">
+                  <h3 className="text-base font-semibold leading-6 text-ink">Tulana feedback</h3>
+                  <label className="block min-w-0 space-y-1">
+                    <span className="block text-sm font-medium text-ink">
+                      Campaign outcome summary
+                    </span>
+                    <textarea
+                      value={feedbackSummary}
+                      onChange={(e) => setFeedbackSummary(e.target.value)}
+                      rows={3}
+                      placeholder="Describe the result for Tulana…"
+                      className="min-h-11 w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-base text-ink placeholder:text-ink-faint"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() => void handleFeedback()}
                     disabled={campaignStatus === 'loading'}
-                    className="rounded bg-purple-700 px-3 py-1.5 font-mono text-[8px] text-solid-fg retro-btn disabled:opacity-50"
+                    className="rounded bg-purple-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
                     Push to Tulana
                   </button>

@@ -12,9 +12,11 @@
 
 ## Executive summary
 
-Phase 2 **campaign engineering is shipped** (#179): Tulana import → campaign graph → HITL social → Phynd handoff → Tulana buyer-signal, plus the office-ui Campaign Dashboard. Staging proves the **API loop green** via `./scripts/verify-campaign-loop.sh --staging`.
+Phase 2 (#179) shipped campaign planning, social review and Tulana feedback.
+The staging result predates the [CRM handoff hold](INTEGRATION.md#crm-handoff-limits).
+Keep the campaign loop and its automated staging invocation off.
 
-**North-star progress is blocked on Phase 0**, not Phase 2 code. The remaining
+Phase 0 work continues independently of the campaign hold. The remaining
 work splits into four streams after the 2026-06-04 codebase ingestion:
 
 | Stream | Horizon | Blocks |
@@ -57,7 +59,7 @@ For tactical sequencing and day-by-day status, track [docs/REMEDIATION_EXECUTION
 |-------------|----------|
 | Campaign API + graph + materializer + UI | `routers/campaigns.py`, `graphs/campaign.py`, `schedule_materializer`, `components/campaigns/` |
 | Staging DB bootstrap | Migration 0014 fix, 0038 grants, `scripts/run-staging-migrations.sh` |
-| Staging verify gates | `verify-campaign-loop.sh`, `verify-dhanam-billing-path.sh`, `verify-doc-truth.sh` |
+| Staging verify gates | `verify-dhanam-billing-path.sh` and `verify-doc-truth.sh` remain separate. The campaign loop is on hold. |
 | Dhanam webhook handler (Selva side) | `billing.py` — signed POST **200** |
 | Load-test harness | `run-staging-load-full.sh`, `drain-staging-task-queue.sh`, Runs 1–4 in [LOAD_TEST_2026-Q2.md](./LOAD_TEST_2026-Q2.md) |
 | Run 4 calibration graph + scripts | `graphs/calibration.py`, `tests/load/calibration-dispatch.js`, `run-staging-load-calibration.sh` |
@@ -72,7 +74,7 @@ For tactical sequencing and day-by-day status, track [docs/REMEDIATION_EXECUTION
 |-------------|----------|
 | Staging namespace live | `selva-staging`, ArgoCD app, DNS/tunnel |
 | Dhanam staging fan-out (ephemeral) | `./scripts/reconcile-dhanam-selva-webhook.sh` — **must re-run when secret drifts** |
-| CI campaign loop secret | `STAGING_WORKER_API_TOKEN` in GitHub |
+| CI campaign loop | Held. Providing a worker token cannot establish a safe handoff. |
 
 ---
 
@@ -207,7 +209,7 @@ staging run. Historical Run 4 details:
 |------|--------|
 | 1 | Staging end-to-end: hot lead → dispatch → email draft → approve → Dhanam checkout link |
 | 2 | Staging checkout with test Stripe price → Dhanam webhook → Selva tier cache → dispatch budget change |
-| 3 | `./scripts/verify-phase0-gates.sh --staging` + campaign loop + Dhanam verify — all green |
+| 3 | The campaign gate remains unmet. Review the staging caller in `verify-phase0-gates.sh` before running the combined checks. Dhanam verification remains separate. |
 | 4 | ≥30 min soak on staging SHA |
 | 5 | `promote-to-prod.yml` — pointer update only |
 | 6 | `./scripts/verify-doc-truth.sh` on prod post-promote |
@@ -279,7 +281,7 @@ finishes it.
 ./scripts/verify-staging-load-run4b-preflight.sh --require-live # must OK after applying staging-load overlay
 ./scripts/verify-dr-drill-evidence.sh           # latest docs/dr-drills/*.md must be PASS
 ./scripts/verify-secret-rotation-schedule.sh    # Q3 rotation window/targets scheduled
-env -u AUTH_TOKEN ./scripts/verify-campaign-loop.sh --staging
+# Held pending a safe campaign handoff contract and independent verification.
 ./scripts/run-staging-load-calibration.sh          # Run 4b — thresholds pass
 # DR drill evidence row filled in docs/DISASTER_RECOVERY.md
 # Phase 0.8 evidence linked from COMMERCIAL_GA_REMEDIATION_PLAN_2026-06-04.md

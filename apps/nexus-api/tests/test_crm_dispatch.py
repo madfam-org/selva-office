@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexus_api.idempotency import get_idempotency_context
 from nexus_api.main import app
-from nexus_api.models import ComputeTokenLedger, SwarmTask, SwarmTaskOutbox
+from nexus_api.models import Agent, ComputeTokenLedger, SwarmTask, SwarmTaskOutbox
 
 DISPATCH = "/api/v1/swarms/dispatch"
 CONTACT = "reader@example.test"
@@ -57,6 +57,66 @@ async def test_missing_or_ambiguous_address_cannot_start_a_job(
         )
     assert result.status_code == 422
     assert "recipient" in result.json()["detail"].lower()
+    budget.assert_not_called()
+    queue.assert_not_called()
+    for table in (SwarmTask, ComputeTokenLedger, SwarmTaskOutbox):
+        assert (await db_session.execute(select(table))).first() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("org_id", "explicit", "skills", "expected"),
+    [
+        pytest.param("dev-org", False, [], 422, id="no-idle-fallback"),
+        pytest.param("dev-org", False, ["crm-outreach"], 422, id="no-skill-match"),
+        pytest.param("foreign-org", True, [], 422, id="other-tenant"),
+        pytest.param("dev-org", True, ["crm-outreach"], 409, id="explicit-tenant-agent"),
+    ],
+)
+async def test_crm_requires_an_explicit_tenant_agent(
+    client: httpx.AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    org_id: str,
+    explicit: bool,
+    skills: list[str],
+    expected: int,
+) -> None:
+    agent = Agent(
+        id=uuid.uuid4(),
+        name="Fixture",
+        role="crm",
+        status="idle",
+        skill_ids=["crm-outreach"],
+        org_id=org_id,
+    )
+    db_session.add(agent)
+    await db_session.commit()
+    body = {
+        "graph_type": "crm",
+        "description": "Synthetic email",
+        "required_skills": skills,
+        "payload": {"recipient": CONTACT},
+    }
+    if explicit or skills:
+        body["assigned_agent_ids"] = [str(agent.id)] if explicit else []
+
+    # Stop even the positive control before any budget or dispatch effects.
+    with (
+        patch(
+            "nexus_api.services.tier_limits.assert_subscription_allows_dispatch",
+            side_effect=HTTPException(409),
+        ) as subscription,
+        patch("nexus_api.routers.swarms.ComputeTokenManager") as budget,
+        patch("nexus_api.routers.swarms.get_redis_pool") as queue,
+    ):
+        result = await client.post(DISPATCH, headers=auth_headers, json=body)
+    assert result.status_code == expected
+    if expected == 422:
+        assert "agent" in result.json()["detail"].lower()
+        subscription.assert_not_called()
+    else:
+        subscription.assert_called_once()
     budget.assert_not_called()
     queue.assert_not_called()
     for table in (SwarmTask, ComputeTokenLedger, SwarmTaskOutbox):

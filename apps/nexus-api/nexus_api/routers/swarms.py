@@ -1062,6 +1062,10 @@ async def dispatch_task(
 
     # -- Skill-based agent matching (when no explicit agents provided) --------
     assigned_agent_ids = body.assigned_agent_ids
+    # Never infer the CRM agent from skills or tenant availability.
+    if body.graph_type == "crm" and not assigned_agent_ids:
+        raise HTTPException(status_code=422, detail="CRM requires an explicitly assigned agent.")
+
     if not assigned_agent_ids and body.required_skills:
         # Auto-select agents by skill overlap
         try:
