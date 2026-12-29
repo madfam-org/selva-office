@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
@@ -29,10 +30,8 @@ class TranscribeResponse(BaseModel):
 
 class VoiceDispatchRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
-    graph_type: str = Field(
-        default="coding",
-        pattern=r"^(sequential|parallel|coding|research|crm|custom|deployment|puppeteer|meeting)$",
-    )
+    # This route has no saved workflow ID and only exposes the voice subset.
+    graph_type: Literal["coding", "research", "crm", "deployment", "puppeteer", "meeting"]
 
 
 class VoiceDispatchResponse(BaseModel):

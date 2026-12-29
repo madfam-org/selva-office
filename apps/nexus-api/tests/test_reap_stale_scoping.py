@@ -39,7 +39,7 @@ from sqlalchemy import select
 
 from nexus_api.auth import get_current_user
 from nexus_api.main import app as _fastapi_app
-from nexus_api.models import SwarmTask, TaskHistory
+from nexus_api.models import SwarmTask, SwarmTaskOutbox, TaskHistory
 
 
 def _user_with_roles(
@@ -190,12 +190,12 @@ class TestReapStaleCrossTenant:
         auth_headers: dict[str, str],
         db_session,  # type: ignore[no-untyped-def]
     ) -> None:
-        """Seed stale tasks in 3 distinct orgs; one reap call must catch all 3.
+        """Reap supported work across tenants, including external research.
 
         SQLite has no RLS, so the SELECT is always cross-tenant in tests
         regardless of the fix. The thing we're validating here is the
-        **application-layer** behaviour: the endpoint does NOT add a
-        ``WHERE org_id = ...`` clause, so on Postgres+permissive-policy
+        **application-layer** behaviour: the endpoint does not restrict
+        the query to the caller, so on Postgres+permissive-policy
         and on Postgres+strict-policy-via-app_admin (Phase 1.5) it
         reaches all rows. The Postgres-specific ``admin_session()``
         usage assertion lives in ``TestReapStaleAdminSessionUsage`` below.
@@ -218,6 +218,24 @@ class TestReapStaleCrossTenant:
                 )
                 for org in ("org-A", "org-B", "org-C")
             ]
+            bridge = SwarmTask(
+                description="external research with arbitrary caller metadata",
+                graph_type="research",
+                status="queued",
+                org_id="a2a-external",
+                payload={"_selva_envelope": {"source": "api"}},
+                created_at=stale_age,
+            )
+            stale_tasks.append(bridge)
+            stale_tasks.append(
+                SwarmTask(
+                    description="retained internal project",
+                    graph_type="project",
+                    status="pending",
+                    org_id="org-C",
+                    created_at=stale_age,
+                )
+            )
             fresh_task = SwarmTask(
                 description="fresh task in org-D",
                 graph_type="research",
@@ -226,18 +244,56 @@ class TestReapStaleCrossTenant:
                 status="queued",
                 org_id="org-D",
             )
-            db_session.add_all([*stale_tasks, fresh_task])
+            held_tasks = [
+                SwarmTask(
+                    description="historical",
+                    graph_type=kind,
+                    status=state,
+                    org_id=org,
+                    created_at=datetime.now(UTC) - timedelta(hours=3),
+                )
+                for kind, state, org in (
+                    ("sequential", "pending", "org-A"),
+                    ("parallel", "queued", "org-B"),
+                    ("retired", "pending", "org-C"),
+                    ("", "queued", "org-D"),
+                    ("project", "pending", "a2a-external"),
+                    ("puppeteer", "queued", "a2a-external"),
+                    ("coding", "queued", "a2a-external"),
+                )
+            ]
+            held_tasks.append(
+                SwarmTask(
+                    description="ordinary request with a reserved source",
+                    graph_type="research",
+                    status="pending",
+                    org_id="org-A",
+                    payload={"_selva_envelope": {"source": "a2a"}},
+                    created_at=stale_age,
+                )
+            )
+            wrong_route = SwarmTask(
+                description="ordinary request in the bridge account",
+                graph_type="research",
+                status="queued",
+                org_id="a2a-external",
+                created_at=stale_age,
+            )
+            held_tasks.append(wrong_route)
+            original = [t.status for t in held_tasks]
+            db_session.add_all([*stale_tasks, fresh_task, *held_tasks])
+            await db_session.flush()
+            for task, source in ((wrong_route, "api"), (bridge, "a2a")):
+                db_session.add(
+                    SwarmTaskOutbox(task_id=task.id, org_id=task.org_id, payload={"source": source})
+                )
             await db_session.commit()
 
             resp = await client.post(
                 "/api/v1/swarms/tasks/reap-stale", headers=auth_headers
             )
             assert resp.status_code == 200
-            assert resp.json()["reaped"] == 3, (
-                f"Expected to reap 3 stale tasks across orgs A/B/C; "
-                f"got {resp.json()['reaped']}. Pre-fix behaviour "
-                f"would have reaped only the caller-org slice."
-            )
+            assert resp.json()["reaped"] == len(stale_tasks)
 
             for task in (*stale_tasks, fresh_task):
                 await db_session.refresh(task)
@@ -249,6 +305,11 @@ class TestReapStaleCrossTenant:
                 assert task.error_message and "stale" in task.error_message.lower()
                 assert task.kanban_status == "blocked", "the board card must show the failure"
             assert (fresh_task.status, fresh_task.kanban_status) == ("queued", "todo")
+            for task in held_tasks:
+                await db_session.refresh(task)
+                assert task.kanban_status == "todo"
+                assert task.completed_at is None and task.error_message is None
+            assert [t.status for t in held_tasks] == original
 
             history = (await db_session.execute(select(TaskHistory))).scalars().all()
             assert {(h.task_id, h.org_id, h.event_type) for h in history} == {

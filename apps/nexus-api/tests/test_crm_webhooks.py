@@ -332,10 +332,10 @@ class TestCRMAutoDispatch:
             assert msg["playbook_id"] == "pb-test-002"
             assert msg["payload"]["crm_data"]["contact_name"] == "Maria"
 
-    async def test_graph_type_mapping(
+    async def test_unsupported_graph_never_opens_dispatch_session(
         self, client: httpx.AsyncClient, signed_crm_event: SignEvent
     ) -> None:
-        """Different CRM events map to the correct graph types."""
+        """An enabled support playbook still needs a real worker graph."""
         mock_playbook = {
             "id": "pb-support-001",
             "name": "Support",
@@ -357,6 +357,7 @@ class TestCRMAutoDispatch:
                 "nexus_api.routers.playbooks._playbooks",
                 {"pb-support-001": mock_playbook},
             ),
+            patch("nexus_api.routers.crm_webhooks.tenant_session") as session,
             patch(
                 "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
@@ -367,5 +368,7 @@ class TestCRMAutoDispatch:
                 "/api/v1/gateway/phynd-crm",
                 **signed_crm_event(payload),
             )
-            assert resp.status_code == 200
-            assert resp.json()["graph_type"] == "support"
+            assert resp.status_code == 422
+            assert "graph_type" in resp.json()["detail"]
+            session.assert_not_called()
+            mock_redis_pool.execute_with_retry.assert_not_awaited()

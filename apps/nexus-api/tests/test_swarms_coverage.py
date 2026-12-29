@@ -44,7 +44,7 @@ from nexus_api.routers.swarms import (
 
 
 class TestDispatchRequestSchema:
-    def test_valid_graph_types_accepted(self) -> None:
+    def test_current_and_replay_only_graph_types_parse(self) -> None:
         for gt in (
             "sequential", "parallel", "coding", "research", "crm",
             "custom", "deployment", "puppeteer", "meeting", "billing",

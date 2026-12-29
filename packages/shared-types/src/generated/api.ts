@@ -792,6 +792,8 @@ export interface paths {
          * Update Task Status
          * @description Update a task's status.
          *
+         *     A tenant worker claims a parent or its admitted child once. Both
+         *     claims reuse the running transition and event.
          *     When the status transitions to ``completed`` or ``failed`` the
          *     ``completed_at`` timestamp is set automatically.
          */
@@ -904,7 +906,7 @@ export interface paths {
         put?: never;
         /**
          * Reap Stale Tasks
-         * @description Auto-fail queued/pending tasks older than 1 hour (cross-tenant ops).
+         * @description Auto-fail queued/pending tasks of supported kinds older than 1 hour (cross-tenant ops).
          *
          *     This is a platform health endpoint that operators or a cron job call
          *     to clean up stuck tasks across **all tenants**. The role gate is the
@@ -3943,7 +3945,7 @@ export interface paths {
          *     1. Verify HMAC signature (503 while PHYND_CRM_WEBHOOK_SECRET is unset)
          *     2. Map CRM event to internal event key
          *     3. Look up the matching playbook
-         *     4. If playbook found and enabled → dispatch SwarmTask with playbook_id
+         *     4. Dispatch an enabled match only when the event has a supported graph (else 422)
          *     5. If no playbook → acknowledge but don't dispatch
          */
         post: operations["phynd_crm_webhook_api_v1_gateway_phynd_crm_post"];
@@ -5260,6 +5262,24 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * ChildStart
+         * @description Only an admitted worker child may consume its slot once.
+         */
+        ChildStart: {
+            /**
+             * Action
+             * @constant
+             */
+            action: "start_once";
+            /**
+             * Graph Type
+             * @enum {string}
+             */
+            graph_type: "coding" | "research";
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
         /** Completeness */
         Completeness: {
             /**
@@ -5629,9 +5649,9 @@ export interface components {
             description: string;
             /**
              * Graph Type
-             * @default sequential
+             * @enum {string}
              */
-            graph_type: string;
+            graph_type: "coding" | "research" | "crm" | "deployment" | "puppeteer" | "meeting" | "billing" | "accounting" | "sales" | "intelligence" | "operations" | "campaign" | "calibration" | "custom";
             /** Assigned Agent Ids */
             assigned_agent_ids?: string[];
             /** Required Skills */
@@ -6778,6 +6798,22 @@ export interface components {
             /** Notified */
             notified: number;
         };
+        /**
+         * ParentStart
+         * @description Request the one allowed start of a parent that can dispatch children.
+         */
+        ParentStart: {
+            /**
+             * Action
+             * @constant
+             */
+            action: "start_once";
+            /**
+             * Graph Type
+             * @enum {string}
+             */
+            graph_type: "project" | "puppeteer";
+        };
         /** PlaybookCreate */
         PlaybookCreate: {
             /** Name */
@@ -7599,9 +7635,9 @@ export interface components {
             description: string;
             /**
              * Graph Type
-             * @default coding
+             * @enum {string}
              */
-            graph_type: string;
+            graph_type: "research";
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -8191,9 +8227,9 @@ export interface components {
             text: string;
             /**
              * Graph Type
-             * @default coding
+             * @enum {string}
              */
-            graph_type: string;
+            graph_type: "coding" | "research" | "crm" | "deployment" | "puppeteer" | "meeting";
         };
         /** VoiceDispatchResponse */
         VoiceDispatchResponse: {
@@ -9684,7 +9720,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TaskStatusUpdate"];
+                "application/json": components["schemas"]["TaskStatusUpdate"] | components["schemas"]["ParentStart"] | components["schemas"]["ChildStart"];
             };
         };
         responses: {

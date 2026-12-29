@@ -79,7 +79,7 @@ async def phynd_crm_webhook(request: Request):
     1. Verify HMAC signature (503 while PHYND_CRM_WEBHOOK_SECRET is unset)
     2. Map CRM event to internal event key
     3. Look up the matching playbook
-    4. If playbook found and enabled → dispatch SwarmTask with playbook_id
+    4. Dispatch an enabled match only when the event has a supported graph (else 422)
     5. If no playbook → acknowledge but don't dispatch
     """
     settings = get_settings()
@@ -127,16 +127,17 @@ async def phynd_crm_webhook(request: Request):
         )
         return {"status": "ok", "event": event_type, "no_playbook": True}
 
+    # A matching playbook alone cannot make a support graph executable.
+    graph_type = {
+        "crm:hot_lead": "crm",
+        "crm:lead_created": "crm",
+        "crm:opportunity_created": "crm",
+    }.get(internal_event)
+    if graph_type is None:
+        raise HTTPException(status_code=422, detail="No supported graph_type for this CRM event.")
+
     # Auto-dispatch a SwarmTask
     try:
-        graph_type_map = {
-            "crm:hot_lead": "crm",
-            "crm:lead_created": "crm",
-            "crm:support_ticket": "support",
-            "crm:opportunity_created": "crm",
-        }
-        graph_type = graph_type_map.get(internal_event, "research")
-
         # Build task description from CRM event data. PII-safe: reference
         # lead_id, not contact_name, so logs / ops dashboards stay clean.
         contact_email = data.get("contact_email", data.get("email", ""))

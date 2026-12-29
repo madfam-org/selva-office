@@ -9,10 +9,10 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +22,7 @@ from selva_permissions import Audience as PermissionAudience
 from selva_permissions import is_audience_enforcement_enabled, resolve_audience
 from selva_redis_pool import get_redis_pool
 from selva_skills import SkillAudience, get_skill_registry
+from selva_workflows.evidence import has_execution_evidence
 
 from ..auth import (
     delegatable_user_jwt,
@@ -46,6 +47,7 @@ from ..models import (
     Workflow,
 )
 from ..operational_metrics import record_deployment_status_update
+from ..services.task_outbox import A2A_GRAPHS, FIXED_DISPATCH_GRAPHS
 from ..tenant import TenantContext, get_tenant
 from ..ws import MessageRateLimiter
 
@@ -87,12 +89,24 @@ async def require_dispatch_rate_limit(
 # -- Request / Response schemas -----------------------------------------------
 
 
+_EXECUTION_GRAPHS = (*FIXED_DISPATCH_GRAPHS, "custom")
+
+
+def _dispatch_schema(schema: dict[str, Any]) -> None:
+    """Advertise new submissions, while keeping legacy bodies parseable for cache hits."""
+    graph = schema["properties"]["graph_type"]
+    graph["enum"] = list(_EXECUTION_GRAPHS)
+    schema["required"].append("graph_type")
+
+
 class DispatchRequest(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_dispatch_schema)
+
     title: str | None = Field(default=None, max_length=200)
     description: str = Field(..., min_length=1, max_length=2000)
     graph_type: str = Field(
-        default="sequential",
-        pattern=r"^(sequential|parallel|coding|research|crm|custom|deployment|puppeteer|meeting|billing|accounting|sales|intelligence|operations|campaign|calibration)$",
+        # Omitted and retired kinds can only replay a previously cached response.
+        default_factory=str,
     )
     assigned_agent_ids: list[str] = Field(default_factory=list)
     required_skills: list[str] = Field(default_factory=list)
@@ -126,6 +140,13 @@ class DispatchRequest(BaseModel):
         max_length=200,
         description="Optional desired-state hash for provisioning/deployment tasks.",
     )
+
+    @field_validator("graph_type")
+    @classmethod
+    def _parse_kind_for_submission_or_replay(cls, value: str) -> str:
+        if value not in (*_EXECUTION_GRAPHS, "sequential", "parallel"):
+            raise ValueError("Choose a supported graph_type for a new task.")
+        return value
 
 
 class ManifestDispatchRequest(BaseModel):
@@ -171,12 +192,36 @@ class SwarmTaskResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ParentStart(BaseModel):
+    """Request the one allowed start of a parent that can dispatch children."""
+
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["start_once"]
+    graph_type: Literal["project", "puppeteer"]
+
+
+class ChildStart(BaseModel):
+    """Only an admitted worker child may consume its slot once."""
+
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["start_once"]
+    graph_type: Literal["coding", "research"]
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
 class TaskStatusUpdate(BaseModel):
     status: str = Field(..., pattern=r"^(running|completed|failed|cancelled)$")
     result: dict[str, Any] | None = None
     started_at: str | None = None
     error_message: str | None = None
     deployment_evidence: dict[str, Any] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _standalone_start(cls, value: Any) -> Any:
+        if isinstance(value, dict) and value.get("action") == "start_once":
+            raise ValueError("A start claim cannot also update task status.")
+        return value
 
 
 class KanbanTaskUpdate(BaseModel):
@@ -947,6 +992,134 @@ def _verify_ecosystem_app_manifest(manifest: dict[str, Any]) -> ManifestVerifyRe
     )
 
 
+async def _check_worker_child(
+    db: AsyncSession, body: DispatchRequest, org: str, key: str | None
+) -> None:
+    """Serialize a coordinator's child slots, including on a Redis miss.
+
+    Hold the parent until dispatch commits. A cancellation that commits first
+    prevents both the publication and the ordinary dispatch debit.
+    """
+    parent_id = _parse_optional_uuid(body.parent_task_id, "parent_task_id")
+    if (
+        org in ("", "default", "platform", "a2a-external")
+        or parent_id is None
+        or body.graph_type not in ("coding", "research")
+        or body.idempotency_key is not None
+        or not key
+    ):
+        raise HTTPException(status_code=403, detail="No authorized child slot")
+    await _active_parent_slot(db, org, parent_id, key)
+    prior = await db.scalar(
+        select(SwarmTask.id)
+        .where(
+            SwarmTask.parent_task_id == parent_id,
+            SwarmTask.org_id == org,
+            SwarmTask.payload["_selva_envelope"]["idempotency_key"].as_string() == key,
+        )
+        .limit(1)
+    )
+    if prior is not None:
+        raise HTTPException(status_code=409, detail="Child slot already submitted")
+
+
+async def _active_parent_slot(db: AsyncSession, org: str, parent_id: uuid.UUID, key: str) -> None:
+    parent = await db.scalar(
+        select(SwarmTask)
+        .where(SwarmTask.id == parent_id, SwarmTask.org_id == org)
+        .with_for_update()
+    )
+    if (
+        parent is None
+        or parent.graph_type not in ("project", "puppeteer")
+        or parent.status != "running"
+        or parent.completed_at is not None
+        or parent.started_at is None
+    ):
+        raise HTTPException(status_code=409, detail="Parent is not running")
+    limit = 7 if parent.graph_type == "project" else 5
+    if key not in {f"selva-child:{parent_id}:{i}" for i in range(limit)}:
+        raise HTTPException(status_code=409, detail="Invalid child slot")
+
+
+def _worker_child_key(task: SwarmTask) -> str | None:
+    if not task.parent_task_id or not isinstance(task.payload, dict):
+        return None
+    envelope = task.payload.get("_selva_envelope")
+    key = envelope.get("idempotency_key") if isinstance(envelope, dict) else None
+    if isinstance(key, str) and key.startswith(f"selva-child:{task.parent_task_id}:"):
+        return key
+    return None
+
+
+async def _parent_completion_matches(
+    db: AsyncSession, parent: SwarmTask, result: dict[str, Any]
+) -> bool:
+    """The locked parent excludes concurrent dispatch. Match all admitted slots in order."""
+    summary = result.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return False
+    if result.get("error") or result.get("simulated") or result.get("llm_errors"):
+        return False
+
+    limit = 7 if parent.graph_type == "project" else 5
+    prefix = f"selva-child:{parent.id}:"
+    slot = SwarmTask.payload["_selva_envelope"]["idempotency_key"].as_string()
+    rows = list(
+        await db.scalars(
+            select(SwarmTask)
+            .where(
+                SwarmTask.org_id == parent.org_id,
+                SwarmTask.parent_task_id == parent.id,
+                slot.startswith(prefix),
+            )
+            .limit(limit + 1)
+        )
+    )
+
+    if not rows:
+        # A local Puppeteer run has no worker children. Never substitute a
+        # local summary for a partial or unverified remote run.
+        total = result.get("subtask_count")
+        successes = result.get("success_count")
+        return (
+            parent.graph_type == "puppeteer"
+            and "child_task_ids" not in result
+            and "completed_count" not in result
+            and type(total) is int
+            and type(successes) is int
+            and 0 < total <= limit
+            and total == successes
+        )
+
+    ids = result.get("child_task_ids")
+    count = result.get("completed_count")
+    if (
+        len(rows) > limit
+        or type(count) is not int
+        or count != len(rows)
+        or not isinstance(ids, list)
+        or len(ids) != count
+    ):
+        return False
+    by_key = {_worker_child_key(row): row for row in rows}
+    for i, child_id in enumerate(ids):
+        child = by_key.get(f"{prefix}{i}")
+        if (
+            child is None
+            or child_id != str(child.id)
+            or child.creator_id != "service:worker"
+            or child.status != "completed"
+            or child.started_at is None
+            or child.completed_at is None
+        ):
+            return False
+        evidence = child.payload.get("result")
+        if not isinstance(evidence, dict) or not has_execution_evidence(child.graph_type, evidence):
+            return False
+    return True
+
+
 # -- Endpoints ----------------------------------------------------------------
 
 
@@ -985,6 +1158,33 @@ async def dispatch_task(
     if getattr(idem, "is_replay", False) and cached_response is not None:
         return SwarmTaskResponse.model_validate(cached_response)
 
+    if body.graph_type not in _EXECUTION_GRAPHS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Choose an explicit, supported graph_type for a new task.",
+        )
+
+    # Only the dedicated inbound route may publish work for the shared bridge.
+    if body.source == "a2a" or tenant.org_id == "a2a-external":
+        raise HTTPException(
+            status_code=422,
+            detail="Use the dedicated A2A route for external tasks.",
+        )
+
+    worker_child = bool(body.parent_task_id and user.get("sub") == "service:worker")
+    header_idempotency_key = request.headers.get("Idempotency-Key")
+    if not isinstance(header_idempotency_key, str):
+        header_idempotency_key = None
+    if worker_child and (
+        "worker" not in (user.get("roles") or ()) or user.get("org_id") != tenant.org_id
+    ):
+        raise HTTPException(status_code=403, detail="A tenant worker is required")
+    if not worker_child and any(
+        key and key.startswith("selva-child:")
+        for key in (header_idempotency_key, body.idempotency_key)
+    ):
+        raise HTTPException(status_code=422, detail="Reserved child key.")
+
     settings = get_settings()
 
     # Extract request_id for cross-service correlation.
@@ -1012,7 +1212,11 @@ async def dispatch_task(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Workflow not found",
             )
+        from selva_workflows import WorkflowValidator
+
         workflow_yaml = wf.yaml_content
+        if not workflow_yaml or not WorkflowValidator().is_valid_yaml(workflow_yaml):
+            raise HTTPException(status_code=422, detail="The saved workflow is invalid.")
 
     # -- Audience gate --------------------------------------------------------
     # A tenant swarm (org_id != PLATFORM_ORG_ID) cannot dispatch a task
@@ -1191,6 +1395,8 @@ async def dispatch_task(
 
     assert_subscription_allows_dispatch(tenant_config)
 
+    if worker_child:
+        await _check_worker_child(db, body, tenant.org_id, header_idempotency_key)
     dispatch_cost = _DISPATCH_COMPUTE_TOKEN_COST
 
     # Check remaining budget before dispatching.
@@ -1215,9 +1421,6 @@ async def dispatch_task(
             ),
         )
 
-    header_idempotency_key = request.headers.get("Idempotency-Key")
-    if not isinstance(header_idempotency_key, str):
-        header_idempotency_key = None
     idempotency_key = body.idempotency_key or header_idempotency_key or str(uuid.uuid4())
     task_audience = caller_audience.value
     canonical_envelope: dict[str, Any] = {
@@ -1251,6 +1454,7 @@ async def dispatch_task(
         labels=body.labels,
         due_date=_parse_optional_datetime(body.due_date, "due_date"),
         parent_task_id=_parse_optional_uuid(body.parent_task_id, "parent_task_id"),
+        creator_id="service:worker" if worker_child else None,
         depends_on=_normalise_id_list(body.depends_on, "depends_on"),
         org_id=tenant.org_id,
         workflow_id=wf_uid_value,
@@ -2255,11 +2459,14 @@ async def get_deployment_evidence_record(
 @router.patch("/tasks/{task_id}", response_model=SwarmTaskResponse)
 async def update_task_status(
     task_id: str,
-    body: TaskStatusUpdate,
+    body: TaskStatusUpdate | ParentStart | ChildStart,
+    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> SwarmTaskResponse:
     """Update a task's status.
 
+    A tenant worker claims a parent or its admitted child once. Both
+    claims reuse the running transition and event.
     When the status transitions to ``completed`` or ``failed`` the
     ``completed_at`` timestamp is set automatically.
     """
@@ -2268,10 +2475,89 @@ async def update_task_status(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid UUID") from exc
 
-    result = await db.execute(select(SwarmTask).where(SwarmTask.id == uid))
+    # The worker must receive one committed start before it can submit a child.
+    # An older API rejects the action because it lacks the usual status field.
+    stmt = select(SwarmTask).where(SwarmTask.id == uid).with_for_update()
+    if isinstance(body, (ParentStart, ChildStart)):
+        if (
+            user.get("sub") != "service:worker"
+            or "worker" not in (user.get("roles") or ())
+            or not user.get("org_id")
+            or user["org_id"] in ("platform", "default", "a2a-external")
+        ):
+            raise HTTPException(status_code=403, detail="A tenant worker is required")
+        stmt = stmt.where(SwarmTask.org_id == user["org_id"])
+    result = await db.execute(stmt)
     task = result.scalar_one_or_none()
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    child_key = _worker_child_key(task)
+    coordinated = child_key is not None
+    claim = isinstance(body, (ParentStart, ChildStart))
+    if isinstance(body, (ParentStart, ChildStart)):
+        if (
+            task.graph_type != body.graph_type
+            or task.status != "queued"
+            or task.started_at is not None
+            or task.completed_at is not None
+        ):
+            raise HTTPException(status_code=409, detail="Task is not available to start")
+        if coordinated and isinstance(body, ParentStart):
+            raise HTTPException(status_code=409, detail="Unverified parent")
+        if isinstance(body, ChildStart):
+            if (
+                task.creator_id != "service:worker"
+                or not task.parent_task_id
+                or child_key != body.idempotency_key
+            ):
+                raise HTTPException(status_code=409, detail="Unverified child slot")
+            await _active_parent_slot(db, task.org_id, task.parent_task_id, body.idempotency_key)
+        body = TaskStatusUpdate(status="running", started_at=datetime.now(UTC).isoformat())
+    elif coordinated and (
+        body.status == "running"
+        or body.started_at is not None
+        or (
+            body.status == "completed"
+            and (
+                task.creator_id != "service:worker"
+                or task.status != "running"
+                or task.started_at is None
+            )
+        )
+    ):
+        raise HTTPException(status_code=409, detail="An admitted child start is required")
+
+    if task.status in ("failed", "completed", "cancelled") or task.completed_at is not None:
+        raise HTTPException(status_code=409, detail="Task is already terminal")
+    if not claim and body.status == "running" and (
+        task.status != "queued" or task.started_at is not None or task.graph_type == "project"
+    ):
+        raise HTTPException(status_code=409, detail="Task is not available to start")
+    is_parent = task.graph_type in ("project", "puppeteer")
+    if is_parent and body.status == "completed":
+        if task.status != "running" or task.started_at is None or not body.result:
+            raise HTTPException(status_code=409, detail="No completed parent run")
+        if (
+            user.get("sub") != "service:worker"
+            or "worker" not in (user.get("roles") or ())
+            or not task.org_id
+            or user.get("org_id") != task.org_id
+        ):
+            raise HTTPException(status_code=403, detail="A matching tenant worker is required")
+        if not await _parent_completion_matches(db, task, body.result):
+            raise HTTPException(status_code=409, detail="Unverified parent completion")
+    if (
+        coordinated
+        and body.status == "completed"
+        and (
+            user.get("sub") != "service:worker"
+            or "worker" not in (user.get("roles") or ())
+            or task.org_id != user.get("org_id")
+            or not body.result
+        )
+    ):
+        raise HTTPException(status_code=403, detail="Worker completion evidence required")
 
     # Capture old status for the audit event payload (lets OpsFeed render
     # "queued → running" arrows without a follow-up DB query).
@@ -2392,7 +2678,11 @@ async def update_task_status(
             },
         )
 
-    return _task_to_response(task)
+    response = _task_to_response(task)
+    # A worker may act on this response. Persist every transition before
+    # confirming it, including standalone starts and final parent outcomes.
+    await db.commit()
+    return response
 
 
 # Roles allowed to call the cross-tenant reap-stale endpoint. ``service``
@@ -2413,7 +2703,7 @@ def _is_cross_tenant_operator(user: dict[str, Any]) -> bool:
 async def reap_stale_tasks(
     user: dict = Depends(get_current_user),  # noqa: B008
 ) -> dict[str, int]:
-    """Auto-fail queued/pending tasks older than 1 hour (cross-tenant ops).
+    """Auto-fail queued/pending tasks of supported kinds older than 1 hour (cross-tenant ops).
 
     This is a platform health endpoint that operators or a cron job call
     to clean up stuck tasks across **all tenants**. The role gate is the
@@ -2452,11 +2742,37 @@ async def reap_stale_tasks(
         )
 
     cutoff = datetime.now(UTC) - timedelta(hours=1)
+    external = SwarmTask.org_id == "a2a-external"
+    source = SwarmTask.payload["_selva_envelope"]["source"].as_string()
+    slot = SwarmTask.payload["_selva_envelope"]["idempotency_key"].as_string()
+    # The bridge stores caller metadata verbatim. Its actual routing source
+    # lives on the published message, never in that metadata.
+    bridge_message = func.coalesce(SwarmTaskOutbox.payload["source"].as_string(), "") == "a2a"
+    mismatched = select(SwarmTaskOutbox.id).where(
+        SwarmTaskOutbox.task_id == SwarmTask.id,
+        SwarmTaskOutbox.org_id == SwarmTask.org_id,
+        bridge_message != external,
+    )
     async with admin_session() as db:
         result = await db.execute(
             select(SwarmTask)
             .where(SwarmTask.status.in_(["queued", "pending"]))
+            # Keep retired kinds and incompatible bridge routes untouched.
+            # Retained internal projects are still executable.
+            .where(
+                (external & SwarmTask.graph_type.in_(A2A_GRAPHS))
+                | (
+                    ~external
+                    & (func.coalesce(source, "") != "a2a")
+                    & ~func.coalesce(slot, "").startswith("selva-child:")
+                    & SwarmTask.graph_type.in_((*_EXECUTION_GRAPHS, "project"))
+                )
+            )
+            .where(~mismatched.exists())
             .where(SwarmTask.created_at < cutoff)
+            # A worker can claim a stale record between a plain SELECT and flush.
+            # Leave busy rows for a later sweep and lock the rest until commit.
+            .with_for_update(skip_locked=True)
         )
         stale_tasks = result.scalars().all()
 
