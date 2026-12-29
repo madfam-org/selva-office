@@ -7,6 +7,7 @@ import type {
   WireApprovalAction,
   WireApprovalRequest,
 } from '@selva/shared-types';
+import { crmEmailReview } from '@selva/ui';
 import { useLiveSocket } from '@/hooks/useLiveSocket';
 import { apiFetch, isDemo } from '@/lib/api';
 
@@ -59,7 +60,11 @@ const WS_BASE_URL = resolveWsBaseUrl();
 
 interface ApprovalsState {
   pendingApprovals: ApprovalRequest[];
-  approve: (requestId: string, feedback?: string) => Promise<boolean>;
+  approve: (
+    requestId: string,
+    feedback?: string,
+    reviewedEmail?: ApprovalRequest,
+  ) => Promise<boolean>;
   deny: (requestId: string, feedback?: string) => Promise<boolean>;
   connected: boolean;
 }
@@ -78,6 +83,49 @@ export function useApprovals(): ApprovalsState {
   const demo = isDemo();
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
 
+  async function loadCrmPreview(stub: ApprovalRequest) {
+    try {
+      const response = await apiFetch('/api/v1/approvals/' + encodeURIComponent(stub.id), {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const detail = (await response.json()) as WireApprovalRequest;
+      if (
+        isDemo() ||
+        detail.status !== 'pending' ||
+        detail.id !== stub.id ||
+        detail.agent_id !== stub.agentId ||
+        detail.action_category !== stub.actionCategory ||
+        detail.action_type !== stub.actionType
+      )
+        return;
+
+      const request = { ...stub, payload: detail.payload };
+      if (!crmEmailReview(request)?.complete) return;
+      // Match the object, not just its ID. A replacement or resolution wins.
+      setPendingApprovals((prev) =>
+        prev.includes(stub) ? prev.map((item) => (item === stub ? request : item)) : prev,
+      );
+    } catch {
+      // A failed private read leaves the redacted request deny-only.
+    }
+  }
+
+  // Only incoming events start reads. Never refetch on render or state changes.
+  function receiveApproval(wire: WireApprovalRequest) {
+    const request = approvalRequestFromWire(wire);
+    if (
+      !demo &&
+      wire.status === 'pending' &&
+      request.payload?.review_kind === 'crm_email' &&
+      request.payload.preview_required === true
+    ) {
+      void loadCrmPreview(request);
+    }
+    return request;
+  }
+
   const live = useLiveSocket('approvals', WS_BASE_URL, {
     enabled: !demo,
     onMessage: (data, send) => {
@@ -85,10 +133,14 @@ export function useApprovals(): ApprovalsState {
 
       switch (message.type) {
         case 'approval_request': {
-          const request = approvalRequestFromWire(message.payload as WireApprovalRequest);
+          const request = receiveApproval(message.payload as WireApprovalRequest);
           setPendingApprovals((prev) => {
-            // Avoid duplicates
-            if (prev.some((a) => a.id === request.id)) return prev;
+            const prior = prev.find((a) => a.id === request.id);
+            if (prior) {
+              // A replacement must invalidate any open review of the earlier draft.
+              if (!crmEmailReview(prior) && !crmEmailReview(request)) return prev;
+              return prev.map((item) => (item === prior ? request : item));
+            }
             return [...prev, request];
           });
           break;
@@ -105,7 +157,7 @@ export function useApprovals(): ApprovalsState {
 
         case 'approval_batch': {
           const wireBatch = message.payload as WireApprovalRequest[];
-          setPendingApprovals(wireBatch.map(approvalRequestFromWire));
+          setPendingApprovals(wireBatch.map(receiveApproval));
           break;
         }
 
@@ -120,10 +172,21 @@ export function useApprovals(): ApprovalsState {
   const connected = demo || live;
 
   const sendDecision = useCallback(
-    async (requestId: string, decision: 'approve' | 'deny', feedback?: string): Promise<boolean> => {
-      // Wire `ApprovalAction` request body — only `feedback` is accepted
-      // (the server derives identity + status from JWT + URL path).
+    async (
+      requestId: string,
+      decision: 'approve' | 'deny',
+      feedback?: string,
+      reviewedEmail?: ApprovalRequest,
+    ): Promise<boolean> => {
       const body: WireApprovalAction = {};
+      if (decision === 'approve') {
+        const pending = pendingApprovals.find((item) => item.id === requestId);
+        const email = pending && crmEmailReview(pending);
+        if (email || reviewedEmail) {
+          if (!email?.complete || pending !== reviewedEmail || feedback?.trim()) return false;
+          body.reviewed_crm_email = true;
+        }
+      }
       if (feedback !== undefined) {
         body.feedback = feedback;
       }
@@ -154,12 +217,16 @@ export function useApprovals(): ApprovalsState {
         return false;
       }
     },
-    [],
+    [pendingApprovals],
   );
 
   const approve = useCallback(
-    async (requestId: string, feedback?: string): Promise<boolean> => {
-      return sendDecision(requestId, 'approve', feedback);
+    async (
+      requestId: string,
+      feedback?: string,
+      reviewedEmail?: ApprovalRequest,
+    ): Promise<boolean> => {
+      return sendDecision(requestId, 'approve', feedback, reviewedEmail);
     },
     [sendDecision],
   );

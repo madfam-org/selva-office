@@ -58,7 +58,7 @@ import { SimplifiedView } from '@/components/SimplifiedView';
 import { OpsFeed } from '@/components/OpsFeed';
 import { MetricsDashboard } from '@/components/MetricsDashboard';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { ApprovalModal } from '@selva/ui';
+import { ApprovalModal, crmEmailReview } from '@selva/ui';
 import type { CoWebsiteEvent, PopupEvent } from '@/game/PhaserGame';
 import type { ApprovalRequest, AvatarConfig, CompanionType } from '@selva/shared-types';
 import { getSessionUser } from '@/lib/api';
@@ -381,9 +381,25 @@ export function OfficeExperience({ mode, voiceMode, onChangeVoiceMode }: OfficeE
     [pendingApprovals],
   );
 
+  useEffect(() => {
+    if (
+      activeApproval &&
+      crmEmailReview(activeApproval) &&
+      !pendingApprovals.includes(activeApproval)
+    ) {
+      setActiveApproval(null);
+    }
+  }, [activeApproval, pendingApprovals]);
+
   const handleApprove = useCallback(
-    async (requestId: string, feedback?: string): Promise<boolean> => {
-      const ok = await approve(requestId, feedback || undefined);
+    async (
+      requestId: string,
+      feedback?: string,
+      reviewedEmail?: ApprovalRequest,
+    ): Promise<boolean> => {
+      const ok = reviewedEmail
+        ? await approve(requestId, feedback || undefined, reviewedEmail)
+        : await approve(requestId, feedback || undefined);
       if (ok) setActiveApproval(null);
       return ok;
     },
