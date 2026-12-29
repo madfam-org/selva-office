@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 # Type aliases for the callback signatures
 SkillsProvider = Callable[[], list[AgentSkill]]
 TaskDispatcher = Callable[[TaskRequest], Awaitable[str]]
-TaskStatusGetter = Callable[[str], Awaitable[TaskResponse]]
+TaskStatusGetter = Callable[[str], Awaitable[TaskResponse | None]]
 
 
 def create_a2a_router(
@@ -53,7 +53,8 @@ def create_a2a_router(
         a task ID string.  Required for ``tasks/send`` and ``tasks/sendSubscribe``.
     get_task_status:
         Optional async callable that accepts a task ID and returns a
-        ``TaskResponse``.  Required for ``tasks/{task_id}``.
+        ``TaskResponse`` or ``None`` if the record is missing. Required for
+        ``tasks/{task_id}``. A subscription skips missing observations.
     task_dependencies:
         FastAPI dependencies (``Depends(...)``) applied to every ``tasks/*``
         route, typically one that authenticates the calling agent. The agent
@@ -95,7 +96,15 @@ def create_a2a_router(
         if not get_task_status:
             raise HTTPException(status_code=501, detail="Task status lookup not configured")
         try:
-            return await get_task_status(task_id)
+            observed = await get_task_status(task_id)
+            if observed is None:
+                # Preserve the existing GET error envelope for older readers.
+                return TaskResponse(
+                    task_id=task_id, status=TaskStatus.FAILED, error="Task not found"
+                )
+            if observed.task_id != task_id:
+                raise ValueError("Mismatched task observation")
+            return observed
         except Exception:
             logger.exception("A2A task status lookup failed for %s", task_id)
             raise HTTPException(status_code=502, detail="Internal status lookup error") from None
@@ -113,26 +122,28 @@ def create_a2a_router(
 
         async def event_stream() -> AsyncGenerator[str, None]:
             yield f"data: {json.dumps({'task_id': task_id, 'status': 'pending'})}\n\n"
-            for _ in range(60):
-                await asyncio.sleep(5)
-                if get_task_status:
-                    try:
-                        resp = await get_task_status(task_id)
-                        yield f"data: {resp.model_dump_json()}\n\n"
-                        if resp.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
-                            return
-                    except Exception:
-                        logger.debug("SSE poll error for task %s", task_id, exc_info=True)
-            # Timeout after 5 minutes of polling
-            timeout_payload = json.dumps(
-                {
-                    "task_id": task_id,
-                    "status": "failed",
-                    "error": "SSE poll timeout",
-                }
-            )
-            yield f"data: {timeout_payload}\n\n"
+            if get_task_status:
+                async for event in _status_events(task_id, get_task_status):
+                    yield event
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     return router
+
+
+async def _status_events(
+    task_id: str, get_task_status: TaskStatusGetter
+) -> AsyncGenerator[str, None]:
+    """Report observed states only. If the stream ends early, poll the same ID."""
+    for _ in range(60):
+        await asyncio.sleep(5)
+        try:
+            observed = await get_task_status(task_id)
+        except Exception:
+            logger.debug("SSE poll error for task %s", task_id, exc_info=True)
+            continue
+        if observed is None or observed.task_id != task_id:
+            continue
+        yield f"data: {observed.model_dump_json()}\n\n"
+        if observed.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
+            return
