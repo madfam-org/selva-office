@@ -25,6 +25,26 @@ class TestWorkflowValidator:
     def setup_method(self) -> None:
         self.validator = WorkflowValidator()
 
+    def test_dispatch_preflight(self) -> None:
+        valid = "name: sample\nnodes: [{id: step, type: passthrough}]"
+        assert self.validator.is_valid_yaml(valid)
+        assert not self.validator.is_valid_yaml(valid + "\nentry_node: other")
+        assert not self.validator.is_valid_yaml("nodes: []")
+        assert not self.validator.is_valid_yaml(":")
+
+    def test_reserved_node_ids_are_definition_errors(self) -> None:
+        for name in ("__start__", "__end__", "__interrupt__", "__snapshot_bumps__", "configurable"):
+            node = NodeDefinition(id=name, type=NodeType.PASSTHROUGH)
+            result = self.validator.validate(_make_workflow(nodes=[node]))
+            assert [(e.code, e.node_id) for e in result.errors] == [("RESERVED_NODE_ID", name)]
+            definition = f"name: demo\nnodes: [{{id: {name}, type: passthrough}}]"
+            assert not self.validator.is_valid_yaml(definition)
+
+    def test_reserved_names_only_apply_to_exact_node_ids(self) -> None:
+        for name in ("start", "end", "__interrupt__x", "__root__", "thread_id", "__pregel_tasks"):
+            node = NodeDefinition(id=name, type=NodeType.PASSTHROUGH, label="__interrupt__")
+            assert self.validator.validate(_make_workflow(nodes=[node])).is_valid
+
     def test_valid_single_node(self) -> None:
         wf = _make_workflow()
         result = self.validator.validate(wf)

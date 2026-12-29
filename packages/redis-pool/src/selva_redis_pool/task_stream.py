@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 from typing import Any
 
@@ -16,6 +17,7 @@ STREAM_KEY = "selva:task-stream"
 DLQ_KEY = "selva:task-dlq"
 GROUP_NAME = "selva-workers"
 MAX_RETRIES = 3
+_STREAM_ID = re.compile(r"[0-9]{1,20}-[0-9]{1,20}")
 
 
 def _default_consumer_name() -> str:
@@ -72,6 +74,39 @@ class TaskStreamConsumer:
             else:
                 raise
 
+    async def _decode_entry(
+        self, stream: str, message_id: str, fields: dict[str, Any] | None
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Preserve a reference before ACK. Decoded JSON stays with the worker."""
+        if fields is None:  # Deleted entry placeholder.
+            return None
+        try:
+            return message_id, json.loads(fields["data"])
+        except (KeyError, TypeError, ValueError, RecursionError):
+            pass
+
+        # A bare ID in the shared DLQ can identify only the canonical task stream.
+        if (
+            stream != STREAM_KEY
+            or self._stream_key != STREAM_KEY
+            or not isinstance(message_id, str)
+            or not _STREAM_ID.fullmatch(message_id)
+        ):
+            logger.warning("Ambiguous task stream reference. Leaving delivery pending")
+            return None
+        receipt = {"original_id": message_id, "error": "Malformed task stream data"}
+        try:
+            saved = await get_redis_pool().execute_with_retry(
+                "xadd", DLQ_KEY, {"data": json.dumps(receipt)}, max_retries=0
+            )
+            if not isinstance(saved, str) or not _STREAM_ID.fullmatch(saved):
+                logger.warning("Task quarantine unconfirmed. Leaving delivery pending")
+                return None
+            await self.ack(message_id)
+        except Exception:
+            logger.warning("Task quarantine or acknowledgement unconfirmed")
+        return None
+
     async def read(self, count: int = 1, block: int = 5000) -> list[tuple[str, dict[str, Any]]]:
         """Read pending messages from the stream.
 
@@ -90,14 +125,11 @@ class TaskStreamConsumer:
             return []
 
         messages: list[tuple[str, dict[str, Any]]] = []
-        for _stream_name, stream_messages in results:
+        for stream_name, stream_messages in results:
             for msg_id, fields in stream_messages:
-                try:
-                    task_data = json.loads(fields["data"])
-                    messages.append((msg_id, task_data))
-                except (KeyError, json.JSONDecodeError) as exc:
-                    logger.error("Bad message %s in stream: %s", msg_id, exc)
-                    await self.ack(msg_id)
+                entry = await self._decode_entry(stream_name, msg_id, fields)
+                if entry is not None:
+                    messages.append(entry)
         return messages
 
     async def ack(self, message_id: str) -> None:
@@ -127,13 +159,9 @@ class TaskStreamConsumer:
 
             messages: list[tuple[str, dict[str, Any]]] = []
             for msg_id, fields in result[1]:
-                if fields:
-                    try:
-                        task_data = json.loads(fields["data"])
-                        messages.append((msg_id, task_data))
-                    except (KeyError, json.JSONDecodeError):
-                        logger.error("Bad stalled message %s", msg_id)
-                        await self.ack(msg_id)
+                entry = await self._decode_entry(self._stream_key, msg_id, fields)
+                if entry is not None:
+                    messages.append(entry)
             if messages:
                 logger.info("Claimed %d stalled messages", len(messages))
             return messages
