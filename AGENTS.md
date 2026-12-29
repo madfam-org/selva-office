@@ -611,8 +611,8 @@ make dev-full    # Installs deps, starts Docker, migrates, seeds, boots all serv
 #   or OPENAI_API_KEY=sk-...
 # Then restart the worker: make worker
 
-# 4. (Optional) Enable git push
-# Set GITHUB_TOKEN in .env to a PAT with repo scope
+# Git publication stays off until an approved integration can verify a
+# dedicated worker for each target. A local login cannot enable it.
 ```
 
 ## Route Structure
@@ -789,10 +789,11 @@ make dev-full    # Installs deps, starts Docker, migrates, seeds, boots all serv
 - **LLM JSON Retry**: `implement()` retries LLM up to 2 times on `JSONDecodeError`,
   re-prompting with error context. Returns `status: "error"` on exhaustion (not
   placeholder). Conditional edge `implement → END` when `status == "error"`.
-- **Git Credential Isolation**: `BashTool.execute()` accepts `env` kwarg. Token passed
-  to `create_pr()` via subprocess env instead of `os.environ`.
-- **Worktree Cleanup**: `_cleanup_stale_worktrees()` runs on startup, removes
-  worktrees older than `WORKTREE_STALE_HOURS` (default 24).
+- **Git publication**. Require the approved integration to provide a
+  dedicated worker identity. Until it can, keep the checkout for review.
+- **Worktree retention**. At startup and periodically, count nonempty
+  worktrees older than `WORKTREE_STALE_HOURS` (default 24) for review.
+  Age alone never authorizes removal.
 - **Dispatch Rate Limiting**: Per-user sliding window via `MessageRateLimiter` on
   `POST /dispatch` (default 10 req/60s). Config: `DISPATCH_RATE_LIMIT`,
   `DISPATCH_RATE_WINDOW`.
@@ -804,23 +805,24 @@ make dev-full    # Installs deps, starts Docker, migrates, seeds, boots all serv
 - **Open routes**: every nexus-api route needs a sign-in dependency.
   `tests/test_open_routes.py` lists the exceptions with the reason, and checks
   that a webhook with no secret set refuses everyone.
-- **Stale Task Reaper**: `POST /api/v1/swarms/tasks/reap-stale` auto-fails
-  queued/pending tasks older than 1 hour.
+- **Stale task reaper**. `POST /api/v1/swarms/tasks/reap-stale` can fail
+  supported queued or pending tasks older than one hour. Skip retired
+  kinds and incompatible routes. Only research is eligible on the A2A bridge.
 - **Inference Retry + Fallback**: `ModelRouter.complete()` retries primary once (1s
   delay), then falls through to alternative providers.
 - **Approval Audit Trail**: `responded_by` column on `approval_requests` (migration
   0012). Populated from JWT `sub` claim.
-- **Git Identity**: `GitTool.configure_identity()` sets repo-local `user.name` /
-  `user.email` before every agent commit. Config: `GIT_AUTHOR_NAME` (default
-  `selva-bot`), `GIT_AUTHOR_EMAIL` (default `bot@selva.town`).
+- **Git identity**. Commit authorship belongs to one approved operation.
+  The worker passes the verified author and committer to the commit process.
+  It leaves local Git configuration and existing credentials unchanged.
 - **Worker-to-API Auth**: Centralized via `auth.py:get_worker_auth_headers()`.
   Reads `WORKER_API_TOKEN` env var (default `dev-bypass`). Used by
   `task_status.py`, `event_emitter.py`, `interrupt_handler.py`, and
   `__main__.py:_fetch_agent_skills()`. No hardcoded tokens in source.
 - **CSRF Exemptions**: `/api/v1/events`, `/api/v1/approvals`, `/api/v1/billing/`,
   `/api/v1/swarms/tasks/` added to CSRF exempt prefixes (worker-to-API calls).
-- **PR Creation Compat**: `GitTool.create_pr()` resolves `OWNER/REPO` from git
-  remote URL and uses `--repo` flag instead of `-C` (compat with older `gh` CLI).
+- **Pull requests**. Only the dedicated worker that acknowledged a push
+  can request a PR for that target. Check the PR outcome separately.
 - **Worktree Branch Naming**: `plan()` creates worktree with branch
   `selva/task-{id}` (was `task-{id}`) to match `push_gate()` expectations.
 
@@ -1722,39 +1724,35 @@ skill composes these four tools into a pre-submission gate.
 
 ## Architecture Notes
 
-- **Worker execution pipeline**: `process_task()` in `__main__.py` drives the
-  full task lifecycle: (1) set status to `"running"` via `task_status.py`, (2)
-  execute the LangGraph graph, (3) map graph status → API status
-  (`pushed`/`completed` → `"completed"`, `blocked`/`denied`/`error` → `"failed"`)
-  and PATCH to `nexus-api`, (4) publish agent status to Colyseus via Redis
-  pub/sub. Timeouts and exceptions also PATCH `"failed"` with error details.
-  All status updates are fire-and-forget (failures logged, never raised).
-- **Coding graph execution**: `plan()` creates a git worktree and sets
-  `branch_name: "selva/task-{id}"`. `implement()` calls the LLM requesting
-  JSON `{"files": [...]}`, parses the response, and writes files to the worktree
-  via `_write_files_to_worktree()` (with path traversal security checks). Falls
-  back to a placeholder file when no LLM is configured. `push_gate()` calls
-  `git_tool.commit()` + `git_tool.push()` before worktree cleanup on approval.
+- **Worker execution**. An explicit graph kind selects the task. Unsupported
+  deliveries are held with a minimal stream receipt. Read the original task
+  for history and keep it out of recovery. Parents that dispatch children
+  require a confirmed start and a matching result from every planned child.
+  A submission or a progress update cannot establish completion.
+- **Coding graph**. Reserve a separate `selva/task-{id}` checkout. Require
+  actual changes, passing tests for the current iteration, review and a
+  positive human decision before binding any publication. Missing providers
+  and unconfirmed operations fail the task. Keep the worktree for inspection.
+  Cleanup requires an acknowledged push, PR and a clean matching checkout.
 - **Permission engine wiring**: `check_permission()` in `base.py` evaluates an
   `ActionCategory` against the `PermissionEngine`. Called by `implement()`
   (`file_write`), CRM `send()` (`email_send`), and deployment `validate()`
   (`deploy`). Returns `DENY` → node returns `status: "blocked"`. The
   `push_gate` and `deploy_gate` use `interrupt()` for ASK-level gating.
   Skill-based overrides apply when `agent_skill_ids` are present.
-- **GitHub credential handling**: `GitTool.configure_credentials()` sets a
-  repo-local `credential.helper` echoing the token. `push()` accepts an
-  optional `token` kwarg and calls `configure_credentials()` automatically.
-  `push_gate()` reads `settings.github_token` and passes it through.
-- **PR creation after push**: `_create_pr_after_push()` in `coding.py` calls
-  `GitTool.create_pr()` (which invokes `gh pr create`) after a successful push.
-  Fire-and-forget — failures are logged, never raised.
+- **Git publication is disabled**. No installed integration attests a dedicated
+  worker for this task. `GitTool.prepare_publication()` requires an approved
+  worker and exact target before staging. The same verified worker must
+  confirm each subsequent step. Generic tools cannot authorize a worker
+  commit or push. Never fall back to a personal login or a raw token.
+  See [the worker procedure](docs/RUNBOOK.md#verify-work-before-reporting-completion).
 - **Deployment graph**: `apps/workers/selva_workers/graphs/deployment.py`
   implements `validate → deploy_gate (interrupt) → deploy → monitor → END`.
   Uses `DeployTool` and `DeployStatusTool` from `packages/tools`.
 - **Task queue**: Redis Streams (`selva:task-stream`) with consumer groups
   (`selva-workers`).
-  Dead letter queue at `selva:task-dlq` after 3 retries. Workers auto-claim
-  stalled messages on startup via XAUTOCLAIM.
+  The dead letter queue at `selva:task-dlq` holds both exhausted retries
+  and quarantine references. Keep quarantine references out of replay.
 - **Redis pool**: `packages/redis-pool/` provides a singleton `RedisPool` with circuit
   breaker and exponential backoff. All Python services use `get_redis_pool()` instead
   of one-off `aioredis.from_url()` calls. Colyseus uses `redis-client.ts`: one shared
@@ -1840,7 +1838,8 @@ skill composes these four tools into a pre-submission gate.
   Run with `make test-e2e` (requires `npx playwright install chromium`).
 - Worker graph nodes (`plan`, `implement`, `review`) use `call_llm()` from
   `selva_workers.inference` with a `ModelRouter` that auto-discovers providers
-  from env vars. Graphs fall back to static logic when no LLM is configured.
+  from environment variables. Only use deterministic fallbacks where the
+  graph defines one. Coding and research require concrete execution evidence.
 - The permission matrix is evaluated by `packages/permissions/src/engine.py` before
   every tool invocation in the worker.
 - **Colyseus tsconfig**: `apps/colyseus/tsconfig.json` MUST have

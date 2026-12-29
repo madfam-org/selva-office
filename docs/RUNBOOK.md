@@ -89,12 +89,12 @@ Tasks flow through the system as follows:
 
 1. User dispatches a task via the UI or the API
 2. nexus-api creates a `SwarmTask` row in PostgreSQL (status: `queued`) and publishes to `selva:task-stream` (Redis Streams)
-3. A worker reads from the consumer group, PATCHes the task to `running`, and executes the LangGraph agent graph
+3. A worker validates the delivery and selects an explicit graph. A parent that dispatches children must claim its start once. Inspect the quarantine reference for an unsupported delivery.
 4. For coding tasks: `plan()` creates a git worktree, `implement()` writes files (after permission check), `test()` runs pytest, `review()` self-reviews changes
 5. If a tool invocation requires approval, `interrupt()` pauses execution and creates an `ApprovalRequest`
 6. nexus-api broadcasts the approval request over WebSocket to connected clients
 7. The tactician approves or denies via the Phaser UI
-8. On approval: the worker commits and pushes to a feature branch (using `GITHUB_TOKEN` for credential auth), then creates a GitHub PR via `gh` CLI
+8. The coding worker checks for a dedicated Git identity after a positive human decision. Publication is currently disabled. Preserve the checkout and inspect the task before taking any recovery action.
 9. For deployment tasks: `validate()` checks permissions, `deploy_gate()` requests HITL approval, `deploy()` triggers Enclii, `monitor()` checks deploy status
 10. On completion: the worker PATCHes the task to `completed` or `failed` with result details
 11. On timeout or exception: the worker PATCHes the task to `failed` with error details
@@ -368,86 +368,164 @@ Workers use Redis Streams consumer groups. When a worker crashes:
 - On startup, workers run `XAUTOCLAIM` to reclaim stalled messages from dead consumers
 - No manual intervention is required for normal crash-recovery cycles
 
-### Tasks Saved While Redis Was Down
+### Before deploying explicit execution choices
 
-Nexus saves a task and its queue message (`swarm_task_outbox`) in one
-transaction, then publishes the message. If Redis refuses it, the task stays
-`pending`, the outbox row turns `retryable`, and every worker retries due rows
-about every 5 seconds, backing off up to a minute or so per row. No manual step
-is needed.
+Keep this change in review until the API, workers and every submitting client
+can move together. Inventory callers and count the affected pending and queued
+tasks by kind through approved read-only reporting. Confirm retention for the
+task stream and dead-letter queue (DLQ). Keep the proposed A2A v1 handler off
+until it handles new work and continuations separately.
 
-A `pending` task with **no** outbox row is never started. It is either a
-task-board card (`/task create`) or a task saved by an A2A call, an invoice
-request or a gateway wave before 2026-12-23, when those did not keep their
-message. By the owner's decision the old ones stay as they are: dispatch again
-any that still matter.
+1. Update callers to send an explicit `graph_type`. The ordinary dispatch
+   endpoint and SDK accept the fixed graphs in the generated `DispatchRequest`
+   schema. A `custom` task also needs a saved, valid workflow ID. Voice and
+   the office panel offer six choices. For incoming A2A tasks the supported
+   choice is explicit `research` only. The shared external account cannot
+   start parents or spend on their children. Keep intake disabled until
+   caller attribution, quotas and metering have been reviewed. Successful
+   and failed runs can both accrue usage. Peer descriptions need no change.
+   The ordinary dispatch endpoint reserves source `a2a` and the shared
+   bridge tenant for the dedicated route. New ordinary requests with either
+   return HTTP 422 before billing. An exact replay can read its saved result.
+2. Check the inputs to automated dispatch. CRM lead and opportunity events
+   use `crm` when a matching playbook is enabled. Approved waves accept
+   `pr_review_requested`, `ci_failure`, `escalation` and `sla_breach`.
+   Unknown events cannot select a default graph.
+3. Pause submissions and coordinate the change with the operator. Let active
+   work finish. Stop the previous consumers and outbox publishers before
+   starting the new ones. An older worker can still choose coding or silently
+   acknowledge an unsupported kind. During rollback keep intake paused and
+   keep unreviewed deliveries away from any older worker.
+4. In isolated staging check a supported submission, a rejected missing
+   kind and an unchanged historical lookup. Confirm that rejects create no
+   task, budget entry or outbox row. Verify a matching idempotent retry can
+   still read the original cached response. Keep `sequential`, `parallel`
+   and unknown historical kinds out of execution, recovery and stale cleanup.
+   Compare held rows and DLQ counts before reopening intake.
 
-### Manual Stale Message Recovery
+Board imports and `kanban create` create cards. They never request execution.
+A `pending` card without an outbox row has no delivery to recover. This also
+applies to messages missing from the period before durable outbox adoption.
+Keep the originals intact.
 
-If messages are stuck (e.g., all workers crashed simultaneously and none have restarted):
+### Verify work before reporting completion
+
+A tenant worker must first read a queued parent and claim its start once.
+The claim is a status update with `action` set to `start_once` and the exact
+parent kind. Use it only for an existing project or a coordinator configured
+to dispatch children. Keep remote coordination off unless the operator has
+already authorized it. A board card supplies no such authorization.
+
+The worker validates the plan before dispatch. A child requires an explicit
+`coding` or `research` kind, a unique slot and the normal admission and budget
+checks. It submits once, then reads the child through the tenant API. Check the
+parent link, task identity, kind, description, terminal time and result before
+continuing. Every planned child must be accounted for. A missed response,
+rejection, pending child or timeout stops the sequence. Earlier tasks can
+continue or incur usage. Inspect those records before any manual decision.
+Never resubmit to resolve an uncertain outcome.
+
+A child may be visible as pending before the outbox commits its queued status.
+The worker checks the same slot again briefly without writing. If it stays
+pending, the delivery stays unacknowledged. Reclaimed child deliveries only
+read existing state. Check the parent, child, queue and prior debits together
+before any intervention.
+
+The status API locks a task before changing it. A second start or a write
+after completion, failure or cancellation returns 409. A parent can finish
+successfully only when the same tenant's worker supplies the ordered IDs of
+its completed children and every admitted slot has evidence. A local
+Puppeteer run without worker children must supply a summary and matching
+success and subtask counts. The worker reads the committed parent outcome
+before announcing it. An unconfirmed transition produces no outcome event.
+Look for `Task status unconfirmed` in quarantine and reconcile it against
+the task record. A missing event alone does not imply that a write failed.
+
+Keep publication and deployment held for review. A future cutover must
+drain old consumers before enabling this API and matching workers. Older
+workers can continue after rejected writes. Review the existing backlog
+first. Work created before slot keys may be indistinguishable from ordinary
+standalone requests. Do not infer parentage from descriptions or backfill
+provenance.
+
+The API reserves `selva-child:` for tenant workers and records the worker
+creator on admission. A child must claim its queued row once against the
+still-running parent and exact slot. A recovered child delivery can only
+read the outcome. Check the terminal time and result after a single write,
+including a lost response. For an unconfirmed outcome, preserve only the
+stream reference in quarantine before acknowledgement. If a reclaim
+finds the child still running or quarantine cannot be confirmed, leave
+delivery pending. Reconcile legacy, cancelled,
+or in-flight work against the original task and history. A quarantine
+receipt never indicates successful work.
+
+For research, require attributable search results, synthesis and a nonempty
+report. Missing search configuration or a failed step yields an error.
+A prose report cannot stand in for a caller's structured domain response.
+For coding, require a passing pytest run for the current iteration,
+review and explicit human approval. Publication is disabled in this version.
+The worker has no approved integration that can confirm its own dedicated
+identity, host, repository and task branch. It stops before staging and keeps
+the worktree. A parent waiting for this child cannot report success.
+
+An integration must recheck the binding before each operation. Plain tokens,
+operator logins and repository configuration cannot authorize publication.
+Keep existing credentials untouched. If a result is uncertain, preserve
+the checkout and check the branch and PR independently. Do not retry the
+operation automatically. A push alone establishes neither PR creation nor
+deployment. Keep historical records unchanged.
+
+For a saved custom workflow the simple local path checks every step in one
+uninterrupted chain of literals, pass-through steps and single-pass counters.
+It verifies the final checkpoint. Treat branching, tools, UI steps and other
+workflow shapes separately. This check does not certify them or any optional
+learning provider.
+
+
+### Tasks saved while Redis was down
+
+Nexus saves the task and its outbox message together. On a publish failure
+the task can stay `pending` and its outbox row becomes `retryable`. Workers
+check due rows about every five seconds. They skip held rows while looking for
+eligible work. Compare outbox depth and stale counts with the inventory.
+A held row can remain visible in both gauges. Its presence alone does not
+justify a replay.
+
+Check that the task is unstarted, its state is pending or queued, its kind
+is supported, and the stream, task, organization and kind agree. A saved
+custom definition also has to pass validation. Leave mismatches for the
+owner. Preserve existing records, identifiers and statuses. Do not edit
+the payload, convert a kind to coding or enqueue a replacement.
+
+### Stalled deliveries and DLQ inspection
+
+Use the normal worker recovery path for stalled deliveries. Check the
+pending summary, consumers and DLQ depth first.
 
 ```bash
-# View stalled messages (idle > 60 seconds)
-redis-cli XPENDING selva:task-stream selva-workers - + 10
-
-# Manually claim stalled messages for a specific consumer
-# 60000 = minimum idle time in milliseconds (60s)
-redis-cli XAUTOCLAIM selva:task-stream selva-workers <consumer-name> 60000 0-0
-```
-
-Replace `<consumer-name>` with the name of a running worker consumer (typically the pod hostname).
-
-### Finding Active Consumers
-
-```bash
-# List all consumers in the group
+redis-cli XPENDING selva:task-stream selva-workers
 redis-cli XINFO CONSUMERS selva:task-stream selva-workers
+redis-cli XLEN selva:task-dlq
 ```
 
-This returns each consumer's name, pending count, and idle time. Consumers with very high idle times and pending messages are likely dead.
+The DLQ also contains receipts with only `original_id` and a fixed `error`.
+`Malformed task stream data` means the transport could not decode the entry.
+`Unroutable task envelope` means the worker could not select a graph,
+including an invalid stored definition. `Parent start unconfirmed` means a
+worker could not prove it owns the start. The parent may already be running.
+Inspect the parent, its children and their receipts. Keep these records out
+of automated replay. Deliveries require a confirmed dead-letter write before
+acknowledgement. If writing or acknowledging has
+an uncertain outcome, the original can stay pending and receipts can repeat.
+Correlate by source stream ID. A receipt does not prove durable replication
+or successful execution. Entries already lost to trimming may have no
+recoverable reference.
 
-### Dead Consumer Cleanup
-
-Remove a dead consumer that will not restart:
-
-```bash
-# First, claim its pending messages to another consumer
-redis-cli XAUTOCLAIM selva:task-stream selva-workers <alive-consumer> 0 0-0
-
-# Then delete the dead consumer
-redis-cli XGROUP DELCONSUMER selva:task-stream selva-workers <dead-consumer>
-```
-
-### DLQ Inspection
-
-Messages that fail repeatedly are moved to the dead letter queue:
-
-```bash
-# View DLQ entries
-redis-cli XRANGE selva:task-dlq - + COUNT 10
-
-# View a specific DLQ entry's fields
-redis-cli XRANGE selva:task-dlq <message-id> <message-id>
-```
-
-To reprocess a DLQ entry, extract the task payload and re-dispatch via the API:
-
-```bash
-curl -X POST http://nexus-api:4300/api/v1/swarms/dispatch \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"description": "...", "graph_type": "default"}'
-```
-
-To clear the DLQ after investigation:
-
-```bash
-# Remove specific entries
-redis-cli XDEL selva:task-dlq <message-id>
-
-# Trim the entire DLQ (use with caution)
-redis-cli XTRIM selva:task-dlq MAXLEN 0
-```
+Use the restricted incident process for record review. Older DLQ entries
+can contain complete task payloads. Keep those and organization details
+out of tickets and logs. Preserve both streams, pending entries and
+consumers. Avoid manual claims, replay, deletion or blanket trimming.
+Escalate unresolved records to the owner with counts and fixed reasons.
 
 ---
 
@@ -496,18 +574,11 @@ kubectl wait --for=condition=ready pod -l app=redis -n selva --timeout=60s
 # 4. Verify connectivity
 redis-cli -h <redis-host> PING
 
-# 5. Re-enqueue pending tasks from PostgreSQL
-# Tasks with status 'queued' or 'in_progress' at the time of Redis failure
-# need re-dispatch. Use the nexus-api endpoint or direct SQL:
-psql "$DATABASE_URL" -c "
-  SELECT id, description, graph_type
-  FROM swarm_tasks
-  WHERE status IN ('queued', 'in_progress')
-  ORDER BY created_at;
-"
+# 5. Check for held deliveries before reconnecting the current workers.
+redis-cli XPENDING selva:task-stream selva-workers
+redis-cli XLEN selva:task-dlq
 
-# 6. Restart workers to reconnect
-kubectl rollout restart deployment/workers -n selva
+# 6. Follow Worker Crash Recovery. Preserve pending and historical tasks.
 ```
 
 ---
@@ -742,7 +813,7 @@ least 1 colyseus pod remains available during rolling updates.
 **Alert**: Worker health shows `current_task` with no change for > 10 minutes
 
 1. Check LLM provider health (the provider URL is in worker environment variables).
-2. Inspect the DLQ for repeated failures: `redis-cli XRANGE selva:task-dlq - + COUNT 5`
+2. Check DLQ depth and follow [DLQ inspection](#stalled-deliveries-and-dlq-inspection).
 3. Check worker logs: `kubectl logs deploy/workers -n selva --tail=200`
 4. If the worker is truly stuck, restart it:
    `kubectl rollout restart deployment/workers -n selva`
@@ -937,21 +1008,32 @@ Workers drain active tasks on shutdown. When receiving SIGTERM or SIGINT:
 Unacknowledged messages from a killed worker (SIGKILL) are reclaimed by other
 workers via `XAUTOCLAIM` on their next startup.
 
-### Worktree Cleanup on Startup
+### Retained coding work
 
-Workers automatically clean up stale worktrees (older than `WORKTREE_STALE_HOURS`,
-default 24h) from `REPO_BASE_PATH` on startup. This prevents disk exhaustion from
-accumulated worktrees after crashes.
+A worker reports aged worktrees at startup and on its existing interval.
+`WORKTREE_STALE_HOURS` controls reporting. Inspect sibling `_worktrees`
+directories as well. A quiet report cannot establish that all work is gone.
 
-```bash
-# Manual cleanup
-make worktree-cleanup STALE_HOURS=12
-```
+A coding job reserves its own task directory. A duplicate reservation stops
+the new attempt. Author and committer details apply to a single commit.
+The worker attempts removal only for a clean checkout with an acknowledged
+push, successful PR step and synchronized branch. A reservation can remain
+after removal to prevent accidental reuse.
+
+Preserve ignored files, pending approvals, uncertain pushes and local commits.
+Verify disk capacity, task history, branch ownership and remote state before
+retiring a checkout. The separate operator cleanup target can erase work
+based solely on its age. Keep it out of automatic recovery and collision
+handling.
 
 ### Stale Task Reaping
 
-Workers periodically call `POST /api/v1/swarms/tasks/reap-stale` to auto-fail
-tasks stuck in `queued` or `pending` status for more than 1 hour.
+The operator endpoint `POST /api/v1/swarms/tasks/reap-stale` marks supported
+queued or pending tasks older than one hour as failed across tenants.
+It skips retired and unknown kinds, incompatible bridge messages and
+external tasks that are not research. Internal project records remain
+eligible. Inspect any held outbox rows before considering this operation.
+Never use it to clear a backlog.
 
 ### DLQ Monitoring
 
@@ -961,9 +1043,10 @@ Check the DLQ depth via the health endpoint:
 curl -sf http://nexus-api:4300/api/v1/health/dlq-stats | jq .
 ```
 
-A non-zero `depth` indicates tasks that failed after 3 retries. Investigate the
-`recent` entries to determine root cause before re-dispatching. They hold task
-payloads, so they are returned only with the worker token:
+Depth includes both quarantine receipts and tasks that exhausted retries.
+The `recent` entries may contain full task payloads. Follow the restricted
+incident process and [DLQ inspection](#stalled-deliveries-and-dlq-inspection).
+Only authorized operators using the existing worker token may read them.
 
 ```bash
 curl -sf -H "Authorization: Bearer $WORKER_API_TOKEN" \
@@ -988,7 +1071,7 @@ Key environment variables referenced in this runbook. Secrets are stored in the
 | `HEARTBEAT_CRON` | gateway | Cron schedule for heartbeat ticks (default: `*/30 * * * *`) |
 | `SECRET_KEY` | nexus-api, workers | Application secret for token signing |
 | `JANUA_ISSUER_URL` | nexus-api, office-ui | Janua authentication issuer URL |
-| `GITHUB_TOKEN` | workers | PAT for git push credential helper and PR creation via `gh` CLI |
+| `GITHUB_TOKEN` | legacy worker setting | Ignored for coding task publication. Leave unset for this path. |
 | `ENCLII_API_URL` | workers | Base URL of the Enclii deployment API |
 | `ENCLII_DEPLOY_TOKEN` | workers | Bearer token for authenticating with Enclii deploy API |
 | `PORKBUN_API_KEY` | workers | Porkbun registrar API key used by Selva DNS tools for domain inventory and nameserver operations |
