@@ -165,27 +165,38 @@ def test_plan_node_fallback_without_llm():
 
 @patch("selva_workers.inference.get_model_router")
 @patch("selva_workers.inference.call_llm", new_callable=AsyncMock)
-def test_implement_node_with_mocked_llm(mock_call_llm, mock_get_router):
-    """implement() calls LLM and records a change with summary."""
-    mock_call_llm.return_value = "def fix_login():\n    pass"
-    mock_get_router.return_value = MagicMock()
-
-    # First produce a plan so implement can reference plan steps.
+def test_implement_node_with_mocked_llm(mock_call_llm, mock_get_router, tmp_path):
+    """Only record the change after writing the model output to an isolated directory."""
     import json
 
+    from selva_permissions.types import PermissionLevel
     from selva_workers.graphs.coding import implement, plan
 
+    mock_get_router.return_value = MagicMock()
     mock_call_llm.return_value = json.dumps({"description": "Fix login", "steps": ["Fix auth"]})
-    state = plan(_make_coding_state())
+    content = "def fix_login():\n    pass"
+    with (
+        patch("selva_workers.config.get_settings"),
+        patch("selva_workers.event_emitter.emit_event", new_callable=AsyncMock),
+        patch("selva_workers.prompts.build_experience_context", new=AsyncMock(return_value="")),
+        patch("selva_workers.graphs.coding.check_permission") as permission,
+        patch("selva_workers.graphs.coding._bash_tool", create=True),
+    ):
+        permission.return_value.level = PermissionLevel.ALLOW
+        state = plan({**_make_coding_state(), "worktree_path": str(tmp_path)})
+        mock_call_llm.assert_awaited_once()
+        mock_call_llm.reset_mock()
+        mock_call_llm.return_value = json.dumps(
+            {"files": [{"path": "auth.py", "content": content}]}
+        )
+        state = implement(state)
 
-    mock_call_llm.return_value = json.dumps(
-        {"files": [{"path": "auth.py", "content": "def fix_login():\n    pass"}]}
-    )
-    state = implement(state)
-
+    mock_call_llm.assert_awaited_once()
     assert state["status"] == "implementing"
     assert state["iteration"] == 1
     assert len(state["code_changes"]) == 1
+    assert state["code_changes"][0]["files_modified"] == ["auth.py"]
+    assert (tmp_path / "auth.py").read_bytes() == content.encode()
 
 
 @patch("selva_workers.inference.get_model_router")

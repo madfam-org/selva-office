@@ -2,9 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from selva_workers.tools.bash_tool import BashTool
+
+
+@pytest.fixture(autouse=True)
+def spawn(monkeypatch: pytest.MonkeyPatch):
+    """Observe process arguments without starting a child or creating a tool home."""
+    process = MagicMock(returncode=0)
+    process.communicate = AsyncMock(return_value=(b"fixture output\n", b""))
+    execute = AsyncMock(return_value=process)
+    shell = AsyncMock(side_effect=AssertionError("Unexpected shell execution"))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", execute)
+    monkeypatch.setattr(asyncio, "create_subprocess_shell", shell)
+    monkeypatch.setattr("selva_tools.subprocess_env.tool_home", lambda: "/fixture/home")
+    yield execute
+    shell.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -17,31 +35,40 @@ async def test_blocks_cd_dotdot():
 
 
 @pytest.mark.asyncio
-async def test_allows_cd_subdir(tmp_path):
-    """BashTool allows cd to subdirectory."""
-    sub = tmp_path / "subdir"
-    sub.mkdir()
-    tool = BashTool(allowed_cwd=str(tmp_path))
-    result = await tool.execute(f"cd {sub} && pwd")
+async def test_configured_subdirectory_is_the_child_cwd(spawn: AsyncMock) -> None:
+    subdir = "/fixture/sub directory"
+    result = await BashTool(allowed_cwd=subdir).execute('fixture-tool "two words"')
+
     assert result.success
+    spawn.assert_awaited_once()
+    assert spawn.await_args.args == ("fixture-tool", "two words")
+    assert spawn.await_args.kwargs["cwd"] == subdir
+    spawn.return_value.communicate.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
-async def test_no_block_cd_dotdot_without_cwd():
-    """BashTool does not block cd .. when no allowed_cwd is set."""
-    tool = BashTool()
-    result = await tool.execute("cd /tmp && cd .. && echo ok")
-    # Without allowed_cwd, this should execute (no sandbox)
-    assert result.success
-    assert "ok" in result.stdout
+@pytest.mark.parametrize("cwd", [None, "/fixture/sub directory"])
+async def test_command_chaining_is_refused_before_spawn(spawn: AsyncMock, cwd: str | None) -> None:
+    result = await BashTool(allowed_cwd=cwd).execute("fixture-tool && fixture-tool")
+
+    assert result.return_code == 126
+    assert "unsupported shell metacharacter" in result.stderr
+    spawn.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_env_param_does_not_leak():
-    """Environment variables passed via env= do not persist."""
-    import os
-
+async def test_env_param_does_not_leak(spawn: AsyncMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Arguments stay literal. Explicit child values last for one invocation."""
+    name = "SELVA_FIXTURE_VALUE"
+    monkeypatch.setenv(name, "parent")
     tool = BashTool()
-    result = await tool.execute("echo $SECRET_VAR", env={"SECRET_VAR": "s3cret"})
-    assert "s3cret" in result.stdout
-    assert os.environ.get("SECRET_VAR") is None
+    command = "fixture-tool $SELVA_FIXTURE_VALUE"
+    first = await tool.execute(command, env={name: "child"})
+    second = await tool.execute(command)
+
+    assert first.success and second.success
+    given, omitted = spawn.await_args_list
+    assert given.args == omitted.args == ("fixture-tool", "$SELVA_FIXTURE_VALUE")
+    assert given.kwargs["env"][name] == "child"
+    assert name not in omitted.kwargs["env"]
+    assert os.environ[name] == "parent"

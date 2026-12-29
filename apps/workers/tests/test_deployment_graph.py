@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 
 class TestDeploymentGraphStructure:
@@ -171,18 +171,29 @@ class TestDeployNode:
 class TestMonitorNode:
     """monitor() calls DeployStatusTool."""
 
-    def test_skips_if_no_deploy_id(self) -> None:
+    def test_missing_deploy_id_cannot_confirm_completion(self) -> None:
         from selva_workers.graphs.deployment import monitor
 
-        result = monitor(
-            {
-                "messages": [],
-                "deploy_id": "",
-                "status": "completed",
-            }
-        )
+        with (
+            patch("selva_workers.config.get_settings"),
+            patch("selva_workers.event_emitter.emit_event", new_callable=AsyncMock),
+            patch("selva_tools.builtins.deploy.DeployStatusTool") as status_tool,
+        ):
+            result = monitor(
+                {
+                    "messages": [],
+                    "deploy_id": "",
+                    "status": "completed",
+                    "deployment_evidence": {"preflight": {"status": "passed"}},
+                }
+            )
 
-        assert result["status"] == "completed"
+        status_tool.assert_not_called()
+        assert result["status"] == "error"
+        assert result["deployment_evidence"] == {
+            "preflight": {"status": "passed"},
+            "status_check": {"status": "failed", "reason": "deploy_id missing"},
+        }
 
     def test_skips_if_error_status(self) -> None:
         from selva_workers.graphs.deployment import monitor
