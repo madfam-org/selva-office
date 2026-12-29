@@ -45,13 +45,16 @@ class TestRequestApproval:
         monkeypatch.setenv("AUTO_APPROVE", "true")
 
         # Patch settings to avoid DB dependency in unit test
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import AsyncMock, MagicMock, patch
 
         mock_settings = MagicMock()
         mock_settings.auto_approve_dangerous = False
         mock_settings.command_approval_timeout_seconds = 5
 
-        with patch("selva_tools.approval.get_settings", return_value=mock_settings):
+        with (
+            patch("nexus_api.config.get_settings", return_value=mock_settings),
+            patch("selva_tools.approval._persist_and_broadcast", new_callable=AsyncMock) as publish,
+        ):
             from selva_tools.approval import request_approval
 
             result = await request_approval(
@@ -59,6 +62,7 @@ class TestRequestApproval:
                 run_id="test-run-001",
                 reason="recursive delete",
             )
+        publish.assert_not_awaited()
         assert result.approved is True
         assert result.resolved_by == "AUTO_APPROVE"
 
@@ -73,8 +77,10 @@ class TestRequestApproval:
         mock_settings.auto_approve_dangerous = False
         mock_settings.command_approval_timeout_seconds = 1  # Very short for test
 
-        with patch("selva_tools.approval.get_settings", return_value=mock_settings):
-            with patch("selva_tools.approval._persist_and_broadcast", new_callable=AsyncMock):
+        with patch("nexus_api.config.get_settings", return_value=mock_settings):
+            with patch(
+                "selva_tools.approval._persist_and_broadcast", new_callable=AsyncMock
+            ) as publish:
                 from selva_tools.approval import ApprovalStatus, request_approval
 
                 result = await request_approval(
@@ -83,5 +89,9 @@ class TestRequestApproval:
                     reason="recursive delete",
                     timeout_s=1,
                 )
+        publish.assert_awaited_once_with(
+            result.request_id, "test-run-002", result.command, result.reason
+        )
+        assert result.elapsed_s == 1
         assert result.status == ApprovalStatus.EXPIRED
         assert result.approved is False

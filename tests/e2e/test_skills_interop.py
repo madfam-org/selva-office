@@ -1,11 +1,4 @@
-"""
-Tests for Gap 5: agentskills.io Registry Compatibility.
-
-Verifies:
-- LLM-compiled skills include SKILL_SCHEMA_VERSION = "agentskills/v1"
-- Registry warns on legacy skills missing the schema field
-- Skills with correct v1 schema load without warnings
-"""
+"""Check Markdown discovery separately from the QA compiler's Python artifacts."""
 
 from __future__ import annotations
 
@@ -15,24 +8,12 @@ from pathlib import Path
 
 import pytest
 
-V1_SKILL = textwrap.dedent("""\
-    SKILL_SCHEMA_VERSION = "agentskills/v1"
-    SKILL_VERSION = "1.0.0"
-    SKILL_AUTHOR = "selva-qa-oracle"
-    SKILL_TAGS = ["web", "scraping"]
-    SKILL_DESCRIPTION = "Scrapes product data from a public catalogue API."
-    SKILL_METADATA = {"run_id": "run-v1-001", "last_validated": "2026-04-13T00:00:00+00:00"}
-
-    def SKILL_ENTRYPOINT(*args, **kwargs):
-        return {"product_count": 42}
-""")
-
-LEGACY_SKILL = textwrap.dedent("""\
-    SKILL_DESCRIPTION = "Old skill without schema version."
-    SKILL_METADATA = {"run_id": "legacy-run"}
-
-    def SKILL_ENTRYPOINT(*args, **kwargs):
-        return "legacy result"
+SKILL_MD = textwrap.dedent("""\
+    ---
+    name: catalogue
+    description: Describe items in a sample catalogue.
+    ---
+    Example instructions.
 """)
 
 
@@ -41,44 +22,52 @@ def skills_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
-class TestRegistryV1Compliance:
-    def test_v1_skill_loads_cleanly(self, skills_dir, caplog):
-        (skills_dir / "v1_skill.py").write_text(V1_SKILL)
-
+class TestRegistryDiscovery:
+    def test_list_skills_returns_descriptions(self, skills_dir, caplog):
         from selva_skills.registry import SkillRegistry
 
-        reg = SkillRegistry(skills_dir=str(skills_dir))
-
+        package = skills_dir / "catalogue"
+        package.mkdir()
+        (package / "SKILL.md").write_text(SKILL_MD)
         with caplog.at_level(logging.WARNING, logger="selva_skills.registry"):
-            reg.load_skills()
+            registry = SkillRegistry(skills_dir=skills_dir)
 
-        assert "v1_skill" in reg.skills
-        assert "missing SKILL_SCHEMA_VERSION" not in caplog.text
+        [skill] = registry.list_skills()
+        assert skill.name == "catalogue"
+        assert skill.description == "Describe items in a sample catalogue."
+        assert registry.get_metadata("catalogue") == skill
+        assert "Failed to parse" not in caplog.text
 
-    def test_legacy_skill_warns(self, skills_dir, caplog):
-        (skills_dir / "legacy_skill.py").write_text(LEGACY_SKILL)
-
+    @pytest.mark.parametrize("schema", ["", 'SKILL_SCHEMA_VERSION = "agentskills/v1"\n'])
+    def test_python_artifacts_are_not_registry_entries(self, skills_dir, schema):
         from selva_skills.registry import SkillRegistry
 
-        reg = SkillRegistry(skills_dir=str(skills_dir))
+        artifact = skills_dir / "catalogue.py"
+        text = schema + 'SKILL_DESCRIPTION = "Python artifact"\n'
+        artifact.write_text(text)
+        registry = SkillRegistry(skills_dir=skills_dir)
+        assert registry.list_skills() == []
+        assert registry.get_metadata("catalogue") is None
 
+        package = skills_dir / "catalogue"
+        package.mkdir()
+        (package / "SKILL.md").write_text(SKILL_MD)
+        registry.refresh()
+        [skill] = registry.list_skills()
+        assert skill.description == "Describe items in a sample catalogue."
+        assert artifact.read_text() == text
+
+    def test_mismatched_markdown_name_warns_and_is_excluded(self, skills_dir, caplog):
+        from selva_skills.registry import SkillRegistry
+
+        package = skills_dir / "different-name"
+        package.mkdir()
+        (package / "SKILL.md").write_text(SKILL_MD)
         with caplog.at_level(logging.WARNING, logger="selva_skills.registry"):
-            reg.load_skills()
-
-        assert "legacy_skill" in reg.skills
-        assert "missing SKILL_SCHEMA_VERSION" in caplog.text
-
-    def test_list_skills_returns_descriptions(self, skills_dir):
-        (skills_dir / "v1_skill.py").write_text(V1_SKILL)
-
-        from selva_skills.registry import SkillRegistry
-
-        reg = SkillRegistry(skills_dir=str(skills_dir))
-        reg.load_skills()
-
-        listing = reg.list_skills()
-        assert "v1_skill" in listing
-        assert "catalogue" in listing["v1_skill"].lower()
+            registry = SkillRegistry(skills_dir=skills_dir)
+        assert registry.list_skills() == []
+        assert "Failed to parse" in caplog.text
+        assert "SKILL.md" in caplog.text
 
 
 class TestQAOracleV1Synthesis:

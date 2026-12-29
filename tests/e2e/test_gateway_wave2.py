@@ -1,14 +1,14 @@
-"""
-E2E tests — Gap 8: Gateway Wave 2 (WhatsApp, Matrix, Mattermost, Signal)
-"""
+"""In-process WhatsApp, Matrix, Mattermost and Signal gateway contracts."""
 
-from unittest.mock import MagicMock, patch
+import hmac
+import json
 
 import pytest
-from httpx import AsyncClient
+
+pytestmark = pytest.mark.asyncio
 
 
-def _make_whatsapp_payload(text: str, from_number: str = "+15551234567") -> dict:
+def _make_whatsapp_payload(text: str, from_number: str = "fixture-source") -> dict:
     return {
         "entry": [
             {
@@ -26,7 +26,7 @@ def _make_whatsapp_payload(text: str, from_number: str = "+15551234567") -> dict
     }
 
 
-def _make_matrix_payload(text: str, sender: str = "@user:matrix.example.com") -> dict:
+def _make_matrix_payload(text: str, sender: str = "@fixture:example.invalid") -> dict:
     return {
         "events": [
             {
@@ -38,145 +38,104 @@ def _make_matrix_payload(text: str, sender: str = "@user:matrix.example.com") ->
     }
 
 
+def _relay_body(payload, header):
+    content = json.dumps(payload).encode()
+    signature = "sha256=" + hmac.digest(b"fixture", content, "sha256").hex()
+    return {"content": content, "headers": {"Content-Type": "application/json", header: signature}}
+
+
 class TestWhatsAppGateway:
-    @pytest.mark.asyncio
-    async def test_webhook_verification_challenge(self, async_client: AsyncClient):
-        """GET /gateway/whatsapp/webhook responds to Meta verification challenge."""
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            mock_settings.return_value.whatsapp_verify_token = "my-verify-token"
-            response = await async_client.get(
-                "/api/v1/gateway/whatsapp/webhook",
-                params={
-                    "hub.mode": "subscribe",
-                    "hub.verify_token": "my-verify-token",
-                    "hub.challenge": "abc123",
-                },
-            )
+    URL = "/api/v1/gateway/whatsapp/webhook"
+
+    async def test_webhook_verification_challenge(self, gateway_async_client, gateway_io):
+        gateway_io.settings.whatsapp_verify_token = "fixture"
+        params = {"hub.mode": "subscribe", "hub.verify_token": "fixture", "hub.challenge": "abc123"}
+        response = await gateway_async_client.get(self.URL, params=params)
         assert response.status_code == 200
         assert response.text == "abc123"
+        gateway_io.assert_idle()
 
-    @pytest.mark.asyncio
-    async def test_webhook_verification_fails_wrong_token(self, async_client: AsyncClient):
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            mock_settings.return_value.whatsapp_verify_token = "correct-token"
-            response = await async_client.get(
-                "/api/v1/gateway/whatsapp/webhook",
-                params={
-                    "hub.mode": "subscribe",
-                    "hub.verify_token": "wrong-token",
-                    "hub.challenge": "abc123",
-                },
-            )
+    async def test_webhook_verification_fails_wrong_token(self, gateway_async_client, gateway_io):
+        gateway_io.settings.whatsapp_verify_token = "fixture"
+        params = {"hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "abc123"}
+        response = await gateway_async_client.get(self.URL, params=params)
         assert response.status_code == 403
+        assert response.json()["detail"] == "WhatsApp webhook verification failed"
+        gateway_io.assert_idle()
 
-    @pytest.mark.asyncio
-    async def test_acp_command_triggers_task(self, async_client: AsyncClient):
-        payload = _make_whatsapp_payload("acp https://example.com")
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            with patch("nexus_api.routers.gateway.run_acp_workflow_task") as mock_task:
-                with patch("nexus_api.routers.gateway.memory_store"):
-                    mock_settings.return_value.whatsapp_access_token = ""  # Skip sig validation
-                    mock_task.delay.return_value = MagicMock(id="task-wa-001")
-                    response = await async_client.post(
-                        "/api/v1/gateway/whatsapp/webhook",
-                        json=payload,
-                    )
-        assert response.status_code == 200
-        assert response.json()["action"] == "acp_triggered"
+    async def test_acp_command_triggers_task(self, gateway_async_client, gateway_io):
+        gateway_io.settings.whatsapp_access_token = "fixture"
+        payload = _make_whatsapp_payload(f"acp {gateway_io.target}")
+        response = await gateway_async_client.post(
+            self.URL, **_relay_body(payload, "X-Hub-Signature-256")
+        )
+        gateway_io.assert_acp(response, "whatsapp")
 
 
 class TestMatrixGateway:
-    @pytest.mark.asyncio
-    async def test_valid_token_routes_acp(self, async_client: AsyncClient):
-        payload = _make_matrix_payload("acp https://example.com")
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            with patch("nexus_api.routers.gateway.run_acp_workflow_task") as mock_task:
-                with patch("nexus_api.routers.gateway.memory_store"):
-                    mock_settings.return_value.matrix_appservice_token = "matrix-secret"
-                    mock_task.delay.return_value = MagicMock(id="task-mx-001")
-                    response = await async_client.post(
-                        "/api/v1/gateway/matrix/webhook",
-                        json=payload,
-                        headers={"Authorization": "Bearer matrix-secret"},
-                    )
-        assert response.status_code == 200
-        assert response.json()["action"] == "acp_triggered"
+    URL = "/api/v1/gateway/matrix/webhook"
 
-    @pytest.mark.asyncio
-    async def test_invalid_token_rejected(self, async_client: AsyncClient):
-        payload = _make_matrix_payload("acp https://example.com")
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            mock_settings.return_value.matrix_appservice_token = "real-secret"
-            response = await async_client.post(
-                "/api/v1/gateway/matrix/webhook",
-                json=payload,
-                headers={"Authorization": "Bearer wrong-secret"},
-            )
+    async def test_valid_token_routes_acp(self, gateway_async_client, gateway_io):
+        gateway_io.settings.matrix_appservice_token = "fixture"
+        payload = _make_matrix_payload(f"acp {gateway_io.target}")
+        response = await gateway_async_client.post(
+            self.URL, json=payload, headers={"Authorization": "Bearer fixture"}
+        )
+        gateway_io.assert_acp(response, "matrix")
+
+    async def test_invalid_token_rejected(self, gateway_async_client, gateway_io):
+        gateway_io.settings.matrix_appservice_token = "fixture"
+        payload = _make_matrix_payload(f"acp {gateway_io.target}")
+        response = await gateway_async_client.post(
+            self.URL, json=payload, headers={"Authorization": "Bearer wrong"}
+        )
         assert response.status_code == 401
+        assert response.json()["detail"] == "Invalid Matrix appservice token"
+        gateway_io.assert_idle()
 
 
 class TestMattermostGateway:
-    @pytest.mark.asyncio
-    async def test_slash_command_triggers_acp(self, async_client: AsyncClient):
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            with patch("nexus_api.routers.gateway.run_acp_workflow_task") as mock_task:
-                with patch("nexus_api.routers.gateway.memory_store"):
-                    mock_settings.return_value.mattermost_token = "mm-secret"
-                    mock_task.delay.return_value = MagicMock(id="task-mm-001")
-                    response = await async_client.post(
-                        "/api/v1/gateway/mattermost/webhook",
-                        data={
-                            "token": "mm-secret",
-                            "text": "https://example.com",
-                            "user_name": "alice",
-                        },
-                    )
-        assert response.status_code == 200
-        body = response.json()
-        assert body["response_type"] == "ephemeral"
-        assert "task-mm-001" in body["text"]
+    URL = "/api/v1/gateway/mattermost/webhook"
 
-    @pytest.mark.asyncio
-    async def test_invalid_token_rejected(self, async_client: AsyncClient):
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            mock_settings.return_value.mattermost_token = "real-token"
-            response = await async_client.post(
-                "/api/v1/gateway/mattermost/webhook",
-                data={"token": "wrong-token", "text": "https://example.com", "user_name": "bob"},
-            )
+    async def test_slash_command_triggers_acp(self, gateway_async_client, gateway_io):
+        gateway_io.settings.mattermost_token = "fixture"
+        response = await gateway_async_client.post(
+            self.URL,
+            data={"token": "fixture", "text": gateway_io.target, "user_name": "fixture"},
+        )
+        gateway_io.assert_acp(response, "mattermost")
+
+    async def test_invalid_token_rejected(self, gateway_async_client, gateway_io):
+        gateway_io.settings.mattermost_token = "fixture"
+        response = await gateway_async_client.post(
+            self.URL, data={"token": "wrong", "text": gateway_io.target}
+        )
         assert response.status_code == 401
+        assert response.json()["detail"] == "Invalid Mattermost token"
+        gateway_io.assert_idle()
 
 
 class TestSignalGateway:
-    @pytest.mark.asyncio
-    async def test_whitelisted_source_triggers_acp(self, async_client: AsyncClient):
-        payload = {
-            "envelope": {
-                "source": "+15559998888",
-                "dataMessage": {"message": "acp https://example.com"},
-            }
-        }
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            with patch("nexus_api.routers.gateway.run_acp_workflow_task") as mock_task:
-                with patch("nexus_api.routers.gateway.memory_store"):
-                    mock_settings.return_value.signal_allowed_numbers = "+15559998888"
-                    mock_task.delay.return_value = MagicMock(id="task-sig-001")
-                    response = await async_client.post(
-                        "/api/v1/gateway/signal/webhook",
-                        json=payload,
-                    )
-        assert response.status_code == 200
-        assert response.json()["action"] == "acp_triggered"
+    URL = "/api/v1/gateway/signal/webhook"
 
-    @pytest.mark.asyncio
-    async def test_non_whitelisted_source_rejected(self, async_client: AsyncClient):
-        payload = {
-            "envelope": {
-                "source": "+19990000000",
-                "dataMessage": {"message": "acp https://example.com"},
-            }
-        }
-        with patch("nexus_api.routers.gateway.get_settings") as mock_settings:
-            mock_settings.return_value.signal_allowed_numbers = "+15559998888"
-            response = await async_client.post("/api/v1/gateway/signal/webhook", json=payload)
+    def _message(self, source, target):
+        payload = {"envelope": {"source": source, "dataMessage": {"message": f"acp {target}"}}}
+        return _relay_body(payload, "X-Webhook-Signature")
+
+    async def test_whitelisted_source_triggers_acp(self, gateway_async_client, gateway_io):
+        gateway_io.settings.signal_webhook_secret = "fixture"
+        gateway_io.settings.signal_allowed_numbers = "fixture-source"
+        response = await gateway_async_client.post(
+            self.URL, **self._message("fixture-source", gateway_io.target)
+        )
+        gateway_io.assert_acp(response, "signal")
+
+    async def test_non_whitelisted_source_rejected(self, gateway_async_client, gateway_io):
+        gateway_io.settings.signal_webhook_secret = "fixture"
+        gateway_io.settings.signal_allowed_numbers = "fixture-source"
+        response = await gateway_async_client.post(
+            self.URL, **self._message("other-source", gateway_io.target)
+        )
         assert response.status_code == 403
+        assert response.json()["detail"] == "Signal source not in allowlist"
+        gateway_io.assert_idle()
