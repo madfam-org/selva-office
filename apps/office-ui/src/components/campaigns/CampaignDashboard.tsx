@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FC } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FC } from 'react';
 import { CloseButton } from '@selva/ui';
 import type { TaskBoardItem } from '@selva/shared-types';
 
@@ -10,6 +10,7 @@ import { lengthOf, TEXT_LIMITS } from '@/components/campaigns/post';
 import { isWaiting, ScheduledPosts } from '@/components/campaigns/ScheduledPosts';
 import { TulanaReadinessBadge } from '@/components/campaigns/TulanaReadinessBadge';
 import type {
+  ScheduledActionBatchResponse,
   SocialPlatform,
   TulanaSkuCampaignPack,
 } from '@/components/campaigns/types';
@@ -21,6 +22,46 @@ import { useTaskBoard } from '@/hooks/useTaskBoard';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useToast } from '@/hooks/useToast';
 import { EVENT_CHAT_FOCUS } from '@/lib/constants';
+
+function firstReviewDraft(text: string): string | undefined {
+  let start = 0;
+  let hasText = false;
+  for (const { 0: line, index } of text.matchAll(/[^\r\n\u2028\u2029]+/gu)) {
+    // Ignore padding when recognizing separators, but preserve the original draft and joined emoji.
+    const visible = line
+      .replace(/(?!\s)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+      .trim();
+    if (visible === '---') {
+      if (hasText) return text.slice(start, index).trim();
+      start = index + line.length;
+    } else if (visible) {
+      hasText = true;
+    }
+  }
+  return hasText ? text.slice(start).trim() : undefined;
+}
+
+function confirmsReview(
+  batch: ScheduledActionBatchResponse,
+  when: Date,
+  expected: Record<string, unknown>,
+): boolean {
+  if (batch.count !== 1 || !Array.isArray(batch.created) || batch.created.length !== 1) return false;
+  const row = batch.created[0];
+  if (!row || typeof row.id !== 'string' || !row.id.trim() || row.action_type !== 'social_post') {
+    return false;
+  }
+  if (row.status !== 'pending' || row.hitl_status !== 'pending') return false;
+  if (typeof row.scheduled_for !== 'string' || Date.parse(row.scheduled_for) !== when.getTime()) {
+    return false;
+  }
+  const actual = row.payload;
+  return (
+    !!actual &&
+    Object.keys(actual).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([key, value]) => actual[key] === value)
+  );
+}
 
 interface CampaignDashboardProps {
   open: boolean;
@@ -62,6 +103,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   const exportHint = useId();
   const skuRef = useRef<HTMLSelectElement>(null);
   const textHint = useId();
+  const reviewHint = useId();
   const [selectedSku, setSelectedSku] = useState<string>();
   const [textOwner, setTextOwner] = useState<TulanaSkuCampaignPack | null>(null);
   const [draftVariants, setDraftVariants] = useState('');
@@ -85,8 +127,13 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   const activeSku = selectedSku ?? accepted[0]?.sku_key ?? '';
   const matches = accepted.filter((pack) => pack.sku_key === activeSku);
   const selectedPack = matches.length === 1 ? matches[0] : null;
-  const previousText = Boolean(draftVariants || feedbackSummary) && textOwner !== selectedPack;
+  const previousText =
+    Boolean(draftVariants || feedbackSummary) && (!selectedPack || textOwner !== selectedPack);
   const actionBlocked = !selectedPack || previousText || campaignStatus === 'loading';
+  const reviewDraft = useMemo(() => {
+    if (actionBlocked || textOwner !== selectedPack) return;
+    return firstReviewDraft(draftVariants);
+  }, [actionBlocked, textOwner, selectedPack, draftVariants]);
 
   const { board, refresh: refreshBoard } = useTaskBoard();
   const {
@@ -126,7 +173,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
     return () => window.removeEventListener('keydown', handler);
   }, [open, onClose]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setTab('import');
       setImportJson('');
@@ -157,7 +204,10 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       `tulana-import-ui:${Date.now()}`,
     );
     if (!result) return;
-    if (lastImport) setSelectedSku('');
+    if (lastImport) {
+      setSelectedSku('');
+      setTextOwner(null);
+    }
     const tasks = result.dispatched_task_ids.length;
     const expected = requestPlanning ? result.accepted.length : 0;
     const summary = `Accepted ${result.accepted.length}. Rejected ${result.rejected.length}.`;
@@ -187,14 +237,8 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
   ]);
 
   const handleScheduleSocial = useCallback(async () => {
-    if (!selectedPack || actionBlocked) {
-      addToast('Select a Tulana pack first', 'warning');
-      return;
-    }
-    const bodyText =
-      draftVariants.split('\n---\n').map((v) => v.trim()).filter(Boolean)[0] ??
-      selectedPack.value_prop ??
-      'Campaign copy pending review';
+    if (!selectedPack || actionBlocked || !reviewDraft) return;
+    const bodyText = reviewDraft;
     const limit = TEXT_LIMITS[socialPlatform];
     if (lengthOf(bodyText) > limit) {
       addToast(
@@ -224,15 +268,19 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
       },
       `schedule-social-ui:${selectedPack.sku_key}`,
     );
-    if (result) {
-      addToast(`Scheduled ${result.count} post(s) with HITL`, 'success');
-      await refreshActions();
-      setTab('scheduled');
+    if (!result) return;
+    const expected = { ...payload, platform: socialPlatform, sku_key: selectedPack.sku_key };
+    if (!confirmsReview(result, when, expected)) {
+      addToast('Could not confirm this draft. Check Scheduled Posts before submitting again.', 'warning');
+      return;
     }
+    addToast('Submitted for human review.', 'success');
+    setTab((current) => (current === 'actions' ? 'scheduled' : current));
+    void refreshActions();
   }, [
     selectedPack,
     actionBlocked,
-    draftVariants,
+    reviewDraft,
     socialPlatform,
     redditSubreddit,
     submitSchedule,
@@ -529,7 +577,7 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                   <textarea
                     value={draftVariants}
                     readOnly={actionBlocked}
-                    aria-describedby={previousText ? textHint : undefined}
+                    aria-describedby={previousText ? textHint : reviewHint}
                     onChange={(e) => {
                       if (actionBlocked) return;
                       setTextOwner(selectedPack);
@@ -586,13 +634,18 @@ export const CampaignDashboard: FC<CampaignDashboardProps> = ({ open, onClose })
                       </label>
                     )}
                   </div>
+                  <p id={reviewHint} className="max-w-prose text-sm leading-5 text-ink-muted">
+                    Enter a draft for the selected SKU. Only the first nonblank variant goes to
+                    a person for review.
+                  </p>
                   <button
                     type="button"
                     onClick={() => void handleScheduleSocial()}
-                    disabled={actionBlocked}
+                    aria-describedby={previousText ? textHint : reviewHint}
+                    disabled={!reviewDraft}
                     className="rounded bg-cyan-700 min-h-11 px-4 py-2 text-sm font-medium text-solid-fg retro-btn disabled:opacity-50"
                   >
-                    Schedule Post (HITL)
+                    Submit for scheduling review
                   </button>
                 </div>
 
