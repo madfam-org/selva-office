@@ -363,9 +363,8 @@ def send(state: CRMState) -> CRMState:
             "result": {"error": "llm_unavailable"},
         }
 
-    # T3.2 — thread lead_id through the email hop. Tool call metadata
-    # carries the attribution chain so downstream (Stripe / Dhanam) can
-    # read it back from the UTM cookie on the customer's browser.
+    # T3.2 — thread lead_id through the email hop, as tool call metadata
+    # only. It never goes into a link.
     lead_id = state.get("lead_id", "") or ""
     utm_campaign = state.get("utm_campaign", "hot_lead_auto") or "hot_lead_auto"
 
@@ -375,11 +374,9 @@ def send(state: CRMState) -> CRMState:
 
             tool = SendMarketingEmailTool()
             subject = f"Oportunidad para {state.get('contact_name', 'usted')}"
-            # If we have a lead_id, append it to utm_campaign so the
-            # tracking pixel on the recipient's browser carries it
-            # through to Dhanam checkout. Dhanam reads `utm_campaign`
-            # from the cookie at checkout time.
-            effective_utm = f"{utm_campaign}__{lead_id}" if lead_id else utm_campaign
+            # The tag on the email's links names the campaign and never the
+            # person written to (owner ruling, 2026-12-31).
+            effective_utm = utm_campaign.partition("__")[0] or "hot_lead_auto"
             email_result = _run_async(
                 tool.execute(
                     to_email=to_email,
