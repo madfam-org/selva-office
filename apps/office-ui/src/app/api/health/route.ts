@@ -6,7 +6,7 @@ export async function GET() {
     return NextResponse.json({ status: 'ok', api: 'not-configured' });
   }
   try {
-    const res = await fetch(`${apiUrl}/api/v1/health`, {
+    const res = await fetch(`${apiUrl}/api/v1/health/health`, {
       signal: AbortSignal.timeout(3000),
     });
     return NextResponse.json({
