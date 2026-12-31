@@ -155,6 +155,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is added without a sign-in check, and CI runs the tests of these routes.
 
 ### Fixed
+- **The health pages of the office and the admin app tell the truth about the
+  API** — `/api/health` on both asked nexus-api for an address it never served,
+  so they reported a healthy API as "degraded" and "unreachable". They now ask
+  `/api/v1/health/health`, like the pods and the smoke tests.
 - **The office and the admin app leave search engines** — `app.selva.town` and
   `admin.selva.town` now send `X-Robots-Tag: noindex, nofollow` on every
   response, redirects and static files included; `selva.town` never does. Their
