@@ -198,6 +198,15 @@ When restarting multiple services after an outage, follow this order to respect 
 | gateway | `:4304/metrics` | GET | 200 | Prometheus metrics |
 | workers | `:4305/health` | GET | 200 with task stats | Worker status, queue connection, task counts |
 | workers | `:4305/metrics` | GET | 200 | Prometheus metrics (via `prometheus_client`) |
+| office-ui | `/api/health` | GET | 200 `{"status":"ok","api":"connected"}` | Liveness and readiness probe |
+| admin | `/api/health` | GET | 200 `{"status":"ok","api":"connected"}` | Liveness and readiness probe |
+
+The office-ui and admin pages answer 200 whatever nexus-api does, so an API that is
+down never restarts them. Read `api` in the body instead: `connected`, or
+`degraded` (office-ui, the API answered with an error) and `unreachable` (no answer;
+admin uses it for both and sets `status` to `degraded`). Both ask nexus-api for
+`/api/v1/health/health` at its public address, so check that address before
+suspecting the API.
 
 ### Kubernetes Probe Configuration
 
