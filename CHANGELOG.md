@@ -146,6 +146,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call was refused. No agent or skill used them. The dashboards are unchanged.
 
 ### Security
+- **`js-yaml` 4.3.3 and `ws` 8.23.2** — both were held at releases with HIGH
+  advisories published on 2026-12-30: CVE-2026-162278 (`js-yaml`), and
+  CVE-2026-162252 and CVE-2026-162253 (`ws`). Each could be used to exhaust or
+  crash the process that reads the input.
 - **One rule for who may call a nexus-api route.** A webhook whose secret is unset
   answers 503, including the PhyndCRM events (`PHYND_CRM_WEBHOOK_SECRET`), the
   Signal channel (`SIGNAL_WEBHOOK_SECRET` plus `SIGNAL_ALLOWED_NUMBERS`) and the

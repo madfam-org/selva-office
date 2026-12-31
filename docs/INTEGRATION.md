@@ -199,6 +199,7 @@ for zero-downtime deployments:
 |---------|--------|-----------|--------|
 | nexus-api | `GET /api/v1/health/health` | `GET /api/v1/health/ready` | `GET /api/v1/health/detail` |
 | office-ui | `GET /api/health` | `GET /api/health` | -- |
+| admin | `GET /api/health` | `GET /api/health` | -- |
 | colyseus | `GET /health` | `GET /health` | -- |
 | gateway | `GET /health` on :4304 | `GET /health` on :4304 | Heartbeat metrics in JSON body |
 

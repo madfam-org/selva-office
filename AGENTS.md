@@ -1251,13 +1251,18 @@ block pattern (see any existing platform module for template).
     version-keyed overrides (`pkg@<vulnerable>: ^<first patched>`). pnpm applies
     an entry to every parent whose declared range includes the vulnerable
     version, so give a floor, not an exact version: exact targets held undici,
-    hono, fast-uri and ip-address at releases that later got advisories. An
+    hono, fast-uri and ip-address at releases that later got advisories, and
+    then `js-yaml` 4.3.2 and `ws` 8.23.0 (#469, 2026-12-31). Those two are still
+    exact, at 4.3.3 and 8.23.2: make them floors when either next moves. An
     entry goes inert once no parent's range includes that version; prune it
     then. An override also rewrites peer ranges, so packages that others name as
     peers (`@babel/core`, `terser`) are bumped in the lockfile only. Regenerating the lockfile with pnpm 9.15.4 also refreshes
     registry metadata on unrelated snapshots (`libc:` lines on `@next/swc-*`
     and `@rollup/*`, `deprecated:` texts); keep those out of security PRs,
     `libc:` changes which optional native packages install on Linux.
+  - A new advisory on a version `main` carries fails Security Scan on every
+    pull request, whatever it changes. Once the fix is on `main`, merge `main`
+    into each open branch: re-running its old check scans the old lockfile.
   - Findings with no available fix live in `.trivyignore` with an `exp:` date
     (only `orjson` since 2026-12-23). `oauthlib>=4.0.1` is a uv override
     because tweepy still declares `<4`. CI's Trivy
@@ -1764,8 +1769,10 @@ skill composes these four tools into a pre-submission gate.
   `packages/config/logging.ts`. All services emit structured JSON logs with
   `request_id` correlation. Prometheus metrics on `/metrics` endpoints.
 - **Health endpoints**: nexus-api (`/api/v1/health/*`), gateway (`:4304/health`),
-  workers (`:4305/health`), colyseus (`:4303/health`). Queue stats at
-  `/api/v1/health/queue-stats`.
+  workers (`:4305/health`), colyseus (`:4303/health`), office-ui and admin
+  (`/api/health`). Those last two always answer 200, because the pods' own
+  probes call them; `api` in the body says whether nexus-api answered. Queue
+  stats at `/api/v1/health/queue-stats`.
 - WebSocket approval events use the `ConnectionManager` singleton in
   `apps/nexus-api/src/ws.py`.
 - LangGraph `interrupt()` is used to pause agent execution for HITL approval.
