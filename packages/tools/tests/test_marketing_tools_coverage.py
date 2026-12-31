@@ -109,6 +109,12 @@ class TestInjectUtm:
         out = marketing_tools._inject_utm("https://x.io")
         assert "utm_campaign=agent_outreach" in out
 
+    def test_a_campaign_tag_never_names_a_person(self) -> None:
+        out = marketing_tools._inject_utm("https://x.io", campaign="hot_lead_auto__lead-attr-abc")
+        assert out.endswith("utm_campaign=hot_lead_auto")
+        out = marketing_tools._inject_utm("https://x.io", campaign="__lead-attr-abc")
+        assert out.endswith("utm_campaign=agent_outreach")
+
     def test_kwarg_source_medium_overrides_email_default(self) -> None:
         """Reddit + other social callers pass source/medium as kwargs to
         tag posts correctly. Existing email path unaffected."""

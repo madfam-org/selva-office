@@ -69,8 +69,8 @@ class TestCRMSendAttributionThreading:
 
         # Tool received lead_id in kwargs
         assert captured_kwargs.get("lead_id") == "lead-attr-abc"
-        # utm_campaign suffixed with lead_id for cookie-based checkout reattribution
-        assert captured_kwargs.get("utm_campaign") == "hot_lead_auto__lead-attr-abc"
+        # The campaign tag that goes on the links never carries the lead_id
+        assert captured_kwargs.get("utm_campaign") == "hot_lead_auto"
 
         # PostHog playbook.sent fired with lead_id as distinct_id
         assert len(posthog_calls) == 1
@@ -80,6 +80,7 @@ class TestCRMSendAttributionThreading:
         assert kw["task_id"] == "task-attr-1"
         assert kw["channel"] == "email"
         assert kw["recipient_domain"] == "acme.mx"
+        assert kw["utm_campaign"] == "hot_lead_auto"
 
     def test_send_without_lead_id_does_not_emit_playbook_sent(self) -> None:
         """No lead_id → no PostHog emit (prevents orphan events)."""

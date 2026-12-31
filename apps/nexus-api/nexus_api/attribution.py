@@ -22,7 +22,8 @@ when a lead is first captured. This module:
 The `lead_id` MUST be threaded through every hop:
 - CRM webhook -> SwarmTask.payload["lead_id"]
 - SwarmTask.payload -> CRM graph state["lead_id"]
-- graph state -> email tool metadata (utm_campaign + reply-to chain)
+- graph state -> email tool metadata (never the links: a campaign tag names
+  the campaign, not the person; owner ruling, 2026-12-31)
 - email send -> PostHog `playbook.sent` event
 
 Keep this module dependency-light: it is imported from webhook handlers

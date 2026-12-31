@@ -124,6 +124,9 @@ def _inject_utm(
     keyword-only so the existing positional signature
     ``_inject_utm(url, campaign)`` keeps working unchanged for the
     email path. Defaults preserve email-attribution behaviour.
+
+    A campaign tag names a campaign and never a person: anything after
+    ``__`` in ``campaign`` is dropped (owner ruling, 2026-12-31).
     """
     if not url:
         return url
@@ -133,7 +136,7 @@ def _inject_utm(
         {
             "utm_source": [source],
             "utm_medium": [medium],
-            "utm_campaign": [campaign or "agent_outreach"],
+            "utm_campaign": [campaign.partition("__")[0] or "agent_outreach"],
         }
     )
     new_query = urlencode({k: v[0] for k, v in params.items()})
