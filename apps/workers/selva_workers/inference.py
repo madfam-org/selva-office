@@ -248,6 +248,8 @@ async def call_llm(
     response_format: dict[str, Any] | None = None,
     model: str | None = None,
     temperature: float | None = None,
+    *,
+    include_diagnostic_text: bool = True,
 ) -> str:
     """Call the LLM and return its content.
 
@@ -257,6 +259,9 @@ async def call_llm(
     model id for this call (a task-type assignment still wins, as for the
     gateway, so the pin applies to untyped calls — see :func:`_pin_model`);
     ``temperature`` overrides the default sampling temperature.
+
+    Setting include_diagnostic_text to False keeps prompt, reply and exception
+    text out of worker diagnostics. Routing, metering and counts stay the same.
 
     Raises :class:`LLMCallError` when no provider answers. It never returns
     placeholder text: callers degrade explicitly in their own ``except`` or
@@ -306,11 +311,13 @@ async def call_llm(
 
         from .config import get_settings as _get_llm_settings
 
-        llm_payload = _build_llm_event_payload(
-            messages=messages,
-            response_content=response.content,
-            sensitivity=sensitivity,
-        )
+        llm_payload = None
+        if include_diagnostic_text:
+            llm_payload = _build_llm_event_payload(
+                messages=messages,
+                response_content=response.content,
+                sensitivity=sensitivity,
+            )
 
         with contextlib.suppress(Exception):
             await _emit_llm_event(
@@ -347,15 +354,21 @@ async def call_llm(
             resolved_org,
             task_type,
             task_id,
-            exc,
+            exc if include_diagnostic_text else "details omitted",
         )
         failures = _task_llm_failures.get()
         if failures is not None:
             failures.append(
                 {
-                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                    "error": (
+                        f"{type(exc).__name__}: {str(exc)[:300]}"
+                        if include_diagnostic_text
+                        else "LLM call failed"
+                    ),
                     "task_type": task_type,
                     "model": model,
                 }
             )
+        if not include_diagnostic_text:
+            raise LLMCallError("LLM call failed") from None
         raise LLMCallError(f"LLM call failed: {exc}") from exc

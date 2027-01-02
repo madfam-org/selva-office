@@ -41,7 +41,22 @@ async def record_experience(
 
         # Build approach string
         result_summary = ""
-        if isinstance(result, dict):
+        if graph_type == "campaign":
+            # The task description includes the SKU and audience. Per-role
+            # learning gets the outcome only, never a preview of those inputs
+            # or of drafts intended for the task reviewer.
+            task_description = "Campaign planning"
+            feedback = error_message = None
+            if isinstance(result, dict):
+                if status == "completed" and result.get("review_required") is True:
+                    result_summary = "drafts awaiting human review"
+                elif result.get("error") in (
+                    "invalid_campaign_pack",
+                    "campaign_inference_failed",
+                    "invalid_campaign_draft",
+                ):
+                    result_summary = result["error"]
+        elif isinstance(result, dict):
             result_summary = str(result)[:300]
         elif isinstance(result, str):
             result_summary = result[:300]
@@ -107,6 +122,10 @@ async def generate_reflexion(
 
     Fire-and-forget — exceptions are logged but never raised.
     """
+    # Campaign planning is a single request. An exception or timeout must
+    # not send a second prompt or store a synthetic reflection.
+    if graph_type == "campaign":
+        return
     try:
         from selva_memory import ExperienceRecord, ExperienceStore, get_embedding_provider
 
