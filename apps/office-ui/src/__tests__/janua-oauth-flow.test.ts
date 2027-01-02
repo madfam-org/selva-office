@@ -183,6 +183,39 @@ describe('GET /api/auth/callback/janua', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['login_required', 'consent_required', 'interaction_required'])(
+    'leaves %s at manual sign-in without replaying authorization',
+    async (error) => {
+      const flow = makeFlow();
+      const res = await callback(
+        requestTo(`/api/auth/callback/janua?state=${flow.state}&error=${error}`, {
+          [OAUTH_FLOW_COOKIE]: encodeFlowState(flow),
+        }),
+      );
+      expect(res.headers.get('location')).toBe(`${ORIGIN}/login?sso_error=provider_error`);
+      expect(res.cookies.get(OAUTH_FLOW_COOKIE)?.maxAge).toBe(0);
+      expect(res.cookies.has('janua-session')).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('stops cleanly when an exchange times out', async () => {
+    fetchMock.mockRejectedValueOnce(new DOMException('Timeout', 'TimeoutError'));
+    const flow = makeFlow();
+    const res = await callback(
+      requestTo(`/api/auth/callback/janua?state=${flow.state}&code=example`, {
+        [OAUTH_FLOW_COOKIE]: encodeFlowState(flow),
+      }),
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      signal: expect.any(AbortSignal),
+      redirect: 'error',
+    });
+    expect(res.headers.get('location')).toBe(`${ORIGIN}/login?sso_error=provider_unreachable`);
+    expect(res.cookies.has('janua-session')).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('does not repeat text from the address', async () => {
     const res = await callback(
       requestTo('/api/auth/callback/janua?error=server_error&error_description=Call%20this%20number'),

@@ -18,6 +18,7 @@ const MAX_COOKIE_BYTES = 4096;
 
 function clearFlowCookie(response: NextResponse): NextResponse {
   response.cookies.set(OAUTH_FLOW_COOKIE, '', flowCookieOptions(0));
+  response.headers.set('Cache-Control', 'no-store');
   return response;
 }
 
@@ -84,10 +85,12 @@ export async function GET(request: NextRequest) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: tokenParams,
+      signal: AbortSignal.timeout(15_000),
+      redirect: 'error',
     });
 
     if (!tokenRes.ok) {
-      return loginError(origin, 'exchange_failed', tokenRes.status, (await tokenRes.text()).slice(0, 300));
+      return loginError(origin, 'exchange_failed', tokenRes.status);
     }
 
     tokenData = await tokenRes.json();
