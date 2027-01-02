@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from selva_workers.prompts import (
     build_implement_prompt,
@@ -61,6 +62,36 @@ class TestBuildPlanPrompt:
 
             result = build_plan_prompt("Add feature", repo_path=tmpdir)
             assert "Python" in result
+
+    def test_detects_language_under_hidden_parent(self, tmp_path: Path) -> None:
+        root = tmp_path / ".worktrees" / "example"
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "app.py").write_text("pass")
+
+        assert "Primary language: Python." in build_plan_prompt("Add feature", repo_path=str(root))
+
+    def test_ignores_hidden_paths_inside_repo(self, tmp_path: Path) -> None:
+        (tmp_path / ".setup.py").write_text("pass")
+        (tmp_path / "src" / ".cache").mkdir(parents=True)
+        (tmp_path / "src" / ".cache" / "generated.py").write_text("pass")
+        (tmp_path / "src" / "app.ts").write_text("export {}")
+
+        prompt = build_plan_prompt("Add feature", repo_path=str(tmp_path))
+        assert "Primary language: TypeScript." in prompt
+
+    def test_tied_language_counts_are_independent_of_file_order(self, tmp_path: Path) -> None:
+        paths = [tmp_path / "index.ts", tmp_path / "module.py"]
+        for path in paths:
+            path.touch()
+        for files in (paths, paths[::-1]):
+            with patch.object(Path, "rglob", return_value=iter(files)):
+                prompt = build_plan_prompt("Add feature", repo_path=str(tmp_path))
+            assert "Primary language: Python." in prompt
+
+        (tmp_path / "extra.ts").touch()
+        assert "Primary language: TypeScript." in build_plan_prompt(
+            "Add feature", repo_path=str(tmp_path)
+        )
 
 
 class TestBuildImplementPrompt:

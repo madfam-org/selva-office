@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_core.messages import AIMessage
 
@@ -80,7 +81,7 @@ class TestImplementPermissionCheck:
 
         assert result["status"] == "blocked"
 
-    def test_implement_proceeds_when_permission_allowed(self) -> None:
+    def test_implement_proceeds_when_permission_allowed(self, tmp_path: Path) -> None:
         from selva_workers.graphs.coding import implement
 
         mock_result = PermissionResult(
@@ -90,10 +91,15 @@ class TestImplementPermissionCheck:
             reason="Allowed",
         )
 
-        with patch(
-            "selva_workers.graphs.coding.check_permission",
-            return_value=mock_result,
+        with (
+            patch("selva_workers.config.get_settings"),
+            patch("selva_workers.event_emitter.emit_event", new_callable=AsyncMock),
+            patch("selva_workers.graphs.coding.check_permission", return_value=mock_result) as perm,
+            patch("selva_workers.graphs.coding._bash_tool", create=True),
+            patch("selva_workers.inference.get_model_router"),
+            patch("selva_workers.inference.call_llm", new_callable=AsyncMock) as call,
         ):
+            call.return_value = '{"files": [{"path": "sample.txt", "content": "checked"}]}'
             result = implement(
                 {
                     "messages": [
@@ -103,10 +109,16 @@ class TestImplementPermissionCheck:
                         )
                     ],
                     "iteration": 0,
+                    "worktree_path": str(tmp_path),
                 }
             )
 
+        perm.assert_called_once()
+        assert perm.call_args.args[1] == "file_write"
+        call.assert_awaited_once()
         assert result["status"] == "implementing"
+        assert result["code_changes"][0]["files_modified"] == ["sample.txt"]
+        assert (tmp_path / "sample.txt").read_bytes() == b"checked"
 
 
 class TestCRMPermissionCheck:

@@ -73,7 +73,7 @@ def _detect_language(repo_path: str | None) -> str:
     ext_counts: dict[str, int] = {}
     try:
         for p in root.rglob("*"):
-            if p.is_file() and not any(part.startswith(".") for part in p.parts):
+            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(root).parts):
                 ext = p.suffix.lower()
                 if ext in (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".rb"):
                     ext_counts[ext] = ext_counts.get(ext, 0) + 1
@@ -94,7 +94,8 @@ def _detect_language(repo_path: str | None) -> str:
         ".java": "Java",
         ".rb": "Ruby",
     }
-    top_ext = max(ext_counts, key=ext_counts.get)  # type: ignore[arg-type]
+    # Equal counts must produce the same prompt across filesystem orders.
+    top_ext = min(ext_counts, key=lambda ext: (-ext_counts[ext], ext))
     return ext_to_lang.get(top_ext, "unknown")
 
 

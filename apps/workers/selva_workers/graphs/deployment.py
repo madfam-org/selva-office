@@ -670,8 +670,7 @@ def smoke(state: DeploymentState) -> DeploymentState:
         if result.success:
             msg = AIMessage(
                 content=(
-                    f"Smoke checks passed: {smoke_data.get('passed_count', 0)}/"
-                    f"{len(smoke_checks)}."
+                    f"Smoke checks passed: {smoke_data.get('passed_count', 0)}/{len(smoke_checks)}."
                 ),
                 additional_kwargs={"action_category": "deploy"},
             )
@@ -722,7 +721,8 @@ def smoke(state: DeploymentState) -> DeploymentState:
 def monitor(state: DeploymentState) -> DeploymentState:
     """Check deployment status via the DeployStatusTool.
 
-    Skips if the deployment was not triggered.
+    Preserve denied, blocked and error states. Otherwise a missing deployment
+    ID is a failed status check, even if the caller reports completion.
     """
     messages = state.get("messages", [])
     deploy_id = state.get("deploy_id", "")
