@@ -6,6 +6,7 @@ import { useMetrics, type MetricsPeriod } from '@/hooks/useMetrics';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type { TrendPoint, WireMetricsDashboard } from '@selva/shared-types';
 import { formatDuration, formatHM } from '@/lib/format-time';
+import { UsageProvider } from './UsageProvider';
 
 interface MetricsDashboardProps {
   open: boolean;
@@ -84,7 +85,10 @@ function errorRateCard(rate: number | null): { value: string; subtext?: string; 
  * does not yet record whether a call was paid from a provider credit grant
  * or in cash, so no money figure is shown here.
  */
-const TokenUsage: FC<{ rows: WireMetricsDashboard['cost_breakdown'] }> = ({ rows }) => {
+const TokenUsage: FC<{
+  rows: WireMetricsDashboard['cost_breakdown'];
+  marksCurrent: boolean;
+}> = ({ rows, marksCurrent }) => {
   const maxTokens = Math.max(...rows.map((r) => r.total_tokens), 1);
   return (
     <section className="retro-panel px-3 py-2" aria-labelledby="metrics-tokens-title">
@@ -105,7 +109,12 @@ const TokenUsage: FC<{ rows: WireMetricsDashboard['cost_breakdown'] }> = ({ rows
                 className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-0.5 sm:grid-cols-[minmax(0,14rem)_1fr_auto]"
               >
                 <span className={`col-span-2 truncate sm:col-span-1 ${SMALL}`} title={name}>
-                  {name}
+                  <UsageProvider
+                    provider={row.provider}
+                    mark={marksCurrent && 'provider_mark' in row ? row.provider_mark : null}
+                  >
+                    {name}
+                  </UsageProvider>
                 </span>
                 <div className="h-2 rounded-full bg-slate-700" aria-hidden="true">
                   <div
@@ -130,7 +139,8 @@ export const MetricsDashboard: FC<MetricsDashboardProps> = ({
   open,
   onClose,
 }) => {
-  const { dashboard, loading, error, lastUpdated, period, setPeriod, refresh } = useMetrics(open);
+  const { dashboard, loading, error, lastUpdated, period, setPeriod, refresh, marksCurrent } =
+    useMetrics(open);
   const trapRef = useFocusTrap<HTMLDivElement>(open);
 
   useEffect(() => {
@@ -267,7 +277,7 @@ export const MetricsDashboard: FC<MetricsDashboardProps> = ({
               </div>
             </div>
 
-            <TokenUsage rows={dashboard.cost_breakdown} />
+            <TokenUsage rows={dashboard.cost_breakdown} marksCurrent={marksCurrent} />
 
             {/* Task status breakdown */}
             <div className="retro-panel px-3 py-2">
