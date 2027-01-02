@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import Select, and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user
+from ..auth import get_current_user, is_org_admin
+from ..config import Settings, get_settings
 from ..database import get_db
 from ..models import ApprovalRequest, ComputeTokenLedger, SwarmTask, TaskEvent
+from ..services.metrics_provider_marks import Registration, load_registrations
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +50,31 @@ class MetricsDashboardResponse(BaseModel):
     recent_errors: list[dict[str, Any]]
 
 
+async def _registrations(user: dict[str, Any], settings: Settings) -> dict[str, Registration]:
+    if not os.getenv("METRICS_PROVIDER_MARKS_POLICY") or settings.dev_auth_bypass:
+        return {}
+    subject, org_id = user.get("sub"), user.get("org_id")
+    if not isinstance(subject, str) or not subject.strip() or subject.startswith("service:"):
+        return {}
+    if not isinstance(org_id, str) or not org_id or org_id != org_id.strip():
+        return {}
+    if org_id in {"platform", "default", "dev-org"}:
+        return {}
+    if not is_org_admin(user) or "service" in (user.get("roles") or []):
+        return {}
+    return await asyncio.to_thread(load_registrations, org_id)
+
+
 @router.get("/dashboard", response_model=MetricsDashboardResponse)
 async def get_metrics_dashboard(
+    response: Response,
     period: str = Query(default="24h", pattern=r"^(1h|6h|24h|7d|30d)$"),
     db: AsyncSession = Depends(get_db),  # noqa: B008
+    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> MetricsDashboardResponse:
     """Return aggregated ops metrics for the dashboard."""
+    response.headers["Cache-Control"] = "private, no-store"
     delta = PERIOD_MAP[period]
     since = datetime.now(UTC) - delta
 
@@ -142,27 +165,44 @@ async def get_metrics_dashboard(
     # a provider credit grant from cash-paid usage, so no USD figure is
     # returned here. Rows without a provider (task dispatch debits, counted in
     # compute-budget units rather than tokens) are left out.
-    cost_result = await db.execute(
-        select(
-            ComputeTokenLedger.provider,
-            ComputeTokenLedger.model,
-            func.sum(ComputeTokenLedger.amount),
-            func.count(ComputeTokenLedger.id),
+    registrations = await _registrations(user, settings)
+    usage: Select[Any] = select(
+        ComputeTokenLedger.provider,
+        ComputeTokenLedger.model,
+        func.sum(ComputeTokenLedger.amount),
+        func.count(ComputeTokenLedger.id),
+    )
+    if registrations:
+        # Only the inference proxy records the calling service. A worker can
+        # supply the same action and provider labels but never that provenance.
+        verified = and_(
+            ComputeTokenLedger.action == "inference_proxy",
+            ComputeTokenLedger.caller.isnot(None),
+            func.trim(ComputeTokenLedger.caller).not_in(["", "unknown"]),
         )
-        .where(ComputeTokenLedger.created_at >= since)
+        usage = usage.where(ComputeTokenLedger.org_id == user["org_id"]).add_columns(
+            func.min(case((verified, 1), else_=0)),
+            func.min(ComputeTokenLedger.created_at),
+            func.max(ComputeTokenLedger.created_at),
+        )
+    cost_result = await db.execute(
+        usage.where(ComputeTokenLedger.created_at >= since)
         .where(ComputeTokenLedger.provider.isnot(None))
         .group_by(ComputeTokenLedger.provider, ComputeTokenLedger.model)
         .order_by(func.sum(ComputeTokenLedger.amount).desc())
     )
-    cost_breakdown = [
-        {
+    cost_breakdown = []
+    for row in cost_result:
+        item: dict[str, Any] = {
             "provider": row[0] or "unknown",
             "model": row[1] or "unknown",
             "total_tokens": row[2],
             "call_count": row[3],
         }
-        for row in cost_result
-    ]
+        registration = registrations.get(row[0])
+        if registration and row[4] == 1 and registration.covers(row[5], row[6]):
+            item["provider_mark"] = registration.mark
+        cost_breakdown.append(item)
 
     # -- Error rate -----------------------------------------------------------
     # Of the work agents do. A `service_call` only counts consumption and never

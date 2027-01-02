@@ -15,6 +15,8 @@ interface MetricsState {
   // dicts on the Python side); WireMetricsDashboard intersects those
   // with narrowed sub-shapes. See generated/helpers.ts for the contract.
   dashboard: WireMetricsDashboard | null;
+  /** Old totals can stay visible after a failed poll, artwork cannot. */
+  marksCurrent: boolean;
   loading: boolean;
   /** Why the last read failed; null after a successful read. */
   error: string | null;
@@ -38,24 +40,32 @@ export function useMetrics(enabled = true): MetricsState {
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [period, setPeriodState] = useState<MetricsPeriod>('24h');
-  const pollRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const [marksCurrent, setMarksCurrent] = useState(false);
+  const request = useRef(0);
 
   const fetchDashboard = useCallback(async (p: MetricsPeriod) => {
+    const id = ++request.current;
     try {
       setLoading(true);
       const res = await apiFetch(`/api/v1/metrics/dashboard?period=${p}`);
+      if (id !== request.current) return;
       if (!res.ok) {
+        setMarksCurrent(false);
         setError(`The metrics service answered ${res.status}.`);
         return;
       }
       const data = (await res.json()) as WireMetricsDashboard;
+      if (id !== request.current) return;
+      setMarksCurrent(data.period === p && !document.hidden);
       setDashboard(data);
       setError(null);
       setLastUpdated(new Date());
     } catch {
+      if (id !== request.current) return;
+      setMarksCurrent(false);
       setError('The metrics service could not be reached.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, []);
 
@@ -68,14 +78,42 @@ export function useMetrics(enabled = true): MetricsState {
   }, [fetchDashboard, period]);
 
   useEffect(() => {
+    setMarksCurrent(false);
     if (!enabled) return;
+    const watchMarks = Boolean(process.env.NEXT_PUBLIC_METRICS_MARK_ORIGIN);
+    const invalidate = () => {
+      request.current++;
+      setMarksCurrent(false);
+      setLoading(false);
+    };
+    const resume = () => {
+      if (watchMarks && document.hidden) invalidate();
+      else void fetchDashboard(period);
+    };
     void fetchDashboard(period);
-    if (pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = setInterval(() => void fetchDashboard(period), POLL_INTERVAL_MS);
+    const timer = setInterval(resume, POLL_INTERVAL_MS);
+    if (watchMarks) {
+      window.addEventListener('storage', invalidate);
+      window.addEventListener('pagehide', invalidate);
+      document.addEventListener('visibilitychange', resume);
+    }
     return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
+      request.current++;
+      clearInterval(timer);
+      window.removeEventListener('storage', invalidate);
+      window.removeEventListener('pagehide', invalidate);
+      document.removeEventListener('visibilitychange', resume);
     };
   }, [enabled, period, fetchDashboard]);
 
-  return { dashboard, loading, error, lastUpdated, period, setPeriod, refresh };
+  return {
+    dashboard,
+    loading,
+    error,
+    lastUpdated,
+    period,
+    setPeriod,
+    refresh,
+    marksCurrent: enabled && marksCurrent && !error && dashboard?.period === period,
+  };
 }

@@ -1,5 +1,5 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MetricsDashboard } from '../MetricsDashboard';
 
 const apiFetchMock = vi.fn();
@@ -34,6 +34,42 @@ function ok(body: unknown) {
 
 describe('MetricsDashboard', () => {
   beforeEach(() => apiFetchMock.mockReset());
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('clears artwork on session changes and ignores an older response', async () => {
+    vi.stubEnv('NEXT_PUBLIC_METRICS_MARK_ORIGIN', 'https://artwork.example.invalid');
+    const row = dashboard().cost_breakdown[0];
+    const approved = {
+      ...row,
+      provider_mark: {
+        provider: row.provider,
+        name: 'Example Labs',
+        expires_at: Math.floor(Date.now() / 1000) + 60,
+        light: { file: 'a'.repeat(64) + '.svg', treatment: 'bare' },
+      },
+    };
+    let finish!: (value: unknown) => void;
+    const late = new Promise((resolve) => { finish = resolve; });
+    apiFetchMock
+      .mockReturnValueOnce(ok(dashboard({ cost_breakdown: [approved] })))
+      .mockReturnValueOnce(late)
+      .mockResolvedValueOnce({ ok: false, status: 403 });
+    const view = render(<MetricsDashboard open onClose={() => {}} />);
+    await screen.findByText('Example Labs');
+    expect(view.container.querySelector('img')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '1h' }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2));
+    expect(view.container.querySelector('img')).toBeNull();
+    act(() => { window.dispatchEvent(new Event('storage')); });
+    await act(async () => {
+      finish(await ok(dashboard({ period: '1h', cost_breakdown: [approved] })));
+      await late;
+    });
+    expect(screen.queryByText('Example Labs')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    await screen.findByRole('alert');
+    expect(view.container.querySelector('img')).toBeNull();
+  });
 
   it('does not fetch while closed', () => {
     render(<MetricsDashboard open={false} onClose={() => {}} />);
