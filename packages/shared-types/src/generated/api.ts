@@ -7627,7 +7627,7 @@ export interface components {
          * @description Lifecycle status of an A2A task.
          * @enum {string}
          */
-        TaskStatus: "pending" | "running" | "completed" | "failed";
+        TaskStatus: "pending" | "running" | "completed" | "failed" | "cancelled";
         /** TaskStatusUpdate */
         TaskStatusUpdate: {
             /** Status */
