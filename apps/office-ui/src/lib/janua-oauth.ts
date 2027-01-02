@@ -12,6 +12,7 @@
  * Mirrors the admin app's server-side SSO route (apps/admin/src/app/api/auth/sso).
  */
 
+import { NextResponse } from 'next/server';
 import { januaClientId, januaIssuer } from './verify-session';
 
 /**
@@ -136,4 +137,33 @@ export function flowCookieOptions(maxAge = OAUTH_FLOW_MAX_AGE_S) {
     path: '/',
     maxAge,
   };
+}
+
+/** Start the same server-side code flow for a button press or an Office arrival.
+ * Leave the prompt to the provider so it can reuse a session or require MFA,
+ * account selection and consent in one authorization request.
+ */
+export async function startJanuaLogin(origin: string, target: string | null) {
+  const state = randomToken(32);
+  const verifier = randomToken(32);
+  const redirect = safeRedirectPath(target);
+  const params = new URLSearchParams({
+    client_id: januaClientId(),
+    redirect_uri: `${origin}${CALLBACK_PATH}`,
+    response_type: 'code',
+    scope: 'openid profile email',
+    state,
+    code_challenge: await pkceChallenge(verifier),
+    code_challenge_method: 'S256',
+  });
+  const response = NextResponse.redirect(
+    `${januaIssuerUrl()}/api/v1/oauth/authorize?${params.toString()}`,
+  );
+  response.cookies.set(
+    OAUTH_FLOW_COOKIE,
+    encodeFlowState({ state, verifier, redirect }),
+    flowCookieOptions(),
+  );
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
 }

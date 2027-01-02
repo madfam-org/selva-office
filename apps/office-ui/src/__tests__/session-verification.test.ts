@@ -34,7 +34,7 @@ import { bundlesAccess } from '../app/bundles/access';
 import { GET as proxyGet, POST as proxyPost } from '../app/api/nexus/[...path]/route';
 import { GET as sessionGet } from '../app/api/session/route';
 import { GET as oauthCallback } from '../app/api/auth/callback/janua/route';
-import { OAUTH_FLOW_COOKIE, encodeFlowState } from '../lib/janua-oauth';
+import { OAUTH_FLOW_COOKIE, decodeFlowState, encodeFlowState, pkceChallenge } from '../lib/janua-oauth';
 
 const ISSUER = 'https://auth.example.test';
 const CLIENT_ID = 'office-client-test';
@@ -133,6 +133,94 @@ function expectLogin(res: Response, redirect: string) {
 function ctx(path: string[]) {
   return { params: Promise.resolve({ path }) };
 }
+
+describe('Office sign-in entry', () => {
+  const entry = '/office?sso=1';
+  const appOrigin = new URL(req('/office').url).origin;
+
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', appOrigin);
+  });
+
+  it('admits verified sessions without requesting a new identity or changing guest access', async () => {
+    for (const cookie of [await token(), await guestToken()]) {
+      const res = await middleware(req(entry, { cookie }));
+      expect(passed(res)).toBe(true);
+      expect(res.headers.has('location')).toBe(false);
+      expect(res.headers.has('set-cookie')).toBe(false);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('starts one normal PKCE flow and finishes on the verified office path', async () => {
+    const start = await middleware(req(entry));
+    const authorize = new URL(start.headers.get('location')!);
+    expect(authorize.origin + authorize.pathname).toBe(`${ISSUER}/api/v1/oauth/authorize`);
+    expect(authorize.searchParams.get('prompt')).toBeNull();
+    expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authorize.searchParams.get('redirect_uri')).toBe(`${appOrigin}/api/auth/callback/janua`);
+    const encoded = start.cookies.get(OAUTH_FLOW_COOKIE)!.value;
+    const flow = decodeFlowState(encoded)!;
+    expect(flow.redirect).toBe('/office');
+    expect(authorize.searchParams.get('state')).toBe(flow.state);
+    expect(authorize.searchParams.get('code_challenge')).toBe(await pkceChallenge(flow.verifier));
+    expect(authorize.search).not.toContain(flow.verifier);
+    expect(start.headers.get('cache-control')).toBe('no-store');
+
+    const callback = req(`/api/auth/callback/janua?code=example&state=${flow.state}`);
+    callback.cookies.set(OAUTH_FLOW_COOKIE, encoded);
+    fetchMock.mockResolvedValueOnce(Response.json({ access_token: await token(), expires_in: 3600 }));
+    const completed = await oauthCallback(callback);
+    expect(completed.headers.get('location')).toBe(`${appOrigin}/office`);
+    expect(completed.headers.get('cache-control')).toBe('no-store');
+    const cookie = completed.cookies.get('janua-session')!;
+    expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: 'lax' });
+    expect(passed(await middleware(req('/office', { cookie: cookie.value })))).toBe(true);
+    // If a browser drops the cookie, there must be no second authorization.
+    expectLogin(await middleware(req('/office')), '/office');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires authorization for an expired app session without forwarding its token', async () => {
+    const cookie = await token({ expiresIn: Math.floor(Date.now() / 1000) - 3600 });
+    const start = await middleware(req(entry, { cookie }));
+    expect(new URL(start.headers.get('location')!).origin).toBe(ISSUER);
+    expect(start.headers.get('location')).not.toContain(cookie);
+    expect(start.cookies.has('janua-session')).toBe(false);
+  });
+
+  it.each([
+    ['purpose', 'prefetch'],
+    ['sec-purpose', 'prefetch;prerender'],
+    ['next-router-prefetch', '1'],
+    ['rsc', '1'],
+    ['sec-fetch-dest', 'iframe'],
+    ['sec-fetch-mode', 'cors'],
+    ['x-forwarded-host', 'other.example.test'],
+    ['x-forwarded-proto', 'http'],
+    ['host', 'other.example.test'],
+  ])('does not initiate OAuth for %s=%s', async (header, value) => {
+    const request = req(entry);
+    request.headers.set(header, value);
+    const res = await middleware(request);
+    expectLogin(res, '/office');
+    expect(res.headers.has('set-cookie')).toBe(false);
+  });
+
+  it('keeps manual recovery, in-progress flows and non-document requests out of automatic sign-in', async () => {
+    const pending = req(entry);
+    pending.cookies.set(OAUTH_FLOW_COOKIE, 'pending');
+    const response = await middleware(pending);
+    expectLogin(response, '/office');
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expectLogin(await middleware(req(entry, { method: 'POST' })), '/office');
+    expectLogin(await middleware(req(`${entry}&redirect=//other.example.test`)), '/office');
+    expectLogin(await middleware(req(`${entry}&sso_error=access_denied`)), '/office');
+    expect(passed(await middleware(req('/login?sso=1&sso_error=access_denied')))).toBe(true);
+    vi.stubEnv('NEXT_PUBLIC_JANUA_ISSUER_URL', '');
+    expectLogin(await middleware(req(entry)), '/office');
+  });
+});
 
 describe('office-ui middleware session verification', () => {
   it('keeps public paths open', async () => {

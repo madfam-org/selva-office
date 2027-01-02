@@ -25,18 +25,27 @@ export function useVoiceMode() {
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [failureStatus, setFailureStatus] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setFailureStatus(null);
     try {
-      const resp = await apiFetch('/api/v1/onboarding/status');
+      const resp = await apiFetch('/api/v1/onboarding/status', {
+        signal: AbortSignal.timeout(15_000),
+      });
       if (!resp.ok) {
+        setFailureStatus(resp.status);
         throw new Error(`status ${resp.status}`);
       }
       const data = (await resp.json()) as OnboardingStatus;
+      if (typeof data?.onboarding_complete !== 'boolean') {
+        throw new Error('Invalid onboarding status');
+      }
       setStatus(data);
     } catch (err) {
+      setStatus(null);
       setError(err instanceof Error ? err.message : 'unknown');
     } finally {
       setLoading(false);
@@ -89,5 +98,5 @@ export function useVoiceMode() {
     [],
   );
 
-  return { status, loading, error, refresh, loadPreview, selectMode, changeMode };
+  return { status, loading, error, failureStatus, refresh, loadPreview, selectMode, changeMode };
 }

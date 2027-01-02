@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { getOrigin, OAUTH_FLOW_COOKIE, startJanuaLogin } from '@/lib/janua-oauth';
 import { CRAWL_FILE_PATHS } from '@/lib/seo/crawl';
 import { SESSION_COOKIE, verifySessionToken } from '@/lib/verify-session';
 
@@ -37,6 +38,27 @@ function isApiPath(pathname: string): boolean {
 
 function isAppHost(host: string): boolean {
   return host === APP_HOST || host.startsWith(APP_HOST);
+}
+
+/** An explicit document navigation may start sign-in once. Never replace
+ * another tab's flow cookie, or start OAuth for a speculative page fetch.
+ */
+function canStartOfficeLogin(request: NextRequest): boolean {
+  const { headers } = request;
+  const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || `https://${APP_HOST}`).replace(/\/+$/, '');
+  return (
+    request.method === 'GET' &&
+    request.nextUrl.search === '?sso=1' &&
+    process.env.NEXT_PUBLIC_JANUA_ISSUER_URL?.startsWith('https://') === true &&
+    `https://${headers.get('host')}` === appOrigin &&
+    getOrigin(request) === appOrigin &&
+    !request.cookies.has(OAUTH_FLOW_COOKIE) &&
+    !headers.has('next-router-prefetch') &&
+    !headers.has('rsc') &&
+    (headers.get('sec-fetch-dest') ?? 'document') === 'document' &&
+    (headers.get('sec-fetch-mode') ?? 'navigate') === 'navigate' &&
+    !/prefetch|prerender/i.test(`${headers.get('purpose')} ${headers.get('sec-purpose')}`)
+  );
 }
 
 export async function middleware(request: NextRequest) {
@@ -80,8 +102,14 @@ export async function middleware(request: NextRequest) {
       { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } },
     );
   }
+  // The opt-in never travels to the callback. A missing session after the
+  // exchange therefore stops at ordinary sign-in instead of launching again.
+  const officeEntry = pathname === '/office' && request.nextUrl.searchParams.has('sso');
+  if (officeEntry && canStartOfficeLogin(request)) {
+    return startJanuaLogin(getOrigin(request), '/office');
+  }
   const loginUrl = new URL('/login', request.url);
-  loginUrl.searchParams.set('redirect', `${pathname}${search}`);
+  loginUrl.searchParams.set('redirect', officeEntry ? '/office' : `${pathname}${search}`);
   return NextResponse.redirect(loginUrl);
 }
 

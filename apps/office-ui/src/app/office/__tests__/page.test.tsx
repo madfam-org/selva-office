@@ -1,16 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { OfficeExperienceProps } from '@/components/OfficeExperience';
 
 const apiFetch = vi.fn();
 const mounts = vi.fn();
+const replace = vi.fn();
+const skipPreJoin = vi.fn(() => true);
 
 vi.mock('@/lib/api', () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }));
 vi.mock('@/components/PreJoinScreen', () => ({
-  PreJoinScreen: () => null,
-  shouldSkipPreJoin: () => true,
+  PreJoinScreen: () => <p>Pre-join</p>,
+  shouldSkipPreJoin: () => skipPreJoin(),
 }));
 vi.mock('@/components/OfficeExperience', async () => {
   const { useEffect } = await import('react');
@@ -43,6 +45,8 @@ function status(voice_mode: string) {
 describe('OfficePage outbound voice', () => {
   beforeEach(() => {
     mounts.mockClear();
+    replace.mockClear();
+    skipPreJoin.mockReturnValue(true);
     apiFetch.mockReset();
     apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
       if (init?.method === 'PUT') return json(status('agent_identified'));
@@ -59,6 +63,49 @@ describe('OfficePage outbound voice', () => {
       }
       return json(status('dyad_selva_plus_user'));
     });
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
+  });
+
+  it.each([
+    [401, /session expired/i],
+    [403, /does not have access/i],
+    [503, /couldn’t check/i],
+  ] as const)('stops on a failed access check (%s) without mounting the office', async (code, message) => {
+    apiFetch.mockResolvedValueOnce({ ok: false, status: code });
+    render(<OfficePage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login?redirect=%2Foffice');
+    expect(replace).not.toHaveBeenCalled();
+    expect(mounts).not.toHaveBeenCalled();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows manual recovery after an invalid status and only then enters the office', async () => {
+    apiFetch.mockResolvedValueOnce(json({ onboarding_complete: 'yes' }));
+    render(<OfficePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await screen.findByText('office voice dyad_selva_plus_user');
+    expect(mounts).toHaveBeenCalledTimes(1);
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('consumes the entry flag without skipping pre-join', async () => {
+    window.history.replaceState({}, '', '/office?sso=1');
+    skipPreJoin.mockReturnValue(false);
+    render(<OfficePage />);
+    await screen.findByText('Pre-join');
+    expect(window.location.pathname + window.location.search).toBe('/office');
+    expect(mounts).not.toHaveBeenCalled();
+  });
+
+  it('still requires onboarding before joining', async () => {
+    apiFetch.mockResolvedValueOnce(json({ onboarding_complete: false, voice_mode: null }));
+    render(<OfficePage />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/onboarding'));
+    expect(mounts).not.toHaveBeenCalled();
   });
 
   it('hands the voice control to the office and adds no button over it', async () => {
