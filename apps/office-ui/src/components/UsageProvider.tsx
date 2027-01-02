@@ -37,7 +37,6 @@ function Artwork({ src, tiled, name }: { src: string | null; tiled: boolean; nam
   }
   return (
     // The source is already a small immutable asset. Set the request policy before src.
-    // eslint-disable-next-line @next/next/no-img-element
     <img
       ref={check}
       alt=""
