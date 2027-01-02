@@ -15,8 +15,19 @@ Usage:
 import argparse
 import os
 import sys
+from typing import TypedDict
 
 import httpx
+
+
+class _AgentTemplate(TypedDict):
+    name: str
+    role: str
+    level: int
+    department_slug: str
+    node_id: str
+    skill_ids: list[str]
+
 
 API_URL = os.environ.get("SELVA_API_URL", "https://api.selva.town")
 TOKEN = os.environ.get("SELVA_TOKEN", "dev-bypass")
@@ -70,7 +81,7 @@ DEPARTMENTS = [
 
 # ─── Agents ───────────────────────────────────────────────────────────────────
 
-AGENTS = [
+AGENTS: list[_AgentTemplate] = [
     # ═══ EXECUTIVE NODE (Chief of Staff) ═══
     {
         "name": "Oráculo",
@@ -246,6 +257,8 @@ def seed_departments() -> dict[str, str]:
             continue
         result = api("POST", "/api/v1/departments/", dept_def)
         if result:
+            if not isinstance(result, dict):
+                raise TypeError("Expected one department after creation")
             slug_to_id[result["slug"]] = result["id"]
             print(f"  ✚  {dept_def['name']} → {result['id']}")
         else:
@@ -330,7 +343,7 @@ def main():
 
     # Health check
     health = api("GET", "/api/v1/health/health")
-    if not health:
+    if not isinstance(health, dict) or not health:
         print("✗  API unreachable")
         sys.exit(1)
     print(f"✓  API healthy: {health.get('status', 'unknown')}")

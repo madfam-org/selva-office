@@ -2,7 +2,10 @@
 E2E tests — Gap 3: Plugin Architecture
 """
 
+import sys
 from pathlib import Path
+
+import pytest
 
 MINIMAL_PLUGIN_PY = """
 from selva_plugins.plugin_base import SelvaPlugin, HookType
@@ -31,6 +34,27 @@ class: Plugin
 """
 
 
+@pytest.fixture(autouse=True)
+def local_plugin_source(tmp_path, monkeypatch):
+    """Exercise only the optional package in this tree and the fixture plugin."""
+    source = Path(__file__).resolve().parents[2] / "packages" / "plugins" / "src"
+    monkeypatch.syspath_prepend(str(source))
+    modules = ("selva_plugins", "selva_plugins.manager", "selva_plugins.plugin_base")
+    for name in modules:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    try:
+        from selva_plugins import manager
+
+        assert Path(manager.__file__).resolve() == source / "selva_plugins" / "manager.py"
+        monkeypatch.setattr(manager, "_GLOBAL_PLUGIN_DIR", tmp_path / "empty-global")
+        monkeypatch.setattr(manager, "_PROJECT_PLUGIN_DIR", tmp_path / ".selva" / "plugins")
+        monkeypatch.setattr(manager.importlib.metadata, "entry_points", lambda *, group: ())
+        yield
+    finally:
+        for name in modules:
+            sys.modules.pop(name, None)
+
+
 class TestPluginManager:
     def _create_plugin_dir(self, tmp_path: Path) -> Path:
         plugin_dir = tmp_path / "test-plugin"
@@ -41,11 +65,13 @@ class TestPluginManager:
 
     def test_discover_from_project_dir(self, tmp_path):
         """Plugin in .selva/plugins/ is discovered and loaded."""
-        plugin_root = self._create_plugin_dir(tmp_path)
+        project_plugins = tmp_path / ".selva" / "plugins"
+        project_plugins.mkdir(parents=True)
+        self._create_plugin_dir(project_plugins)
 
         from selva_plugins.manager import PluginManager
 
-        manager = PluginManager(extra_dirs=[str(plugin_root)])
+        manager = PluginManager()
         count = manager.discover()
         assert count == 1
 
@@ -68,6 +94,7 @@ class TestPluginManager:
         manager.discover()
         addenda = manager.get_context_addenda("phase_i_analyst")
         assert any("TestPlugin" in a for a in addenda)
+        assert manager.get_context_addenda("other") == []
 
     def test_hook_fires_at_declared_phase(self, tmp_path):
         """PRE_PHASE hook fires and returns result."""

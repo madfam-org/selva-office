@@ -17,17 +17,31 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import TypedDict
 
-try:
-    import httpx
-except ImportError:
-    httpx = None  # type: ignore[assignment]
+
+class _Department(TypedDict):
+    name: str
+    slug: str
+    description: str
+    max_agents: int
+    position_x: int
+    position_y: int
+
+
+class _AgentTemplate(TypedDict):
+    name: str
+    role: str
+    level: int
+    department_slug: str
+    skill_ids: list[str]
+
 
 API_BASE = "http://localhost:4300/api/v1"
 
 # ── Default Departments ──────────────────────────────────────────────
 
-DEPARTMENTS = [
+DEPARTMENTS: list[_Department] = [
     {
         "name": "Engineering",
         "slug": "engineering",
@@ -64,7 +78,7 @@ DEPARTMENTS = [
 
 # ── Agent Templates ──────────────────────────────────────────────────
 
-AGENT_TEMPLATES = [
+AGENT_TEMPLATES: list[_AgentTemplate] = [
     # Engineering (6)
     {
         "name": "Coder-Alpha",
@@ -217,7 +231,9 @@ SYNERGY_RULES = [
 
 def seed_via_api() -> None:
     """POST seed data to the running Nexus API."""
-    if httpx is None:
+    try:
+        import httpx
+    except ImportError:
         print("httpx is not installed. Install with: uv pip install httpx")
         print("Falling back to JSON output mode.\n")
         write_json_files()
@@ -278,9 +294,11 @@ def seed_via_api() -> None:
         pass
 
     # Seed agents (skip duplicates by name).
-    for tmpl in AGENT_TEMPLATES:
-        dept_slug = tmpl.pop("department_slug")
-        dept_id = dept_ids.get(dept_slug)
+    for template in AGENT_TEMPLATES:
+        # Prepare a request without changing the export or a later attempt.
+        tmpl = dict(template)
+        del tmpl["department_slug"]
+        dept_id = dept_ids.get(template["department_slug"])
         if dept_id:
             tmpl["department_id"] = dept_id
 
@@ -293,10 +311,6 @@ def seed_via_api() -> None:
                 print(f"  Created agent: {tmpl['name']} [{tmpl['role']}] ({data['id']})")
             else:
                 print(f"  Failed to create agent {tmpl['name']}: {resp.status_code} {resp.text}")
-
-        # Restore the slug for potential re-run.
-        tmpl["department_slug"] = dept_slug
-        tmpl.pop("department_id", None)
 
     print("\nSeed complete.")
     client.close()

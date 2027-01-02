@@ -4,13 +4,16 @@ Tests for Gap 2: Memory LLM Summarization (MemoryCompactor).
 
 from __future__ import annotations
 
+import sys
 import time
 
 import pytest
 
 
 @pytest.fixture()
-def fresh_db():
+def fresh_db(tmp_path, monkeypatch):
+    # Keep a first import of the module-level store inside the fixture directory.
+    monkeypatch.chdir(tmp_path)
     from nexus_api.memory_store.db import EdgeMemoryDB
 
     db = EdgeMemoryDB(":memory:")
@@ -34,18 +37,9 @@ def _seed_old_run(db, run_id: str, days_ago: int = 60):
         )
 
 
-def test_compact_memory_replaces_old_rows(fresh_db, monkeypatch):
-    """compact_memory should replace verbose rows with a summary row."""
+def test_compact_memory_replaces_old_rows(fresh_db):
+    """The storage helpers replace verbose rows with the exact supplied summary."""
     _seed_old_run(fresh_db, "old-run-001", days_ago=60)
-
-    # Monkeypatch the singleton used inside the task
-    monkeypatch.setattr("nexus_api.tasks.memory_tasks.memory_store", fresh_db)
-
-    # Disable LLM — use extractive fallback
-    monkeypatch.setattr(
-        "nexus_api.tasks.memory_tasks.__builtins__",
-        {**__builtins__} if isinstance(__builtins__, dict) else vars(__builtins__),
-    )
 
     from nexus_api.tasks.memory_tasks import (
         _fetch_raw_transcript,
@@ -75,6 +69,30 @@ def test_compact_memory_replaces_old_rows(fresh_db, monkeypatch):
     assert len(rows) == 1
     assert rows[0]["role"] == "summary"
     assert rows[0]["content"] == summary
+
+
+@pytest.mark.asyncio
+async def test_compact_memory_without_router(fresh_db, monkeypatch):
+    from nexus_api.tasks.memory_tasks import _fetch_raw_transcript, compact_memory
+
+    _seed_old_run(fresh_db, "old", days_ago=60)
+    _seed_old_run(fresh_db, "recent", days_ago=1)
+    before = _fetch_raw_transcript(fresh_db, "old")
+    recent = _fetch_raw_transcript(fresh_db, "recent")
+    assert len(before.splitlines()) == 2
+    assert recent
+    monkeypatch.setattr("nexus_api.memory_store.db.memory_store", fresh_db)
+    monkeypatch.setitem(sys.modules, "madfam_inference", None)
+
+    assert await compact_memory(retention_days=30) == {"compacted": 1, "run_ids": ["old"]}
+    assert _fetch_raw_transcript(fresh_db, "old") == ""
+    assert _fetch_raw_transcript(fresh_db, "recent") == recent
+    summaries = fresh_db._conn.execute(
+        "SELECT content FROM transcripts WHERE role = 'summary'"
+    ).fetchall()
+    assert [row["content"] for row in summaries] == [
+        " | ".join(before.splitlines()) + " ... [2 total entries]"
+    ]
 
 
 def test_recent_runs_not_compacted(fresh_db, monkeypatch):

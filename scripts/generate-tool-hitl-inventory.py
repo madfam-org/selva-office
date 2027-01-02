@@ -18,6 +18,11 @@ import os
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from selva_permissions.types import ActionCategory
+    from selva_tools.base import BaseTool
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC_PATH = ROOT / "docs" / "TOOL_HITL_INVENTORY.md"
@@ -54,7 +59,7 @@ _TABLE_HEADER = (
 _PRE_POLICY_EXCLUDE = frozenset({"generate_quote", "factory_manifest_publish"})
 
 
-def _legacy_category(name: str):  # type: ignore[no-untyped-def]
+def _legacy_category(name: str) -> ActionCategory:
     """Classification before the explicit policy table (main @ 2026-10-17)."""
     from selva_permissions import ActionClassifier
     from selva_permissions.types import ActionCategory
@@ -106,7 +111,7 @@ def _build() -> str:
     classifier = ActionClassifier()
     engine = PermissionEngine()
 
-    by_name: dict[str, list[object]] = defaultdict(list)
+    by_name: dict[str, list[BaseTool]] = defaultdict(list)
     for tool in get_builtin_tools():
         by_name[tool.name].append(tool)
 
@@ -118,7 +123,7 @@ def _build() -> str:
     for name in sorted(by_name):
         tools = by_name[name]
         modules = ", ".join(sorted({type(t).__module__.rsplit(".", 1)[-1] for t in tools}))
-        audience = tools[0].audience.value  # type: ignore[attr-defined]
+        audience = tools[0].audience.value
         policy = BUILTIN_TOOL_POLICY.get(name)
         side = policy.side_effect.value if policy else "UNCLASSIFIED"
         gates: list[str] = []
