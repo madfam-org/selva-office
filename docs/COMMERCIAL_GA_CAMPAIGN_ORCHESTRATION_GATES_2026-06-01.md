@@ -39,8 +39,10 @@ Selva must reject or downgrade campaign work when:
 5. Draft copy using proof points only.
 6. Attach `do_not_claim` guardrails to every task.
 7. Send drafts to human review.
-8. Hand approved payloads to PhyndCRM with idempotency keys.
-9. Monitor PhyndCRM engagement outcomes.
+8. Stop before the PhyndCRM handoff pending owner review. Do not submit or
+   retry an import. GA evidence, consent and human approval cannot lift this hold.
+9. Monitor independently verified PhyndCRM outcomes. A prior queue receipt
+   cannot confirm a new draft, import or delivery.
 10. Feed buyer-signal summaries back to Tulana.
 11. Feed payment/conversion evidence to Dhanam/Converge only through controlled exports.
 
@@ -59,8 +61,9 @@ Selva must reject or downgrade campaign work when:
 - Import rejects missing `commercial_ga_status`.
 - Paid campaign task rejects `candidate`.
 - Draft-copy tool excludes every `do_not_claim` item.
-- HITL approval is required before PhyndCRM handoff.
-- PhyndCRM handoff includes idempotency key and gate evidence references.
+- Check the handoff hold offline with synthetic data only. Future handoffs
+  still require an idempotency key, gate evidence, an assigned agent, an explicit
+  recipient and human approval of each exact email draft.
 - Buyer-signal feedback contains no raw contact PII.
 - Campaign result review can mark `converted` only when Dhanam payment evidence exists.
 - Revenue summary can mark `revenue_evidenced` only when Converge import succeeds.

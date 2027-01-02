@@ -37,9 +37,12 @@ en nexus-api; al redactar copy directamente, sigues el mismo contrato.
    fundamentadas solo en claims permitidos.
 4. Depura cualquier frase de `do_not_claim` que se haya filtrado; registra
    las violaciones.
-5. Entrega las variantes al flujo existente borrador -> aprobado de PhyndCRM
-   (via `/campaigns/crm-handoff`); el copy nunca se envia sin aprobacion
-   humana.
+5. Devuelve las variantes con `claim_keys_used` para revisión humana y
+   detente. La transferencia queda suspendida mientras el responsable revisa
+   la integración. No inicies ni reintentes una importación a PhyndCRM.
+   No elijas destinatarios ni envíes correos. Cada correo requiere aprobación
+   humana del borrador exacto. Un acuse previo solo acredita la solicitud
+   anterior.
 
 ## Idioma
 

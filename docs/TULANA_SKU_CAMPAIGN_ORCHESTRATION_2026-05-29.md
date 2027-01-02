@@ -94,9 +94,11 @@ tasks on the `campaign` graph (`load_tulana_pack` → `plan_lane` → `draft_cop
 2. Rank SKUs by closest-to-GA and commercial attractiveness.
 3. Create one Selva task per SKU/audience/campaign lane.
 4. Generate draft text variants from Tulana proof points only.
-5. Send drafts to human approval when campaign action is classified as `ask`.
-6. Hand approved drafts to Phynd CRM.
-7. Monitor engagement events.
+5. Return drafts and their claim keys for human review.
+6. Stop before the PhyndCRM handoff. Owner review is pending. Do not submit
+   or retry an import, even for an approved draft.
+7. Monitor only independently verified engagement. A historical queue receipt
+   cannot establish approval, import or delivery of the current draft.
 8. Write outcome summaries back to Tulana as buyer-signal evidence.
 
 ## Required guardrails
@@ -108,8 +110,8 @@ tasks on the `campaign` graph (`load_tulana_pack` → `plan_lane` → `draft_cop
 - Do not claim pricing, availability, or compliance certifications without a
   Tulana proof point.
 - Preserve unsubscribe and consent state from Phynd CRM.
-- Route campaign send actions through human approval until the permission matrix
-  explicitly allows autonomous sends for that lane.
+- Each email needs human approval of the exact draft for an explicit recipient.
+  Lane permissions cannot lift this requirement or the handoff hold.
 
 ## Suggested Selva task categories
 
@@ -117,7 +119,7 @@ tasks on the `campaign` graph (`load_tulana_pack` → `plan_lane` → `draft_cop
 | --- | --- |
 | `sku_campaign_planning` | Rank and plan campaign lanes from Tulana export |
 | `campaign_draft` | Produce text variants for one SKU/audience |
-| `crm_campaign_handoff` | Send approved assets to Phynd CRM |
+| `crm_campaign_handoff` | On hold. Do not dispatch or replay. |
 | `campaign_result_review` | Summarize outcomes and buyer-signal evidence |
 | `tulana_feedback_update` | Push validated campaign outcomes back to Tulana |
 
@@ -126,7 +128,7 @@ tasks on the `campaign` graph (`load_tulana_pack` → `plan_lane` → `draft_cop
 - Contract test for Tulana import schema.
 - Guardrail test that `do_not_claim` content is excluded from generated copy.
 - HITL test for outbound campaign approval.
-- Phynd CRM handoff test with idempotency key.
+- Check fresh handoff refusal and historical receipts only in isolation with synthetic data.
 - Feedback-loop test that campaign outcomes become Tulana buyer-signal evidence.
 
 Definition of done:
@@ -134,11 +136,11 @@ Definition of done:
 - Selva can import a Tulana campaign pack.
 - Agents generate drafts using only source-backed proof points.
 - Human approval gates outbound campaign actions.
-- Phynd CRM receives traceable campaign payloads.
+- Traceable PhyndCRM handoff remains an unmet acceptance criterion pending owner review.
 - Tulana receives engagement outcomes as evidence, not free-form anecdotes.
 
 ## Commercial GA orchestration addendum - 2026-06-01
 
-Selva campaign agents must now follow [Commercial GA campaign orchestration gates](./COMMERCIAL_GA_CAMPAIGN_ORCHESTRATION_GATES_2026-06-01.md). Agents may plan and draft for `candidate` SKUs, but paid-GA campaign handoff to PhyndCRM is blocked until the SKU has `commercial_ga_status=ga_ready` with G0-G9 evidence.
+Selva campaign agents must now follow [Commercial GA campaign orchestration gates](./COMMERCIAL_GA_CAMPAIGN_ORCHESTRATION_GATES_2026-06-01.md). Agents may plan and draft for `candidate` SKUs, but paid-GA work still requires `commercial_ga_status=ga_ready` with G0-G9 evidence. Meeting these requirements cannot lift the PhyndCRM handoff hold.
 
 The first-pesos primary lane is `karafiel__contador`; `coforma__startup` is the backup lane. Selva must preserve human-in-the-loop approval and PhyndCRM consent/suppression gates for all outbound actions.

@@ -189,14 +189,15 @@ CRM lead → dispatch → email → HITL → send → Dhanam checkout → webhoo
 
 ### 2.3 Prod promote gate
 
-Only after Wave 1 exit + ≥30min staging soak:
+**Blocked pending owner review.** The campaign gate remains unmet. Do not run
+`verify-campaign-loop.sh` or call `verify-phase0-gates.sh` with either
+`--staging` or `--all`.
+Older versions can import a pack and queue work before returning a response.
+An isolated image check cannot close this gate.
 
-```bash
-./scripts/verify-phase0-gates.sh --staging
-env -u AUTH_TOKEN ./scripts/verify-campaign-loop.sh --staging
-# workflow_dispatch: promote-to-prod.yml (pointer update only)
-./scripts/verify-doc-truth.sh
-```
+Keep Wave 1 exit, the minimum 30-minute staging soak and all Phase 0 gates
+as prerequisites for `promote-to-prod.yml`. Keep the post-promotion
+`verify-doc-truth.sh` check.
 
 ---
 
@@ -214,7 +215,8 @@ env -u AUTH_TOKEN ./scripts/verify-campaign-loop.sh --staging
 
 ## Phase 0 exit checklist
 
-Run from repo root after Wave 1:
+The [campaign gate](#23-prod-promote-gate) remains on hold. The remaining
+checks after Wave 1 cannot establish Phase 0 exit on their own.
 
 ```bash
 ./scripts/verify-doc-truth.sh
@@ -226,7 +228,7 @@ Run from repo root after Wave 1:
 ./scripts/verify-staging-load-run4b-preflight.sh --require-live
 ./scripts/verify-dr-drill-evidence.sh
 ./scripts/verify-secret-rotation-schedule.sh
-env -u AUTH_TOKEN ./scripts/verify-campaign-loop.sh --staging
+# Campaign gate blocked pending owner review. No live loop.
 ./scripts/run-staging-load-calibration.sh                    # Run 4b pass
 # CI green on main
 # DR drill row in docs/DISASTER_RECOVERY.md

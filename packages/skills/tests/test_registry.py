@@ -74,6 +74,22 @@ def test_build_system_prompt_concatenates(registry: SkillRegistry) -> None:
     assert "---" in prompt  # separator between skills
 
 
+@pytest.mark.parametrize(
+    ("locale", "review", "hold"),
+    [
+        ("en", "human review", "Do not start or retry a PhyndCRM import"),
+        ("es-MX", "revisión humana", "No inicies ni reintentes una importación a PhyndCRM"),
+    ],
+)
+def test_campaign_copy_stops_at_review(
+    registry: SkillRegistry, locale: str, review: str, hold: str
+) -> None:
+    prompt = " ".join(registry.build_system_prompt(["campaign-copy"], locale=locale).split())
+    assert "campaign_safe: true" in prompt and "claim_keys_used" in prompt
+    assert "/crm-handoff" not in prompt and "/campaigns/import" not in prompt
+    assert review in prompt and hold in prompt
+
+
 def test_build_system_prompt_skips_unknown(registry: SkillRegistry) -> None:
     prompt = registry.build_system_prompt(["coding", "nonexistent"])
     assert "## Skill: coding" in prompt

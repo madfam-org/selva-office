@@ -25,10 +25,11 @@ Compact LLM context index for this repository.
 - `/pricing` reads Dhanam's catalogue (developer / team / business); checkout goes by federation and no purchase through it has been observed. No visitor analytics runs on `selva.town`.
 - `infra/pricing/selva-tiers.json` holds hourly packs and daily limits only. Detail: `AGENTS.md` → «Commercial pipeline state (2026-11-26)»; cross-repo source: the private internal-devops audit `audits/2026-11-26-business-pipeline/README.md`.
 
-## Campaign orchestration (Phase 2 — shipped)
+## Campaign orchestration (Phase 2)
 
 - `POST /api/v1/campaigns/import-tulana-pack` — Tulana SKU import + optional dispatch.
-- `POST /api/v1/campaigns/crm-handoff` — Phynd CRM handoff (HITL).
+- PhyndCRM handoff is on hold pending owner review. Stop at draft review.
+  Do not submit or retry an import. An old queue receipt covers only the earlier request.
 - `POST /api/v1/campaigns/schedule-social` — enqueue social cadence rows.
 - `POST /api/v1/campaigns/tulana-feedback` — Tulana buyer-signal feedback.
 - `GET /api/v1/scheduled-actions/` + `PATCH .../hitl` — HITL social queue.
