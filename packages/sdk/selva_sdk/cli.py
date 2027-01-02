@@ -6,11 +6,13 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import get_args
 
 import click
 
 from .client import SelvaSync
 from .exceptions import SelvaError
+from .models import DispatchGraph, check_workflow
 
 
 def _get_client() -> SelvaSync:
@@ -31,7 +33,12 @@ def cli() -> None:
 @cli.command()
 @click.argument("description")
 @click.option("--title", default=None, help="Short kanban card title.")
-@click.option("--graph-type", default="coding", help="Graph type for the task.")
+@click.option(
+    "--graph-type",
+    required=True,
+    type=click.Choice(tuple(kind for kind in get_args(DispatchGraph) if kind != "crm")),
+    help="Task to run. CRM requires an explicit recipient via the SDK or API.",
+)
 @click.option("--agent-id", multiple=True, help="Agent IDs to assign (repeatable).")
 @click.option("--skill", multiple=True, help="Required skills (repeatable).")
 @click.option("--workflow-id", default=None, help="Workflow UUID for custom graphs.")
@@ -41,7 +48,7 @@ def cli() -> None:
 def dispatch(
     description: str,
     title: str | None,
-    graph_type: str,
+    graph_type: DispatchGraph,
     agent_id: tuple[str, ...],
     skill: tuple[str, ...],
     workflow_id: str | None,
@@ -50,6 +57,10 @@ def dispatch(
     due_date: str | None,
 ) -> None:
     """Dispatch a new swarm task."""
+    try:
+        check_workflow(graph_type, workflow_id)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--workflow-id") from exc
     client = _get_client()
     try:
         task = client.dispatch(
@@ -173,18 +184,23 @@ def kanban_create(
     label: tuple[str, ...],
     due_date: str | None,
 ) -> None:
-    """Create a kanban-backed swarm task."""
+    """Add a manual backlog card. Use dispatch to run a task."""
     client = _get_client()
     try:
-        task = client.dispatch(
-            description=description,
-            title=title,
-            graph_type="sequential",
-            priority=priority,
-            labels=list(label),
-            due_date=due_date,
+        result = client.import_kanban_tasks(
+            [
+                {
+                    "description": description,
+                    "title": title,
+                    "priority": priority,
+                    "labels": list(label),
+                    "due_date": due_date,
+                }
+            ]
         )
-        click.echo(json.dumps(task.model_dump(), indent=2))
+        if result.created != 1 or len(result.tasks) != 1 or result.tasks[0].status != "backlog":
+            raise SelvaError("Could not confirm a single card. Check the board before retrying.")
+        click.echo(json.dumps(result.tasks[0].model_dump(), indent=2))
     except SelvaError as exc:
         click.echo(f"Error: {exc}", err=True)
         sys.exit(1)

@@ -25,7 +25,7 @@ class TestDispatchWorkflowId:
         """Dispatching a custom graph stores the workflow_id FK on the task."""
         wf = Workflow(
             name="Test Workflow",
-            yaml_content="nodes: []",
+            yaml_content="name: fixture\nnodes: [{id: a, type: passthrough}]",
             org_id="dev-org",
         )
         db_session.add(wf)

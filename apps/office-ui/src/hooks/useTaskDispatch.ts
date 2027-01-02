@@ -2,11 +2,12 @@
 
 import { useState, useCallback } from 'react';
 import { apiFetch, isDemo } from '@/lib/api';
+import { TASK_TYPES, type OfficeTaskType } from '@/lib/task-types';
 
 export interface DispatchRequest {
   title?: string;
   description: string;
-  graph_type: 'coding' | 'research' | 'crm' | 'deployment' | 'sequential' | 'parallel' | 'custom' | 'puppeteer' | 'meeting';
+  graph_type: OfficeTaskType | 'custom';
   assigned_agent_ids?: string[];
   required_skills?: string[];
   payload?: Record<string, unknown>;
@@ -58,6 +59,19 @@ export function useTaskDispatch(): {
     setError(null);
     setLimitReached(false);
     setLimitMessage(null);
+
+    // A stale caller must not receive a simulated success or send unsupported work.
+    const supported = request.graph_type === 'custom'
+      ? typeof request.workflow_id === 'string' && request.workflow_id.trim().length > 0
+      : TASK_TYPES.some(([type]) => type === request.graph_type);
+    if (!supported) {
+      setStatus('error');
+      setLastDispatchedTask(null);
+      setError(request.graph_type === 'custom'
+        ? 'Save the workflow before running it.'
+        : 'Choose a supported task type.');
+      return null;
+    }
 
     // Demo mode: return mock response after a short delay
     if (isDemo()) {

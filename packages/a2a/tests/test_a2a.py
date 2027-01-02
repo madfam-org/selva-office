@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from selva_a2a.client import A2AClient
 from selva_a2a.schema import (
@@ -42,10 +43,14 @@ class TestAgentCard:
 
 
 class TestTaskRequest:
-    def test_defaults(self):
-        req = TaskRequest(description="Fix the bug")
-        assert req.graph_type == "coding"
-        assert req.metadata == {}
+    def test_requires_explicit_kind(self):
+        for fields in ({}, {"graph_type": ""}, {"graph_type": " "}):
+            with pytest.raises(ValidationError):
+                TaskRequest.model_validate({"description": "fixture", **fields})
+        assert TaskRequest(description="fixture", graph_type="coding").metadata == {}
+        # Explicit remote graph names remain a host capability, independent of Nexus.
+        remote = TaskRequest(description="fixture", graph_type="remote-kind")
+        assert remote.graph_type == "remote-kind"
 
     def test_custom_graph_type(self):
         req = TaskRequest(description="Analyze data", graph_type="research")
@@ -177,6 +182,13 @@ class TestAgentCardEndpoint:
 
 
 class TestSendTaskEndpoint:
+    @pytest.mark.parametrize("path", ["send", "sendSubscribe"])
+    def test_omission_never_reaches_dispatch(self, path):
+        dispatch = AsyncMock(side_effect=AssertionError("must not dispatch"))
+        client = TestClient(_build_test_app(dispatch_task=dispatch))
+        assert client.post(f"/a2a/tasks/{path}", json={"description": "fixture"}).status_code == 422
+        dispatch.assert_not_awaited()
+
     def test_dispatch_returns_pending(self):
         async def fake_dispatch(req: TaskRequest) -> str:
             return "task-001"
@@ -185,7 +197,7 @@ class TestSendTaskEndpoint:
         client = TestClient(app)
         resp = client.post(
             "/a2a/tasks/send",
-            json={"description": "Fix the login page"},
+            json={"description": "Fix the login page", "graph_type": "coding"},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -197,7 +209,7 @@ class TestSendTaskEndpoint:
         client = TestClient(app)
         resp = client.post(
             "/a2a/tasks/send",
-            json={"description": "Fix the login page"},
+            json={"description": "Fix the login page", "graph_type": "coding"},
         )
         assert resp.status_code == 501
 
@@ -209,7 +221,7 @@ class TestSendTaskEndpoint:
         client = TestClient(app)
         resp = client.post(
             "/a2a/tasks/send",
-            json={"description": "Fix the login page"},
+            json={"description": "Fix the login page", "graph_type": "coding"},
         )
         assert resp.status_code == 502
 
@@ -240,7 +252,7 @@ class TestSendSubscribeEndpoint:
         client = TestClient(app)
         resp = client.post(
             "/a2a/tasks/sendSubscribe",
-            json={"description": "Long task"},
+            json={"description": "Long task", "graph_type": "research"},
         )
         assert resp.status_code == 501
 
@@ -281,7 +293,7 @@ class TestA2AClient:
             client = A2AClient()
             resp = await client.send_task(
                 "http://remote.example.com/a2a",
-                TaskRequest(description="Do something"),
+                TaskRequest(description="Do something", graph_type="research"),
                 token="secret-token",
             )
 

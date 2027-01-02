@@ -14,6 +14,7 @@ class FakeBashResult:
     return_code: int
     stdout: str
     stderr: str = ""
+    timed_out: bool = False
 
 
 class TestTestNodeUsesRunAsync:
@@ -45,7 +46,7 @@ class TestTestNodeUsesRunAsync:
         mock_bash.execute = AsyncMock(return_value=bash_result)
 
         with (
-            patch("selva_workers.graphs.coding._bash_tool", mock_bash),
+            patch("selva_workers.graphs.coding.BashTool", return_value=mock_bash),
             patch(
                 "selva_workers.event_emitter.emit_event",
                 new_callable=AsyncMock,
@@ -82,7 +83,7 @@ class TestTestNodeUsesRunAsync:
         mock_bash.execute = AsyncMock(return_value=bash_result)
 
         with (
-            patch("selva_workers.graphs.coding._bash_tool", mock_bash),
+            patch("selva_workers.graphs.coding.BashTool", return_value=mock_bash),
             patch(
                 "selva_workers.event_emitter.emit_event",
                 new_callable=AsyncMock,
@@ -106,13 +107,13 @@ class TestTestNodeUsesRunAsync:
             assert result["test_results"]["source"] == "pytest"
             assert result["test_results"]["passed"] is False
 
-    def test_falls_back_to_simulated_on_exception(self) -> None:
-        """test() node falls back to simulated results when BashTool raises."""
+    def test_ends_on_exception(self) -> None:
+        """test() node fails closed when BashTool raises."""
         mock_bash = MagicMock()
         mock_bash.execute = AsyncMock(side_effect=RuntimeError("no bash"))
 
         with (
-            patch("selva_workers.graphs.coding._bash_tool", mock_bash),
+            patch("selva_workers.graphs.coding.BashTool", return_value=mock_bash),
             patch(
                 "selva_workers.event_emitter.emit_event",
                 new_callable=AsyncMock,
@@ -127,10 +128,13 @@ class TestTestNodeUsesRunAsync:
             state = {
                 "messages": [],
                 "iteration": 1,
-                "worktree_path": None,
+                "worktree_path": "/tmp/wt",
                 "task_id": "t1",
                 "agent_id": "a1",
             }
             result = test(state)
 
-            assert result["test_results"]["source"] == "simulated"
+            mock_bash.execute.assert_awaited_once()
+            assert result["status"] == "error"
+            assert result["test_results"]["source"] == "unavailable"
+            assert result["test_results"]["passed"] is False

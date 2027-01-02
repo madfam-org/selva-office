@@ -35,21 +35,22 @@ class CallExternalAgentTool(BaseTool):
                 },
                 "graph_type": {
                     "type": "string",
-                    "default": "coding",
-                    "description": "Graph type hint for the remote agent",
+                    "minLength": 1,
+                    "pattern": r"\S",
+                    "description": "Explicit task type supported by the remote agent",
                 },
                 "token": {
                     "type": "string",
                     "description": "Optional Bearer token for authenticating with the remote agent",
                 },
             },
-            "required": ["agent_url", "task_description"],
+            "required": ["agent_url", "task_description", "graph_type"],
         }
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         agent_url: str = kwargs.get("agent_url", "")
         task_description: str = kwargs.get("task_description", "")
-        graph_type: str = kwargs.get("graph_type", "coding")
+        graph_type = kwargs.get("graph_type")
         token: str | None = kwargs.get("token")
 
         if not agent_url or not task_description:
@@ -58,19 +59,20 @@ class CallExternalAgentTool(BaseTool):
                 error="agent_url and task_description are required",
             )
 
+        # Other hosts own their supported types. Never invent one before discovery.
+        if not isinstance(graph_type, str) or not graph_type.strip():
+            return ToolResult(success=False, error="A nonblank graph_type is required")
+
         try:
             from selva_a2a import A2AClient, TaskRequest
 
+            task_req = TaskRequest(description=task_description, graph_type=graph_type)
             client = A2AClient(timeout=60.0)
 
             # Step 1: Discover the remote agent
             card = await client.discover(agent_url)
 
             # Step 2: Send the task
-            task_req = TaskRequest(
-                description=task_description,
-                graph_type=graph_type,
-            )
             resp = await client.send_task(agent_url, task_req, token=token)
 
             return ToolResult(

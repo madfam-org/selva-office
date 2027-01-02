@@ -26,6 +26,26 @@ logger = logging.getLogger(__name__)
 
 _STREAM = "selva:task-stream"
 
+# Existing fixed worker graphs exposed by ordinary dispatch.
+FIXED_DISPATCH_GRAPHS = (
+    "coding",
+    "research",
+    "crm",
+    "deployment",
+    "puppeteer",
+    "meeting",
+    "billing",
+    "accounting",
+    "sales",
+    "intelligence",
+    "operations",
+    "campaign",
+    "calibration",
+)
+# This host's opt-in, shared external account has no caller-specific
+# spending authority for child jobs. Keep only its tested single task.
+A2A_GRAPHS = ("research",)
+
 
 async def enqueue_task(
     db: AsyncSession,
@@ -40,6 +60,13 @@ async def enqueue_task(
     Returns whether the message was published now. When it was not, the task is
     ``pending`` until the worker publishes it.
     """
+    # This envelope cannot carry a top-level custom workflow.
+    external = task.org_id == "a2a-external"
+    if external != (source == "a2a"):
+        raise ValueError("Invalid external graph_type scope")
+    kinds = A2A_GRAPHS if external else FIXED_DISPATCH_GRAPHS
+    if task.graph_type not in kinds:
+        raise ValueError("Unsupported graph_type for outbox delivery")
     db.add(task)
     await db.flush()
     message: dict[str, Any] = {

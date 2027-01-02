@@ -6,6 +6,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_core.messages import AIMessage
 
+from selva_workers.tools.bash_tool import BashResult
+
+_OK = BashResult("tool", "", "", 0)
+_PASSED = {
+    "source": "pytest",
+    "iteration": 1,
+    "passed": True,
+    "return_code": 0,
+    "timed_out": False,
+}
+
 
 class TestCodingWorktree:
     """Worktree lifecycle in the coding graph."""
@@ -53,49 +64,28 @@ class TestCodingWorktree:
 
         assert result["worktree_path"] == "/existing/worktree"
 
-    def test_implement_sets_bash_cwd_to_worktree(self, tmp_path) -> None:
-        from selva_workers.graphs.coding import _bash_tool, implement
+    def test_implement_requires_a_worktree(self) -> None:
+        from selva_workers.graphs.coding import implement
 
-        worktree = str(tmp_path / "worktree")
-        (tmp_path / "worktree").mkdir()
-
-        original_cwd = getattr(_bash_tool, "allowed_cwd", None)
-        try:
-            implement(
-                {
-                    "messages": [
-                        AIMessage(
-                            content="Plan ready", additional_kwargs={"plan": {"steps": ["step1"]}}
-                        )
-                    ],
-                    "worktree_path": worktree,
-                    "iteration": 0,
-                }
-            )
-            assert _bash_tool.allowed_cwd == worktree
-        finally:
-            _bash_tool.allowed_cwd = original_cwd
+        with (
+            patch("selva_workers.graphs.coding.check_permission"),
+            patch("selva_workers.inference.get_model_router") as router,
+        ):
+            result = implement({"messages": [], "iteration": 0})
+        assert result["status"] == "error"
+        router.assert_not_called()
 
     def test_push_gate_cleans_up_worktree_on_approve(self) -> None:
         from selva_workers.graphs.coding import push_gate
 
         mock_git = MagicMock()
-        mock_git.configure_identity = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
-        mock_git.commit = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
-        mock_git.push = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
-        mock_git.create_pr = AsyncMock(
-            return_value=MagicMock(return_code=0, stdout="", stderr=""),
-        )
-        mock_git.cleanup_worktree = AsyncMock()
+        mock_git.prepare_publication.return_value = True
+        mock_git.commit = AsyncMock(return_value=_OK)
+        mock_git.push = AsyncMock(return_value=_OK)
+        mock_git.create_pr = AsyncMock(return_value=_OK)
+        mock_git.cleanup_worktree = AsyncMock(return_value=_OK)
 
         mock_settings = MagicMock()
-        mock_settings.github_token = None
         mock_settings.git_author_name = "selva-bot"
         mock_settings.git_author_email = "bot@selva.town"
 
@@ -112,9 +102,13 @@ class TestCodingWorktree:
         ):
             result = push_gate(
                 {
+                    "iteration": 1,
+                    "status": "reviewed",
+                    "test_results": _PASSED,
                     "messages": [],
                     "code_changes": [{"iteration": 1}],
                     "worktree_path": "/tmp/worktrees/task-t1",
+                    "branch_name": "selva/task-t1",
                 }
             )
 
@@ -122,11 +116,11 @@ class TestCodingWorktree:
         assert result["worktree_path"] is None
         mock_git.cleanup_worktree.assert_called_once_with("/tmp/worktrees/task-t1")
 
-    def test_push_gate_cleans_up_worktree_on_deny(self) -> None:
+    def test_push_gate_retains_worktree_on_deny(self) -> None:
         from selva_workers.graphs.coding import push_gate
 
         mock_git = MagicMock()
-        mock_git.cleanup_worktree = AsyncMock()
+        mock_git.cleanup_worktree = AsyncMock(return_value=_OK)
 
         with (
             patch(
@@ -137,15 +131,19 @@ class TestCodingWorktree:
         ):
             result = push_gate(
                 {
+                    "iteration": 1,
+                    "status": "reviewed",
+                    "test_results": _PASSED,
                     "messages": [],
                     "code_changes": [],
                     "worktree_path": "/tmp/worktrees/task-t1",
+                    "branch_name": "selva/task-t1",
                 }
             )
 
         assert result["status"] == "denied"
-        assert result["worktree_path"] is None
-        mock_git.cleanup_worktree.assert_called_once_with("/tmp/worktrees/task-t1")
+        assert result["worktree_path"] == "/tmp/worktrees/task-t1"
+        mock_git.cleanup_worktree.assert_not_called()
 
     def test_worktree_path_stored_in_state(self) -> None:
         from selva_workers.graphs.coding import CodingState
@@ -158,16 +156,17 @@ class TestCodingWorktree:
     def test_test_node_uses_worktree_path(self) -> None:
         from selva_workers.graphs.coding import test
 
-        result = test(
-            {
-                "messages": [],
-                "iteration": 1,
-                "worktree_path": "/tmp/worktrees/task-t1",
-            }
-        )
+        with patch("selva_workers.graphs.coding.BashTool") as runner:
+            runner.return_value.execute = AsyncMock(
+                return_value=MagicMock(
+                    return_code=0, success=True, timed_out=False, stdout="1 passed", stderr=""
+                )
+            )
+            result = test({"messages": [], "iteration": 1, "worktree_path": "isolated"})
 
-        # Should complete without error (falls back to simulated results).
+        runner.assert_called_once_with(allowed_cwd="isolated")
         assert result["status"] == "testing"
+        assert result["test_results"]["passed"] is True
 
     def test_plan_sets_branch_name(self) -> None:
         from selva_workers.graphs.coding import plan
@@ -189,22 +188,13 @@ class TestPushGateCommitPush:
         from selva_workers.graphs.coding import push_gate
 
         mock_git = MagicMock()
-        mock_git.configure_identity = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
-        mock_git.commit = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
-        mock_git.push = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
-        mock_git.create_pr = AsyncMock(
-            return_value=MagicMock(return_code=0, stdout="", stderr=""),
-        )
-        mock_git.cleanup_worktree = AsyncMock()
+        mock_git.prepare_publication.return_value = True
+        mock_git.commit = AsyncMock(return_value=_OK)
+        mock_git.push = AsyncMock(return_value=_OK)
+        mock_git.create_pr = AsyncMock(return_value=_OK)
+        mock_git.cleanup_worktree = AsyncMock(return_value=_OK)
 
         mock_settings = MagicMock()
-        mock_settings.github_token = None
         mock_settings.git_author_name = "selva-bot"
         mock_settings.git_author_email = "bot@selva.town"
 
@@ -221,6 +211,9 @@ class TestPushGateCommitPush:
         ):
             result = push_gate(
                 {
+                    "iteration": 1,
+                    "status": "reviewed",
+                    "test_results": _PASSED,
                     "messages": [],
                     "code_changes": [{"iteration": 1}],
                     "worktree_path": "/tmp/worktrees/task-t1",
@@ -234,11 +227,11 @@ class TestPushGateCommitPush:
         mock_git.commit.assert_called_once_with(
             "/tmp/worktrees/task-t1",
             "selva: Add feature X",
+            identity=(mock_settings.git_author_name, mock_settings.git_author_email),
         )
         mock_git.push.assert_called_once_with(
             "/tmp/worktrees/task-t1",
             "selva/task-t1",
-            token=None,
         )
         # Cleanup should still happen after commit+push.
         mock_git.cleanup_worktree.assert_called_once()
@@ -247,9 +240,10 @@ class TestPushGateCommitPush:
         from selva_workers.graphs.coding import push_gate
 
         mock_git = MagicMock()
+        mock_git.prepare_publication.return_value = True
         mock_git.commit = AsyncMock()
         mock_git.push = AsyncMock()
-        mock_git.cleanup_worktree = AsyncMock()
+        mock_git.cleanup_worktree = AsyncMock(return_value=_OK)
 
         with (
             patch(
@@ -260,34 +254,34 @@ class TestPushGateCommitPush:
         ):
             result = push_gate(
                 {
+                    "iteration": 1,
+                    "status": "reviewed",
+                    "test_results": _PASSED,
                     "messages": [],
                     "code_changes": [],
                     "worktree_path": "/tmp/worktrees/task-t1",
                     "task_id": "t1",
+                    "branch_name": "selva/task-t1",
                 }
             )
 
         assert result["status"] == "denied"
         mock_git.commit.assert_not_called()
         mock_git.push.assert_not_called()
-        # Cleanup still happens on deny.
-        mock_git.cleanup_worktree.assert_called_once()
+        mock_git.cleanup_worktree.assert_not_called()
 
-    def test_commit_failure_does_not_prevent_cleanup(self) -> None:
+    def test_commit_failure_preserves_worktree(self) -> None:
         from selva_workers.graphs.coding import push_gate
 
         mock_git = MagicMock()
-        mock_git.configure_identity = AsyncMock(
-            return_value=MagicMock(return_code=0, stderr=""),
-        )
+        mock_git.prepare_publication.return_value = True
         mock_git.commit = AsyncMock(
             return_value=MagicMock(return_code=1, stderr="nothing to commit"),
         )
         mock_git.push = AsyncMock()
-        mock_git.cleanup_worktree = AsyncMock()
+        mock_git.cleanup_worktree = AsyncMock(return_value=_OK)
 
         mock_settings = MagicMock()
-        mock_settings.github_token = None
         mock_settings.git_author_name = "selva-bot"
         mock_settings.git_author_email = "bot@selva.town"
 
@@ -304,6 +298,9 @@ class TestPushGateCommitPush:
         ):
             result = push_gate(
                 {
+                    "iteration": 1,
+                    "status": "reviewed",
+                    "test_results": _PASSED,
                     "messages": [],
                     "code_changes": [{"iteration": 1}],
                     "worktree_path": "/tmp/worktrees/task-t1",
@@ -312,8 +309,7 @@ class TestPushGateCommitPush:
                 }
             )
 
-        assert result["status"] == "pushed"
-        # Push should NOT be called when commit fails.
+        assert result["status"] == "error"
+        assert result["worktree_path"] == "/tmp/worktrees/task-t1"
         mock_git.push.assert_not_called()
-        # Cleanup should still happen.
-        mock_git.cleanup_worktree.assert_called_once()
+        mock_git.cleanup_worktree.assert_not_called()

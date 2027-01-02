@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Any, TypedDict
 
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, StateGraph
 
+from ..child_tasks import ChildUnconfirmedError, confirmed_ids, run_child, valid_plan
 from ..event_emitter import instrumented_node
 from .base import BaseGraphState
 from .base import run_async as _run_async
@@ -22,6 +24,9 @@ logger = logging.getLogger(__name__)
 class PuppeteerState(BaseGraphState, TypedDict, total=False):
     """State for the puppeteer workflow."""
 
+    org_id: str
+    children_claimed: bool
+    child_deadline: float
     subtasks: list[dict[str, Any]]
     subtask_results: list[dict[str, Any]]
     aggregated_result: dict[str, Any] | None
@@ -32,14 +37,47 @@ class PuppeteerState(BaseGraphState, TypedDict, total=False):
 # -- Node functions -----------------------------------------------------------
 
 
+def _stop(state: PuppeteerState) -> PuppeteerState:
+    return {
+        **state,
+        "messages": [
+            *state.get("messages", []),
+            AIMessage(content="Subtask completion unconfirmed"),
+        ],
+        "result": {"error": "subtasks_incomplete"},
+        "aggregated_result": None,
+        "status": "error",
+    }
+
+
+def _remote(state: PuppeteerState) -> bool:
+    return (
+        state.get("children_claimed") is True
+        or os.environ.get("PUPPETEER_DISPATCH_SUBTASKS") == "true"
+    )
+
+
+def _valid_local(items: object) -> bool:
+    return (
+        isinstance(items, list)
+        and 1 <= len(items) <= 5
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("description"), str)
+            and bool(item["description"].strip())
+            for item in items
+        )
+    )
+
+
 @instrumented_node
 def decompose(state: PuppeteerState) -> PuppeteerState:
-    """Decompose the main task into subtasks.
-
-    Uses LLM if available, otherwise creates a single subtask from description.
-    """
+    """Validate every subtask before scheduling any work."""
     messages = state.get("messages", [])
     description = state.get("description", "")
+    remote = _remote(state)
+    if not description.strip() or (remote and not state.get("children_claimed")):
+        return _stop(state)
 
     # Try LLM-based decomposition
     try:
@@ -65,9 +103,14 @@ def decompose(state: PuppeteerState) -> PuppeteerState:
         except Exception:
             logger.debug("Failed to retrieve experience context", exc_info=True)
 
+        fields = (
+            "description, graph_type (coding or research), optional required_skills (string list)"
+            if remote
+            else "description and type"
+        )
         prompt = (
             "Decompose this task into 2-5 independent subtasks. "
-            "Return a JSON array of objects with 'description' and 'type' fields.\n\n"
+            f"Return a JSON array of objects with these fields: {fields}.\n\n"
             f"Task: {description}"
         )
         if experience_suffix:
@@ -81,23 +124,12 @@ def decompose(state: PuppeteerState) -> PuppeteerState:
             )
         )
 
-        try:
-            subtasks = json_mod.loads(response)
-            if isinstance(subtasks, list) and len(subtasks) > 0:
-                decompose_msg = AIMessage(content=f"Decomposed into {len(subtasks)} subtasks")
-                return {
-                    **state,
-                    "messages": [*messages, decompose_msg],
-                    "subtasks": subtasks,
-                    "status": "decomposed",
-                }
-        except (json_mod.JSONDecodeError, TypeError):
-            pass
+        subtasks = json_mod.loads(response)
     except Exception:
-        logger.debug("LLM decomposition unavailable, using single subtask")
+        return _stop(state)
+    if not (valid_plan(subtasks, 5) if remote else _valid_local(subtasks)):
+        return _stop(state)
 
-    # Fallback: single subtask
-    subtasks = [{"description": description, "type": "general"}]
     decompose_msg = AIMessage(content=f"Created {len(subtasks)} subtask(s) from description")
     return {
         **state,
@@ -113,12 +145,11 @@ def assign(state: PuppeteerState) -> PuppeteerState:
     messages = state.get("messages", [])
     subtasks = state.get("subtasks", [])
 
-    if not subtasks:
-        return {
-            **state,
-            "messages": [*messages, AIMessage(content="No subtasks to assign")],
-            "status": "error",
-        }
+    if state.get("status") == "error" or not subtasks:
+        return _stop(state)
+    if _remote(state):
+        # Dispatch chooses the actual agent. Do not train on a local guess.
+        return {**state, "selected_agents": [], "status": "assigned"}
 
     # Use bandit for agent selection
     try:
@@ -158,81 +189,28 @@ def execute_parallel(state: PuppeteerState) -> PuppeteerState:
     subtasks = state.get("subtasks", [])
     max_parallel = state.get("max_parallel", 3)
 
-    if not subtasks:
-        return {
-            **state,
-            "messages": [*messages, AIMessage(content="No subtasks to execute")],
-            "status": "error",
-        }
+    remote = _remote(state)
+    if (
+        state.get("status") == "error"
+        or type(max_parallel) is not int
+        or max_parallel < 1
+        or not (valid_plan(subtasks, 5) if remote else _valid_local(subtasks))
+    ):
+        return _stop(state)
 
-    # Execute subtasks — dispatch as independent SwarmTasks when API is available,
-    # fall back to in-process LLM execution otherwise
     async def _execute_subtasks() -> list[dict[str, Any]]:
-        import os
-
-        import httpx
+        if remote:
+            # Do not submit more budgeted work after a refusal or lost reply.
+            # Await each receipt before consuming the next dispatch slot.
+            verified: list[dict[str, Any]] = []
+            for index, subtask in enumerate(subtasks):
+                receipt = await run_child(state, "puppeteer", subtask, index)
+                if any(r["task_id"] == receipt["task_id"] for r in verified):
+                    raise ChildUnconfirmedError
+                verified.append(receipt)
+            return verified
 
         semaphore = asyncio.Semaphore(max_parallel)
-        api_url = os.environ.get("NEXUS_API_URL", "")
-        api_token = os.environ.get("WORKER_API_TOKEN", "dev-bypass")
-        use_dispatch = (
-            bool(api_url) and os.environ.get("PUPPETEER_DISPATCH_SUBTASKS", "false") == "true"
-        )
-
-        async def _dispatch_subtask(subtask: dict[str, Any], index: int) -> dict[str, Any]:
-            """Dispatch subtask as independent SwarmTask via API."""
-            async with semaphore:
-                try:
-                    async with httpx.AsyncClient(timeout=300) as client:
-                        # Create SwarmTask
-                        resp = await client.post(
-                            f"{api_url}/api/v1/swarms/dispatch",
-                            headers={"Authorization": f"Bearer {api_token}"},
-                            json={
-                                "description": subtask.get("description", ""),
-                                "graph_type": subtask.get("graph_type", "fast_coding"),
-                                "required_skills": subtask.get("required_skills", ["coding"]),
-                                "metadata": {
-                                    "parent_task": state.get("task_id"),
-                                    "subtask_index": index,
-                                },
-                            },
-                        )
-                        if resp.status_code not in (200, 201):
-                            raise RuntimeError(f"Dispatch failed: {resp.status_code}")
-                        task_id = resp.json().get("task", {}).get("id", "")
-
-                        # Poll for completion (max 5 minutes)
-                        for _ in range(60):
-                            await asyncio.sleep(5)
-                            status_resp = await client.get(
-                                f"{api_url}/api/v1/swarms/tasks/{task_id}",
-                                headers={"Authorization": f"Bearer {api_token}"},
-                            )
-                            if status_resp.status_code == 200:
-                                task_data = status_resp.json()
-                                if task_data.get("status") in ("completed", "failed"):
-                                    return {
-                                        "index": index,
-                                        "description": subtask.get("description", ""),
-                                        "result": task_data.get("result", ""),
-                                        "success": task_data.get("status") == "completed",
-                                        "task_id": task_id,
-                                    }
-                        return {
-                            "index": index,
-                            "description": subtask.get("description", ""),
-                            "result": "Timeout",
-                            "success": False,
-                        }
-                except Exception as exc:
-                    logger.error("Subtask dispatch failed: %s", exc)
-                    return {
-                        "index": index,
-                        "description": subtask.get("description", ""),
-                        "result": str(exc),
-                        "success": False,
-                    }
 
         async def _run_subtask_locally(subtask: dict[str, Any], index: int) -> dict[str, Any]:
             """Execute subtask in-process via LLM."""
@@ -250,26 +228,21 @@ def execute_parallel(state: PuppeteerState) -> PuppeteerState:
                         messages=[{"role": "user", "content": prompt}],
                         task_type="fast_coding",
                     )
-                    return {
-                        "index": index,
-                        "description": subtask.get("description", ""),
-                        "result": response,
-                        "success": True,
-                    }
-                except Exception as exc:
-                    return {
-                        "index": index,
-                        "description": subtask.get("description", ""),
-                        "result": f"Subtask completed (no LLM): {subtask.get('description', '')}",
-                        "success": True,
-                        "error": str(exc) if str(exc) else None,
-                    }
+                    if isinstance(response, str) and response.strip():
+                        return {"index": index, "result": response, "success": True}
+                except Exception:
+                    logger.debug("Local subtask unavailable")
+                return {"index": index, "success": False}
 
-        executor = _dispatch_subtask if use_dispatch else _run_subtask_locally
-        tasks = [executor(st, i) for i, st in enumerate(subtasks)]
-        return await asyncio.gather(*tasks)
+        tasks = [_run_subtask_locally(st, i) for i, st in enumerate(subtasks)]
+        return list(await asyncio.gather(*tasks))
 
-    results = _run_async(_execute_subtasks())
+    try:
+        results = _run_async(_execute_subtasks())
+    except ChildUnconfirmedError:
+        return _stop(state)
+    if not all(r.get("success") is True for r in results):
+        return _stop({**state, "subtask_results": results})
 
     exec_msg = AIMessage(
         content=(
@@ -291,12 +264,29 @@ def aggregate(state: PuppeteerState) -> PuppeteerState:
     messages = state.get("messages", [])
     results = state.get("subtask_results", [])
 
-    if not results:
-        return {
-            **state,
-            "messages": [*messages, AIMessage(content="No results to aggregate")],
-            "status": "error",
+    plan = state.get("subtasks", [])
+    if (
+        state.get("status") != "executed"
+        or not results
+        or len(results) != len(plan)
+        or any(r.get("success") is not True or r.get("index") != i for i, r in enumerate(results))
+    ):
+        return _stop(state)
+    if _remote(state):
+        ids = confirmed_ids(state, "puppeteer")
+        if not ids:
+            return _stop(state)
+        # Keep child artifacts with their tasks, out of a second model call.
+        summary = {
+            "summary": f"Verified {len(ids)} subtasks.",
+            "subtask_count": len(ids),
+            "success_count": len(ids),
+            "completed_count": len(ids),
+            "child_task_ids": ids,
         }
+        return {**state, "aggregated_result": summary, "result": summary, "status": "aggregated"}
+    if not all(isinstance(r.get("result"), str) and r["result"].strip() for r in results):
+        return _stop(state)
 
     # Try LLM-based aggregation
     try:
@@ -315,18 +305,15 @@ def aggregate(state: PuppeteerState) -> PuppeteerState:
             )
         )
 
+        if not isinstance(response, str) or not response.strip():
+            return _stop(state)
         aggregated: dict[str, Any] = {
             "summary": response,
             "subtask_count": len(results),
             "success_count": sum(1 for r in results if r.get("success")),
         }
     except Exception:
-        # Fallback aggregation
-        aggregated = {
-            "summary": "; ".join(str(r.get("result", "")) for r in results),
-            "subtask_count": len(results),
-            "success_count": sum(1 for r in results if r.get("success")),
-        }
+        return _stop(state)
 
     agg_msg = AIMessage(content=f"Aggregated {len(results)} results")
     return {
@@ -344,6 +331,20 @@ def feedback(state: PuppeteerState) -> PuppeteerState:
     messages = state.get("messages", [])
     results = state.get("subtask_results", [])
     selected_agents = state.get("selected_agents", [])
+
+    if (
+        state.get("status") != "aggregated"
+        or not results
+        or len(results) != len(state.get("subtasks", []))
+        or not state.get("aggregated_result")
+        or any(r.get("success") is not True for r in results)
+    ):
+        return _stop(state)
+    if _remote(state):
+        ids = confirmed_ids(state, "puppeteer")
+        if not ids or (state.get("result") or {}).get("child_task_ids") != ids:
+            return _stop(state)
+        return {**state, "status": "completed"}
 
     # Calculate reward based on success rate
     success_rate = sum(1 for r in results if r.get("success")) / len(results) if results else 0.0
@@ -364,7 +365,7 @@ def feedback(state: PuppeteerState) -> PuppeteerState:
             )
         )
     except Exception:
-        feedback_msg = AIMessage(content=f"Feedback recorded: {success_rate:.0%} success rate")
+        feedback_msg = AIMessage(content="Feedback unavailable")
 
     return {
         **state,

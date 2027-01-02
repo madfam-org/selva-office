@@ -274,8 +274,6 @@ _TOOL_REGISTRY: dict[str, Any] = {
     "bash": _bash_tool,
     "shell": _bash_tool,
     "terminal": _bash_tool,
-    "git_push": _git_tool,
-    "git_commit": _git_tool,
     "create_worktree": _git_tool,
     "cleanup_worktree": _git_tool,
 }
@@ -306,6 +304,15 @@ def tool_executor(state: BaseGraphState) -> BaseGraphState:
     if not tool_calls:
         return {**state, "status": "completed", "result": {"output": last_message.content}}
 
+    # A generic tool call carries neither a coding review nor a bound publisher.
+    # Refuse the entire batch before any sibling command can run.
+    if any(call.get("name") in ("git_commit", "git_push") for call in tool_calls):
+        return {
+            **state,
+            "status": "blocked",
+            "result": {"error": "Git publication requires the reviewed coding workflow."},
+        }
+
     # Execute each tool call sequentially.
     results: list[dict[str, Any]] = []
 
@@ -328,34 +335,6 @@ def tool_executor(state: BaseGraphState) -> BaseGraphState:
                         "stderr": bash_result.stderr,
                         "return_code": bash_result.return_code,
                         "success": bash_result.success,
-                    }
-                )
-            elif tool_name == "git_push":
-                repo_path = tool_args.get("repo_path", ".")
-                branch = tool_args.get("branch", "main")
-                push_result = _run_async(_git_tool.push(repo_path, branch))
-                results.append(
-                    {
-                        "tool": tool_name,
-                        "args": tool_args,
-                        "output": push_result.stdout,
-                        "stderr": push_result.stderr,
-                        "return_code": push_result.return_code,
-                        "success": push_result.success,
-                    }
-                )
-            elif tool_name == "git_commit":
-                repo_path = tool_args.get("repo_path", ".")
-                message = tool_args.get("message", "auto-commit")
-                commit_result = _run_async(_git_tool.commit(repo_path, message))
-                results.append(
-                    {
-                        "tool": tool_name,
-                        "args": tool_args,
-                        "output": commit_result.stdout,
-                        "stderr": commit_result.stderr,
-                        "return_code": commit_result.return_code,
-                        "success": commit_result.success,
                     }
                 )
             else:

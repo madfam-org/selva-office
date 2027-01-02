@@ -116,8 +116,8 @@ def test_implement_fails_after_max_retries(tmp_path):
     assert result["status"] == "error"
 
 
-def test_implement_placeholder_only_without_llm(tmp_path):
-    """No LLM configured -- placeholder file (preserved behavior)."""
+def test_implement_stops_without_llm(tmp_path):
+    """An unavailable generator must not create placeholder changes."""
     wt = tmp_path / "worktree"
     wt.mkdir()
     state = _make_state(worktree_path=str(wt))
@@ -135,8 +135,8 @@ def test_implement_placeholder_only_without_llm(tmp_path):
     ):
         result = implement(state)
 
-    assert result["status"] == "implementing"
-    assert (wt / "SELVA_PLACEHOLDER.md").exists()
+    assert result["status"] == "error"
+    assert not list(wt.iterdir())
 
 
 def test_write_files_no_placeholder_when_not_ok(tmp_path):

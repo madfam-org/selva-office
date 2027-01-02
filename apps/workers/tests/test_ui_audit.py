@@ -202,15 +202,22 @@ def test_non_ui_review_is_unchanged() -> None:
 # -- graph wiring -----------------------------------------------------------------------------
 
 
+_PASSED = {
+    "source": "pytest",
+    "iteration": 1,
+    "passed": True,
+    "return_code": 0,
+    "timed_out": False,
+}
+
+
 def test_coding_graph_routes_through_ui_audit() -> None:
     from selva_workers.graphs import coding
 
     graph = coding.build_coding_graph()
     assert {"ui_audit", "review", "push_gate"} <= set(graph.nodes)
-    assert coding._route_after_test({"test_results": {"passed": True}}) == "ui_audit"
-    assert coding._route_after_test({"test_results": {"passed": False}, "iteration": 3}) == (
-        "ui_audit"
-    )
+    assert coding._route_after_test(_ui_state(test_results=_PASSED, status="testing")) == "ui_audit"
+    assert coding._route_after_test({"test_results": {"passed": False}, "iteration": 3}) == END
     assert coding._route_after_review({"status": "blocked"}) == END
     assert coding._route_after_review({"status": "reviewed"}) == "push_gate"
 
@@ -218,7 +225,12 @@ def test_coding_graph_routes_through_ui_audit() -> None:
 def test_push_gate_shows_the_ui_gate_to_the_approver() -> None:
     from selva_workers.graphs import coding
 
-    state = _ui_state(ui_audit={**_report([_FINDING]), "rounds": 2, "unjustified_count": 1})
+    state = _ui_state(
+        ui_audit={**_report([_FINDING]), "rounds": 2, "unjustified_count": 1},
+        test_results=_PASSED,
+        status="reviewed",
+        branch_name="selva/task-test",
+    )
     with patch.object(coding, "interrupt", return_value={"approved": False}) as gate:
         coding.push_gate.__wrapped__(state)  # type: ignore[attr-defined]
     context = gate.call_args.args[0]
@@ -243,7 +255,9 @@ def _graph_without_push_gate():
         "implement", coding._route_after_implement, {"test": "test", END: END}
     )
     graph.add_conditional_edges(
-        "test", coding._route_after_test, {"ui_audit": "ui_audit", "implement": "implement"}
+        "test",
+        coding._route_after_test,
+        {"ui_audit": "ui_audit", "implement": "implement", END: END},
     )
     graph.add_conditional_edges(
         "ui_audit",
@@ -282,7 +296,7 @@ async def test_ui_task_loads_impeccable_and_feeds_findings_back(tmp_path) -> Non
     reports = iter([_report([_FINDING]), _report([])])
     git_instance = MagicMock()
     git_instance.create_worktree = AsyncMock(return_value=str(wt))
-    bash_ok = MagicMock(success=True, stdout="1 passed", stderr="", return_code=0)
+    bash_ok = MagicMock(success=True, stdout="1 passed", stderr="", return_code=0, timed_out=False)
     perm = MagicMock()
     from selva_permissions.types import PermissionLevel
 
@@ -305,7 +319,7 @@ async def test_ui_task_loads_impeccable_and_feeds_findings_back(tmp_path) -> Non
         patch("selva_workers.inference.call_llm", side_effect=fake_llm),
         patch("selva_workers.tools.git_tool.GitTool", return_value=git_instance),
         patch("selva_workers.graphs.coding.check_permission", return_value=perm),
-        patch("selva_workers.graphs.coding._bash_tool.execute", AsyncMock(return_value=bash_ok)),
+        patch("selva_workers.graphs.coding.BashTool.execute", AsyncMock(return_value=bash_ok)),
         patch.object(ui_audit, "_detect", side_effect=lambda wt_, files: next(reports)),
         patch("selva_workers.__main__.GRAPH_BUILDERS", {"coding": _graph_without_push_gate}),
     ):

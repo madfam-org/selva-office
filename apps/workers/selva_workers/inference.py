@@ -317,6 +317,7 @@ async def call_llm(
                 _get_llm_settings().nexus_api_url,
                 event_type="llm.response",
                 event_category="llm",
+                org_id=resolved_org,
                 task_id=task_id,
                 agent_id=agent_id,
                 provider=response.provider,

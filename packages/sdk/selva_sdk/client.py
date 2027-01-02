@@ -12,6 +12,7 @@ import httpx
 from .exceptions import AuthenticationError, NotFoundError, SelvaError, TaskTimeoutError
 from .models import (
     AgentResponse,
+    DispatchGraph,
     DispatchRequest,
     KanbanMetricsResponse,
     KanbanTaskImportResponse,
@@ -68,7 +69,7 @@ class Selva:
     async def dispatch(
         self,
         description: str,
-        graph_type: str = "coding",
+        graph_type: DispatchGraph,
         title: str | None = None,
         assigned_agent_ids: list[str] | None = None,
         required_skills: list[str] | None = None,
@@ -264,7 +265,7 @@ class SelvaSync:
     def dispatch(
         self,
         description: str,
-        graph_type: str = "coding",
+        graph_type: DispatchGraph,
         **kwargs: Any,
     ) -> TaskResponse:
         """Dispatch a new swarm task (blocking)."""

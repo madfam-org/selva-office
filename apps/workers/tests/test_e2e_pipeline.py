@@ -45,9 +45,11 @@ def _build_test_graph():
         CodingState,
         _route_after_implement,
         _route_after_test,
+        _route_after_ui_audit,
         implement,
         plan,
         review,
+        ui_audit,
     )
     from selva_workers.graphs.coding import (
         test as test_node,
@@ -57,6 +59,7 @@ def _build_test_graph():
     graph.add_node("plan", plan)
     graph.add_node("implement", implement)
     graph.add_node("test", test_node)
+    graph.add_node("ui_audit", ui_audit)
     graph.add_node("review", review)
     graph.set_entry_point("plan")
     graph.add_edge("plan", "implement")
@@ -68,6 +71,11 @@ def _build_test_graph():
     graph.add_conditional_edges(
         "test",
         _route_after_test,
+        {"ui_audit": "ui_audit", "implement": "implement", END: END},
+    )
+    graph.add_conditional_edges(
+        "ui_audit",
+        _route_after_ui_audit,
         {"review": "review", "implement": "implement"},
     )
     graph.add_edge("review", END)
@@ -75,8 +83,8 @@ def _build_test_graph():
 
 
 @pytest.mark.asyncio
-async def test_coding_pipeline_mock_llm_succeeds(tmp_path):
-    """Full coding lifecycle with mocked LLM returning valid JSON."""
+async def test_coding_pipeline_without_approval_stops_at_review(tmp_path):
+    """A valid implementation and passing test never substitute for a push."""
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".git").mkdir()
@@ -117,7 +125,7 @@ async def test_coding_pipeline_mock_llm_succeeds(tmp_path):
     git_instance.cleanup_worktree = AsyncMock()
 
     with (
-        patch("selva_workers.__main__._update_task_status", new_callable=AsyncMock),
+        patch("selva_workers.__main__._update_task_status", new_callable=AsyncMock) as update,
         patch("selva_workers.__main__._publish_agent_status", new_callable=AsyncMock),
         patch("selva_workers.__main__._emit_event", new_callable=AsyncMock),
         patch(
@@ -132,6 +140,14 @@ async def test_coding_pipeline_mock_llm_succeeds(tmp_path):
         patch("selva_workers.inference.call_llm", side_effect=mock_llm),
         patch("selva_workers.tools.git_tool.GitTool", return_value=git_instance),
         patch("selva_workers.graphs.coding.check_permission", return_value=_perm_allow()),
+        patch(
+            "selva_workers.graphs.coding.BashTool.execute",
+            AsyncMock(
+                return_value=MagicMock(
+                    success=True, stdout="1 passed", stderr="", return_code=0, timed_out=False
+                )
+            ),
+        ) as runner,
         patch("selva_workers.__main__.GRAPH_BUILDERS", {"coding": _build_test_graph}),
     ):
         from selva_workers.__main__ import process_task
@@ -139,7 +155,10 @@ async def test_coding_pipeline_mock_llm_succeeds(tmp_path):
         data = _task_data(payload={"repo_path": str(repo)})
         await process_task(data)
 
-    assert call_idx["n"] >= 2
+    runner.assert_awaited_once()
+    assert call_idx["n"] >= 3
+    assert update.await_args_list[-1].args[2] == "failed"
+    git_instance.cleanup_worktree.assert_not_awaited()
 
 
 @pytest.mark.asyncio

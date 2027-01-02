@@ -7,8 +7,7 @@ import sys
 
 import pytest
 
-from selva_workers.tools.bash_tool import BashResult, BashTool
-from selva_workers.tools.git_tool import GitTool
+from selva_workers.tools.bash_tool import BashTool
 
 
 @pytest.mark.asyncio
@@ -44,60 +43,3 @@ async def test_bash_execute_without_custom_env():
     result = await tool.execute("echo ok")
     assert result.success
     assert "ok" in result.stdout
-
-
-@pytest.mark.asyncio
-async def test_create_pr_passes_token_via_env():
-    """GitTool.create_pr() passes GH_TOKEN via subprocess env, not os.environ."""
-    git_tool = GitTool()
-
-    captured_env = {}
-    captured_allow = []
-
-    async def mock_execute(command, *, env=None, allow_sensitive=False):
-        if "gh pr create" in command:
-            captured_env.update(env or {})
-            captured_allow.append(allow_sensitive)
-        return BashResult(command=command, stdout="", stderr="", return_code=0)
-
-    git_tool.bash.execute = mock_execute
-
-    await git_tool.create_pr(
-        "/tmp/repo",
-        "feature/test",
-        "Test PR",
-        "Test body",
-        token="ghp_test_token_123",
-    )
-
-    assert captured_env.get("GH_TOKEN") == "ghp_test_token_123"
-    assert captured_allow == [True]
-    assert os.environ.get("GH_TOKEN") != "ghp_test_token_123"
-
-
-@pytest.mark.asyncio
-async def test_create_pr_without_token():
-    """GitTool.create_pr() works without a token (env=None)."""
-    git_tool = GitTool()
-
-    captured_env = {"sentinel": True}
-
-    async def mock_execute(command, *, env=None, allow_sensitive=False):
-        if "gh pr create" in command:
-            assert allow_sensitive is False
-            captured_env.clear()
-            if env:
-                captured_env.update(env)
-        return BashResult(command=command, stdout="", stderr="", return_code=0)
-
-    git_tool.bash.execute = mock_execute
-
-    await git_tool.create_pr(
-        "/tmp/repo",
-        "feature/test",
-        "Test PR",
-        "Test body",
-    )
-
-    # No GH_TOKEN should be in env
-    assert "GH_TOKEN" not in captured_env

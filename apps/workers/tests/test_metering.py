@@ -234,6 +234,55 @@ class TestTaskOrgAttribution:
         return router
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("bound", "explicit", "expected"),
+        [
+            ("fixture-a", None, "fixture-a"),
+            ("fixture-a", "fixture-b", "fixture-b"),
+            (None, None, "default"),
+        ],
+    )
+    @pytest.mark.parametrize("restricted", [False, True])
+    async def test_response_event_uses_same_org_as_routing_and_metering(
+        self, bound: str | None, explicit: str | None, expected: str, restricted: bool
+    ) -> None:
+        from madfam_inference.types import Sensitivity
+        from selva_workers.inference import call_llm, with_task_org
+
+        router = self._router()
+        sensitivity = Sensitivity.RESTRICTED if restricted else Sensitivity.INTERNAL
+        with (
+            patch("selva_workers.config.get_settings") as settings,
+            patch("selva_workers.event_emitter.emit_event", new_callable=AsyncMock) as emit,
+            patch("selva_workers.metering.meter_inference_call", new_callable=AsyncMock) as meter,
+            with_task_org(bound),
+        ):
+            settings.return_value.nexus_api_url = "https://fixture.invalid"
+            assert (
+                await call_llm(
+                    router,
+                    [{"role": "user", "content": "fixture"}],
+                    org_id=explicit,
+                    sensitivity=sensitivity,
+                )
+                == "ok"
+            )
+        router.complete.assert_awaited_once()
+        emit.assert_awaited_once()
+        meter.assert_awaited_once()
+        policy = router.complete.await_args.args[0].policy
+        assert policy.org_id == expected
+        assert policy.sensitivity == sensitivity
+        assert meter.await_args_list[0].kwargs["org_id"] == expected
+        event = emit.await_args_list[0].kwargs
+        assert event["event_type"] == "llm.response"
+        assert event["org_id"] == expected
+        if restricted:
+            assert event["payload"] is None
+        else:
+            assert event["payload"] == {"prompt_snippet": "fixture", "response_text": "ok"}
+
+    @pytest.mark.asyncio
     async def test_task_org_is_bound_for_call_sites_that_do_not_pass_it(self) -> None:
         from selva_workers.inference import call_llm, with_task_org
 

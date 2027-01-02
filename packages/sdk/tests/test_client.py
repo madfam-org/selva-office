@@ -84,7 +84,7 @@ async def test_dispatch_success() -> None:
             base_url="http://test",
             transport=httpx.MockTransport(handle),
         )
-        task = await client.dispatch("Fix login bug")
+        task = await client.dispatch("Fix login bug", graph_type="coding")
         assert task.id == "aaaa-bbbb-cccc"
         assert task.status == "queued"
 
@@ -100,7 +100,7 @@ async def test_dispatch_auth_error() -> None:
             transport=httpx.MockTransport(handle),
         )
         with pytest.raises(AuthenticationError) as exc_info:
-            await client.dispatch("Test")
+            await client.dispatch("Test", graph_type="coding")
         assert exc_info.value.status_code == 401
 
 
@@ -115,7 +115,7 @@ async def test_dispatch_budget_exceeded() -> None:
             transport=httpx.MockTransport(handle),
         )
         with pytest.raises(SelvaError) as exc_info:
-            await client.dispatch("Test")
+            await client.dispatch("Test", graph_type="coding")
         assert exc_info.value.status_code == 402
         assert "budget exceeded" in str(exc_info.value).lower()
 
@@ -250,7 +250,7 @@ def test_sync_dispatch() -> None:
         base_url="http://test",
         transport=httpx.MockTransport(handle),
     )
-    task = client.dispatch("Fix login bug")
+    task = client.dispatch("Fix login bug", graph_type="coding")
     assert task.id == "aaaa-bbbb-cccc"
     client.close()
 

@@ -137,7 +137,7 @@ describe('useTaskDispatch', () => {
     const mockResponse = {
       id: 'task-456',
       description: 'Deploy app',
-      graph_type: 'sequential',
+      graph_type: 'deployment',
       status: 'queued',
       assigned_agent_ids: ['agent-1'],
       created_at: '2025-01-01T00:00:00Z',
@@ -153,7 +153,7 @@ describe('useTaskDispatch', () => {
     await act(async () => {
       await result.current.dispatch({
         description: 'Deploy app',
-        graph_type: 'sequential',
+        graph_type: 'deployment',
       });
     });
 
@@ -233,6 +233,43 @@ describe('useTaskDispatch', () => {
         credentials: 'same-origin',
       }),
     );
+  });
+
+  it.each([true, false])('refuses unsupported input before dispatch (demo %s)', async (demo) => {
+    vi.spyOn(api, 'isDemo').mockReturnValue(demo);
+    const { result } = renderHook(() => useTaskDispatch());
+    for (const kind of [undefined, '', 'crm', 'sequential', 'parallel', 'custom', 'unknown']) {
+      await act(async () => {
+        // Simulate a stale runtime caller that bypassed the type checker.
+        const input = { description: 'Example', graph_type: kind };
+        expect(
+          await result.current.dispatch(input as Parameters<typeof result.current.dispatch>[0]),
+        ).toBeNull();
+      });
+      expect(result.current.status).toBe('error');
+      expect(result.current.error).toBeTruthy();
+      expect(result.current.lastDispatchedTask).toBeNull();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('accepts a saved custom workflow with its supplied reference', async () => {
+    const input = {
+      description: 'Example',
+      graph_type: 'custom' as const,
+      workflow_id: '93a8e7e8-7feb-4c0d-9521-7bc35fdfb12f',
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...input, id: 'job', status: 'queued' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useTaskDispatch());
+    await act(async () => {
+      await result.current.dispatch(input);
+    });
+    expect(result.current.status).toBe('success');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(input);
   });
 
   it('returns mock response in demo mode without fetching', async () => {

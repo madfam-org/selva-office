@@ -250,7 +250,7 @@ class TestDailyTaskLimitEnforcement:
                 headers=auth_headers,
                 json={
                     "description": "Task 1",
-                    "graph_type": "sequential",
+                    "graph_type": "research",
                     "assigned_agent_ids": [agent_id],
                 },
             )
@@ -262,7 +262,7 @@ class TestDailyTaskLimitEnforcement:
                 headers=auth_headers,
                 json={
                     "description": "Task 2",
-                    "graph_type": "sequential",
+                    "graph_type": "research",
                     "assigned_agent_ids": [agent_id],
                 },
             )
@@ -526,7 +526,7 @@ class TestComputeBudgetEnforcement:
                 headers=auth_headers,
                 json={
                     "description": "Should be blocked by budget",
-                    "graph_type": "sequential",
+                    "graph_type": "research",
                     "assigned_agent_ids": [agent_id],
                 },
             )
@@ -583,7 +583,7 @@ class TestComputeBudgetEnforcement:
                 headers=auth_headers,
                 json={
                     "description": "Should pass budget check",
-                    "graph_type": "sequential",
+                    "graph_type": "research",
                     "assigned_agent_ids": [agent_id],
                 },
             )
@@ -637,7 +637,7 @@ class TestComputeBudgetEnforcement:
                 headers=auth_headers,
                 json={
                     "description": "Should proceed despite Dhanam failure",
-                    "graph_type": "sequential",
+                    "graph_type": "research",
                     "assigned_agent_ids": [agent_id],
                 },
             )

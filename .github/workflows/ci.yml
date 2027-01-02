@@ -427,6 +427,16 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://selva:selva@localhost:5432/selva
           REDIS_URL: redis://localhost:6379
 
+      - name: Execution choices and malformed task receipts
+        run: |
+          uv run pytest packages/a2a/tests -q
+          uv run pytest packages/sdk/tests -q
+          uv run pytest packages/tools/tests/test_a2a_choice.py -q
+          uv run pytest packages/workflows/tests/test_validator.py -q
+          uv run pytest packages/redis-pool/tests -q
+        env:
+          ENVIRONMENT: development
+
       - name: Financial evidence and fiscal execution containment
         run: |
           uv run pytest \
@@ -490,6 +500,9 @@ jobs:
           (cd apps/workers && uv run pytest \
             tests/test_tool_subprocess_env.py \
             tests/test_git_credential_isolation.py \
+            tests/test_git_credentials.py \
+            tests/test_git_tool.py \
+            tests/test_worktree_preservation.py \
             tests/test_coding_test_command.py \
             -q)
         env:
@@ -737,10 +750,23 @@ jobs:
         run: |
           cd apps/workers
           uv run pytest \
+            tests/test_http_retry.py \
             tests/test_task_status.py \
             tests/test_event_emitter.py \
             tests/test_interrupt_handler.py \
             tests/test_learning.py \
+            tests/test_child_tasks.py \
+            tests/test_coding_evidence.py \
+            tests/test_coding_worktree.py \
+            tests/test_crm_graph.py \
+            tests/test_e2e_pipeline.py \
+            tests/test_implement_retries.py \
+            tests/test_implement_writes.py \
+            tests/test_metering.py \
+            tests/test_pr_creation.py \
+            tests/test_puppeteer_graph.py \
+            tests/test_research_search.py \
+            tests/test_test_node_async.py \
             --cov=selva_workers.task_status \
             --cov=selva_workers.event_emitter \
             --cov=selva_workers.interrupt_handler \
@@ -758,6 +784,9 @@ jobs:
             tests/test_main_lifecycle.py \
             tests/test_worker_concurrency.py \
             tests/test_repo_validation.py \
+            tests/test_dispatch_quarantine.py \
+            tests/test_dispatch_hold.py \
+            tests/test_custom_completion.py \
             --cov=selva_workers.__main__ \
             --cov-report=term-missing \
             --cov-fail-under=75 \

@@ -1,30 +1,23 @@
-"""Project workflow graph — multi-day orchestration for strategic goals.
-
-Designed for Oráculo (Strategic Advisor) and Centinela (Chief of Staff).
-Decomposes a high-level goal into milestones, dispatches daily tasks,
-monitors progress, and adjusts plan based on results.
-
-Graph: analyze → decompose → schedule → dispatch_batch → monitor → adjust → (loop or report)
-"""
+"""Plan a bounded sequence and advance only after each verified child completion."""
 
 from __future__ import annotations
 
 import json
-import logging
-import os
 from typing import Any
 
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, StateGraph
 
+from ..child_tasks import ChildUnconfirmedError, confirmed_ids, run_child, valid_plan
 from ..event_emitter import instrumented_node
 from .base import BaseGraphState
 from .base import run_async as _run_async
 
-logger = logging.getLogger(__name__)
 
-
-class ProjectState(BaseGraphState):
+class ProjectState(BaseGraphState, total=False):
+    org_id: str
+    children_claimed: bool
+    child_deadline: float
     goal: str
     milestones: list[dict[str, Any]]
     current_milestone: int
@@ -33,6 +26,18 @@ class ProjectState(BaseGraphState):
     adjustments: list[str]
     iteration: int
     max_iterations: int
+
+
+def _stop(state: ProjectState) -> ProjectState:
+    return {
+        **state,
+        "messages": [
+            *state.get("messages", []),
+            AIMessage(content="Project completion unconfirmed"),
+        ],
+        "status": "error",
+        "result": {"error": "project_incomplete"},
+    }
 
 
 @instrumented_node
@@ -45,6 +50,9 @@ def analyze(state: ProjectState) -> ProjectState:
     if not locale:
         wf_vars = state.get("workflow_variables", {})
         locale = wf_vars.get("locale", "en") if isinstance(wf_vars, dict) else "en"
+
+    if not state.get("children_claimed") or not isinstance(goal, str) or not goal.strip():
+        return _stop(state)
 
     async def _analyze() -> str:
         try:
@@ -81,17 +89,23 @@ def analyze(state: ProjectState) -> ProjectState:
                 messages=[{"role": "user", "content": prompt}],
                 task_type="planning",
             )
-        except Exception as exc:
-            return json.dumps(
-                {
-                    "constraints": ["LLM unavailable"],
-                    "resources": ["10 MADFAM agents"],
-                    "risks": [str(exc)],
-                    "metrics": ["task completion rate"],
-                }
-            )
+        except Exception:
+            return ""
 
     analysis = _run_async(_analyze())
+    try:
+        parsed = json.loads(analysis)
+    except (ValueError, TypeError):
+        return _stop(state)
+    if (
+        not isinstance(parsed, dict)
+        or not all(
+            isinstance(parsed.get(key), list)
+            for key in ("constraints", "resources", "risks", "metrics")
+        )
+        or not parsed["metrics"]
+    ):
+        return _stop(state)
     return {
         **state,
         "goal": goal,
@@ -102,7 +116,9 @@ def analyze(state: ProjectState) -> ProjectState:
 
 @instrumented_node
 def decompose(state: ProjectState) -> ProjectState:
-    """Decompose the goal into ordered milestones with estimated timelines."""
+    """Decompose the goal into ordered milestones with explicit execution kinds."""
+    if state.get("status") != "analyzed":
+        return _stop(state)
     messages = state.get("messages", [])
     goal = state.get("goal", "")
     locale = state.get("locale", "")
@@ -118,191 +134,118 @@ def decompose(state: ProjectState) -> ProjectState:
             if locale == "es-MX":
                 prompt = (
                     "Descomponga este objetivo en 3-7 hitos secuenciales.\n"
-                    "Cada hito debe ser alcanzable en 1-5 dias.\n\n"
+                    "Cada hito debe tener un tipo explicito y una descripcion completa.\n\n"
                     f"Objetivo: {goal}\n\n"
                     'Responda en arreglo JSON: [{"title": str, "description": str, '
-                    '"graph_type": str (coding|research|crm|review|deployment), '
-                    '"required_skills": [str], "estimated_days": int}]'
+                    '"graph_type": str (coding|research), '
+                    '"required_skills": [str]}]'
                 )
             else:
                 prompt = (
                     "Decompose this goal into 3-7 sequential milestones.\n"
-                    "Each milestone should be achievable in 1-5 days.\n\n"
+                    "Give each milestone an explicit type and a self-contained description.\n\n"
                     f"Goal: {goal}\n\n"
                     'Respond in JSON array: [{"title": str, "description": str, '
-                    '"graph_type": str (coding|research|crm|review|deployment), '
-                    '"required_skills": [str], "estimated_days": int}]'
+                    '"graph_type": str (coding|research), '
+                    '"required_skills": [str]}]'
                 )
             resp = await call_llm(
                 router,
                 messages=[{"role": "user", "content": prompt}],
                 task_type="planning",
             )
-            fallback = [
-                {
-                    "title": "Execute goal",
-                    "description": goal,
-                    "graph_type": "research",
-                    "required_skills": ["research"],
-                    "estimated_days": 3,
-                }
-            ]
-            return json.loads(resp) if resp.strip().startswith("[") else fallback
+            planned = json.loads(resp)
+            return planned if isinstance(planned, list) and valid_plan(planned, 7) else []
         except Exception:
-            return [
-                {
-                    "title": "Execute goal",
-                    "description": goal,
-                    "graph_type": "research",
-                    "required_skills": ["research"],
-                    "estimated_days": 3,
-                }
-            ]
+            return []
 
     milestones = _run_async(_decompose())
+    if not milestones:
+        return _stop(state)
     return {
         **state,
         "milestones": milestones,
         "current_milestone": 0,
-        "messages": [*messages, AIMessage(content=f"Decomposed into {len(milestones)} milestones")],
-        "status": "decomposed",
+        "iteration": 0,
+        "dispatched_tasks": [],
+        "completed_tasks": [],
+        "messages": [*messages, AIMessage(content=f"Planned {len(milestones)} milestones")],
+        "status": "planned",
     }
 
 
 @instrumented_node
 def dispatch_batch(state: ProjectState) -> ProjectState:
-    """Dispatch tasks for the current milestone."""
-    messages = state.get("messages", [])
+    """Submit one milestone once. A lost reply must never start a replacement."""
     milestones = state.get("milestones", [])
-    current = state.get("current_milestone", 0)
-    dispatched = state.get("dispatched_tasks", [])
+    slot = state.get("current_milestone", 0)
+    sent = state.get("dispatched_tasks", [])
+    done = state.get("completed_tasks", [])
+    if (
+        state.get("status") not in ("planned", "milestone_complete")
+        or not valid_plan(milestones, 7)
+        or not len(done) == slot == len(sent) < len(milestones)
+        or slot >= state.get("max_iterations", 7)
+    ):
+        return _stop(state)
 
-    if current >= len(milestones):
-        return {
-            **state,
-            "messages": [*messages, AIMessage(content="All milestones dispatched")],
-            "status": "all_dispatched",
-        }
-
-    milestone = milestones[current]
-    api_url = os.environ.get("NEXUS_API_URL", "")
-    api_token = os.environ.get("WORKER_API_TOKEN", "dev-bypass")
-
-    async def _dispatch() -> dict[str, Any]:
-        if not api_url:
-            return {"milestone": current, "task_id": "local-sim", "status": "simulated"}
-
-        import httpx
-
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(
-                f"{api_url}/api/v1/swarms/dispatch",
-                headers={"Authorization": f"Bearer {api_token}"},
-                json={
-                    "description": (
-                        f"[Project M{current + 1}] "
-                        f"{milestone.get('title', '')}: "
-                        f"{milestone.get('description', '')}"
-                    ),
-                    "graph_type": milestone.get("graph_type", "research"),
-                    "required_skills": milestone.get("required_skills", ["research"]),
-                    "metadata": {
-                        "project_milestone": current,
-                        "milestone_title": milestone.get("title", ""),
-                    },
-                },
-            )
-            if resp.status_code in (200, 201):
-                task_id = resp.json().get("task", {}).get("id", "")
-                return {"milestone": current, "task_id": task_id, "status": "dispatched"}
-            return {
-                "milestone": current,
-                "task_id": "",
-                "status": "failed",
-                "error": resp.text[:200],
-            }
-
-    result = _run_async(_dispatch())
+    try:
+        receipt = _run_async(run_child(state, "project", milestones[slot], slot))
+    except ChildUnconfirmedError:
+        return _stop(state)
     return {
         **state,
-        "dispatched_tasks": [*dispatched, result],
-        "messages": [
-            *messages,
-            AIMessage(content=f"Milestone {current + 1} dispatched: {milestone.get('title', '')}"),
-        ],
-        "status": "dispatched",
+        "dispatched_tasks": [*sent, receipt],
+        "status": "confirming",
     }
 
 
 @instrumented_node
 def monitor(state: ProjectState) -> ProjectState:
-    """Check if the current milestone's task is complete."""
-    messages = state.get("messages", [])
-    dispatched = state.get("dispatched_tasks", [])
-    completed = state.get("completed_tasks", [])
-    current = state.get("current_milestone", 0)
-
-    if not dispatched:
-        return {**state, "status": "no_tasks"}
-
-    latest = dispatched[-1]
-    if latest.get("status") == "simulated":
-        return {
-            **state,
-            "completed_tasks": [*completed, {**latest, "status": "completed"}],
-            "current_milestone": current + 1,
-            "messages": [
-                *messages,
-                AIMessage(content=f"Milestone {current + 1} completed (simulated)"),
-            ],
-            "status": "milestone_complete",
-        }
-
-    # In a real implementation, poll the task status
-    # For now, mark as complete to advance the project
+    """Check the evidence for the entire completed prefix before advancing."""
+    slot = state.get("current_milestone", 0)
+    sent = state.get("dispatched_tasks", [])
+    if state.get("status") != "confirming" or len(sent) != slot + 1:
+        return _stop(state)
+    prefix = {
+        **state,
+        "milestones": state.get("milestones", [])[: slot + 1],
+        "completed_tasks": sent,
+    }
+    if not confirmed_ids(prefix, "project"):
+        return _stop(state)
     return {
         **state,
-        "completed_tasks": [*completed, {**latest, "status": "completed"}],
-        "current_milestone": current + 1,
-        "messages": [*messages, AIMessage(content=f"Milestone {current + 1} complete")],
+        "completed_tasks": sent,
+        "current_milestone": slot + 1,
+        "iteration": slot + 1,
         "status": "milestone_complete",
     }
 
 
 @instrumented_node
 def report(state: ProjectState) -> ProjectState:
-    """Generate final project report."""
-    messages = state.get("messages", [])
-    milestones = state.get("milestones", [])
-    completed = state.get("completed_tasks", [])
-    adjustments = state.get("adjustments", [])
+    """Never publish an empty, partial, repeated or simulated receipt."""
+    ids = confirmed_ids(state, "project")
+    if state.get("status") != "milestone_complete" or not ids:
+        return _stop(state)
 
-    summary = (
-        f"# Project Report\n\n"
-        f"**Goal**: {state.get('goal', '')}\n"
-        f"**Milestones**: {len(milestones)} planned, {len(completed)} completed\n"
-        f"**Adjustments**: {len(adjustments)}\n\n"
-        f"## Milestones\n"
-    )
-    for i, m in enumerate(milestones):
-        status = "✅" if i < len(completed) else "⏳"
-        summary += f"{status} {i + 1}. {m.get('title', '')}\n"
-
+    summary = f"Completed {len(ids)} of {len(ids)} milestones."
     return {
         **state,
-        "messages": [*messages, AIMessage(content=summary)],
+        "messages": [*state.get("messages", []), AIMessage(content=summary)],
         "status": "completed",
+        "result": {"summary": summary, "completed_count": len(ids), "child_task_ids": ids},
     }
 
 
 def should_continue(state: ProjectState) -> str:
-    """Route: continue dispatching milestones or generate report."""
     current = state.get("current_milestone", 0)
-    milestones = state.get("milestones", [])
-    iteration = state.get("iteration", 0)
-    max_iter = state.get("max_iterations", 20)
-
-    if current >= len(milestones) or iteration >= max_iter:
+    if (
+        state.get("status") != "milestone_complete"
+        or current >= len(state.get("milestones", []))
+        or current >= state.get("max_iterations", 7)
+    ):
         return "report"
     return "dispatch_batch"
 

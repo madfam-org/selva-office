@@ -6,6 +6,40 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .schema import EdgeDefinition, NodeDefinition, NodeType, WorkflowDefinition
+from .serializer import WorkflowSerializer
+
+# Exact node IDs reserved by LangGraph 1.2.14 at add_node or final validation.
+# Recheck graph/state.py and pregel/_validate.py on a lock update. Keep validation
+# independent of private runtime imports, plugin loading and graph construction.
+_RESERVED_NODE_IDS = frozenset(
+    {
+        "__end__",
+        "__error__",
+        "__error_source_node__",
+        "__input__",
+        "__interrupt__",
+        "__no_writes__",
+        "__pregel_checkpointer",
+        "__pregel_pull",
+        "__pregel_push",
+        "__pregel_read",
+        "__pregel_replay_state",
+        "__pregel_resume_map",
+        "__pregel_resuming",
+        "__pregel_send",
+        "__pregel_stream",
+        "__pregel_stream_messages_v2",
+        "__pregel_task_id",
+        "__pregel_timed_attempt_observer",
+        "__resume__",
+        "__snapshot_bumps__",
+        "__start__",
+        "checkpoint_id",
+        "checkpoint_map",
+        "checkpoint_ns",
+        "configurable",
+    }
+)
 
 
 @dataclass
@@ -33,12 +67,21 @@ class ValidationResult:
 class WorkflowValidator:
     """Validates a WorkflowDefinition for structural correctness."""
 
+    def is_valid_yaml(self, definition: str) -> bool:
+        """Check a saved definition for dispatch without exposing its contents."""
+        try:
+            return self.validate(WorkflowSerializer.from_yaml(definition)).is_valid
+        except Exception:
+            # Old stored definitions may fail to parse or validate. The editor
+            # has its own detailed diagnostics. Queue readers must keep scanning.
+            return False
+
     def validate(self, workflow: WorkflowDefinition) -> ValidationResult:
         result = ValidationResult()
 
         node_map = {n.id: n for n in workflow.nodes}
 
-        self._check_unique_ids(workflow.nodes, result)
+        self._check_node_ids(workflow.nodes, result)
         self._check_entry_node(workflow, node_map, result)
         self._check_edge_references(workflow.edges, node_map, result)
         self._check_orphan_nodes(workflow, node_map, result)
@@ -49,9 +92,17 @@ class WorkflowValidator:
 
         return result
 
-    def _check_unique_ids(self, nodes: list[NodeDefinition], result: ValidationResult) -> None:
+    def _check_node_ids(self, nodes: list[NodeDefinition], result: ValidationResult) -> None:
         seen: set[str] = set()
         for node in nodes:
+            if node.id in _RESERVED_NODE_IDS:
+                result.errors.append(
+                    ValidationError(
+                        code="RESERVED_NODE_ID",
+                        message="This node ID is reserved by the workflow runtime.",
+                        node_id=node.id,
+                    )
+                )
             if node.id in seen:
                 result.errors.append(
                     ValidationError(

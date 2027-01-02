@@ -16,7 +16,7 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from .schema import AgentCard, AgentSkill, TaskRequest, TaskResponse, TaskStatus
@@ -29,6 +29,10 @@ TaskDispatcher = Callable[[TaskRequest], Awaitable[str]]
 TaskStatusGetter = Callable[[str], Awaitable[TaskResponse]]
 
 
+async def _request_body(req: TaskRequest) -> TaskRequest:
+    return req
+
+
 def create_a2a_router(
     agent_name: str = "Selva Office",
     base_url: str = "",
@@ -37,6 +41,7 @@ def create_a2a_router(
     get_task_status: TaskStatusGetter | None = None,
     task_dependencies: Sequence[Any] | None = None,
     allow_anonymous_tasks: bool = False,
+    task_request: Callable[..., Awaitable[TaskRequest]] = _request_body,
 ) -> APIRouter:
     """Build a FastAPI router implementing the A2A protocol.
 
@@ -58,6 +63,9 @@ def create_a2a_router(
         FastAPI dependencies (``Depends(...)``) applied to every ``tasks/*``
         route, typically one that authenticates the calling agent. The agent
         card stays public.
+    task_request:
+        Optional FastAPI body dependency for a host-specific TaskRequest subtype.
+        Validation runs after caller dependencies and before dispatch or SSE.
     allow_anonymous_tasks:
         Must be ``True`` to mount task handlers without ``task_dependencies``.
         Without either, building the router raises ``ValueError`` so a host
@@ -69,6 +77,7 @@ def create_a2a_router(
             "or an explicit allow_anonymous_tasks=True"
         )
     task_deps = list(task_dependencies or [])
+    request_body = Depends(task_request)
     router = APIRouter(prefix="/a2a", tags=["A2A Protocol"])
 
     @router.get("/.well-known/agent.json", response_model=AgentCard)
@@ -78,7 +87,7 @@ def create_a2a_router(
         return AgentCard(name=agent_name, url=base_url, skills=skills)
 
     @router.post("/tasks/send", response_model=TaskResponse, dependencies=task_deps)
-    async def send_task(req: TaskRequest) -> TaskResponse:
+    async def send_task(req: TaskRequest = request_body) -> TaskResponse:
         """Accept a task from an external agent (one-shot)."""
         if not dispatch_task:
             raise HTTPException(status_code=501, detail="Task dispatch not configured")
@@ -101,7 +110,7 @@ def create_a2a_router(
             raise HTTPException(status_code=502, detail="Internal status lookup error") from None
 
     @router.post("/tasks/sendSubscribe", dependencies=task_deps)
-    async def send_subscribe(req: TaskRequest) -> StreamingResponse:
+    async def send_subscribe(req: TaskRequest = request_body) -> StreamingResponse:
         """Accept a task and stream status updates via SSE."""
         if not dispatch_task:
             raise HTTPException(status_code=501, detail="Task dispatch not configured")

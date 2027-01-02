@@ -21,7 +21,7 @@ class A2AClient:
         card = await client.discover("https://other-agent.example.com/a2a")
         resp = await client.send_task(
             "https://other-agent.example.com/a2a",
-            TaskRequest(description="Review this PR"),
+            TaskRequest(description="Review this PR", graph_type="coding"),
         )
     """
 

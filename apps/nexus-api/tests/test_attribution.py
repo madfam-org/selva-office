@@ -2,18 +2,16 @@
 
 Covers:
 - `extract_lead_id` prefers explicit lead_id, falls through to deterministic hash.
-- Hot-lead webhook preserves lead_id into the XADD SwarmTask payload.
-- Webhook emits `lead.qualified` to PostHog with lead_id as distinct_id.
-- Webhook does NOT use contact_email as distinct_id (would fork funnel).
+- Unavailable hot-lead dispatch cannot attribute a lead or a successful task.
+- Attribution uses lead_id rather than contact_email as distinct_id.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import httpx
 
@@ -116,145 +114,39 @@ class TestEmitLeadQualified:
 
 
 # ---------------------------------------------------------------------------
-# Webhook threads lead_id into SwarmTask payload
+# A rejected webhook neither qualifies a lead nor attributes a task.
 # ---------------------------------------------------------------------------
 
 
-class TestWebhookLeadIdPropagation:
-    """Verify the CRM webhook preserves lead_id into the dispatched task."""
-
-    async def test_explicit_lead_id_preserved_to_task_payload(
-        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
-    ) -> None:
-        mock_playbook = {
-            "id": "pb-t32-1",
-            "name": "Lead Response",
-            "trigger_event": "crm:hot_lead",
-            "allowed_actions": ["api_call", "email_send"],
-            "token_budget": 50,
-            "financial_cap_cents": 0,
-            "require_approval": False,
-            "enabled": True,
-            "org_id": "test",
-            "created_at": "2026-01-01T00:00:00Z",
-        }
-
-        captured_messages: list[dict] = []
-
-        async def _capture_xadd(*args: object, **kwargs: object) -> None:
-            if len(args) >= 3 and isinstance(args[2], dict):
-                captured_messages.append(json.loads(args[2]["data"]))
-
-        mock_redis_pool = MagicMock()
-        mock_redis_pool.execute_with_retry = AsyncMock(side_effect=_capture_xadd)
-
-        with (
-            patch(
-                "nexus_api.routers.playbooks._playbooks",
-                {"pb-t32-1": mock_playbook},
-            ),
-            patch(
-                "nexus_api.routers.crm_webhooks.get_redis_pool",
-                return_value=mock_redis_pool,
-            ),
-            patch("nexus_api.attribution.track") as mock_track,
-        ):
-            payload = {
-                "event": "lead.hot",
-                "data": {
-                    "lead_id": "lead-t32-abc",
-                    "contact_name": "Lupita",
-                    "contact_email": "lupita@acme.mx",
-                    "utm_source": "selva",
-                },
-            }
-            resp = await client.post(
+async def test_unavailable_webhook_has_no_attribution(
+    client: httpx.AsyncClient, signed_crm_event: SignEvent
+) -> None:
+    playbook = {
+        "id": "fixture",
+        "name": "Fixture",
+        "trigger_event": "crm:hot_lead",
+        "enabled": True,
+        "require_approval": False,
+    }
+    with (
+        patch("nexus_api.routers.playbooks._playbooks", {"fixture": playbook}),
+        patch(
+            "nexus_api.routers.crm_webhooks.tenant_session", side_effect=AssertionError
+        ) as session,
+        patch("nexus_api.routers.crm_webhooks.extract_lead_id") as identify,
+        patch("nexus_api.routers.crm_webhooks.emit_lead_qualified") as qualify,
+        patch("nexus_api.analytics.track") as track,
+    ):
+        for data in ({"lead_id": "fixture"}, {"contact_email": "review@example.invalid"}):
+            response = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                **signed_crm_event(payload),
+                **signed_crm_event({"event": "lead.hot", "data": data}),
             )
-            assert resp.status_code == 200, resp.text
-            body = resp.json()
-            assert body["status"] == "dispatched"
-            assert body["lead_id"] == "lead-t32-abc"
-
-            # SwarmTask payload preserves lead_id
-            assert len(captured_messages) == 1
-            msg = captured_messages[0]
-            assert msg["lead_id"] == "lead-t32-abc"
-            assert msg["payload"]["lead_id"] == "lead-t32-abc"
-            assert msg["payload"]["utm_source"] == "selva"
-            assert msg["payload"]["utm_campaign"] == "hot_lead_auto"
-
-            # PostHog lead.qualified fired with lead_id as distinct_id
-            mock_track.assert_called_once()
-            distinct_id, event_name, props = mock_track.call_args[0]
-            assert distinct_id == "lead-t32-abc"
-            assert event_name == EVENT_LEAD_QUALIFIED
-            assert props["lead_id"] == "lead-t32-abc"
-            assert props["playbook"] == "Lead Response"
-            assert props["recipient_domain"] == "acme.mx"
-
-    async def test_missing_lead_id_derives_deterministic_fallback(
-        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
-    ) -> None:
-        """Webhook retries with same contact+activity must produce same lead_id."""
-        mock_playbook = {
-            "id": "pb-t32-2",
-            "name": "Lead Response",
-            "trigger_event": "crm:hot_lead",
-            "allowed_actions": ["api_call"],
-            "token_budget": 50,
-            "financial_cap_cents": 0,
-            "require_approval": False,
-            "enabled": True,
-            "org_id": "test",
-            "created_at": "2026-01-01T00:00:00Z",
-        }
-
-        captured_messages: list[dict] = []
-
-        async def _capture_xadd(*args: object, **kwargs: object) -> None:
-            if len(args) >= 3 and isinstance(args[2], dict):
-                captured_messages.append(json.loads(args[2]["data"]))
-
-        mock_redis_pool = MagicMock()
-        mock_redis_pool.execute_with_retry = AsyncMock(side_effect=_capture_xadd)
-
-        payload = {
-            "event": "lead.hot",
-            "data": {
-                # No explicit lead_id — rely on fallback hash
-                "contact_email": "det@example.com",
-                "activity_id": "act-777",
-            },
-        }
-
-        with (
-            patch(
-                "nexus_api.routers.playbooks._playbooks",
-                {"pb-t32-2": mock_playbook},
-            ),
-            patch(
-                "nexus_api.routers.crm_webhooks.get_redis_pool",
-                return_value=mock_redis_pool,
-            ),
-            patch("nexus_api.attribution.track"),
-        ):
-            resp1 = await client.post(
-                "/api/v1/gateway/phynd-crm",
-                **signed_crm_event(payload),
-            )
-            resp2 = await client.post(
-                "/api/v1/gateway/phynd-crm",
-                **signed_crm_event(payload),
-            )
-            assert resp1.status_code == 200
-            assert resp2.status_code == 200
-            # Same inputs → same lead_id (retry-safe attribution)
-            assert resp1.json()["lead_id"] == resp2.json()["lead_id"]
-            assert resp1.json()["lead_id"].startswith("lead_")
-            assert len(captured_messages) == 2
-            assert captured_messages[0]["lead_id"] == captured_messages[1]["lead_id"]
+            assert response.status_code == 422
+        session.assert_not_called()
+        identify.assert_not_called()
+        qualify.assert_not_called()
+        track.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

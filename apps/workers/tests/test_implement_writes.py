@@ -162,7 +162,7 @@ class TestImplementWritesFiles:
         assert (tmp_path / "app.py").read_text() == "print('app')"
         assert result["code_changes"][-1]["files_modified"] == ["app.py"]
 
-    def test_implement_falls_back_to_placeholder(self, tmp_path: Path) -> None:
+    def test_implement_stops_without_providers(self, tmp_path: Path) -> None:
         from selva_workers.graphs.coding import implement
 
         with patch(
@@ -183,8 +183,9 @@ class TestImplementWritesFiles:
                 }
             )
 
-        assert (tmp_path / "SELVA_PLACEHOLDER.md").exists()
-        assert "SELVA_PLACEHOLDER.md" in result["code_changes"][-1]["files_modified"]
+        assert result["status"] == "error"
+        assert not result.get("code_changes")
+        assert not list(tmp_path.iterdir())
 
     def test_implement_blocked_by_permission_deny(self) -> None:
         from selva_workers.graphs.coding import implement

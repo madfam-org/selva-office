@@ -689,7 +689,6 @@ _EVENT_TYPE_TO_GRAPH: dict[str, str] = {
     "pr_review_requested": "coding",
     "ci_failure": "coding",
     "escalation": "research",
-    "sla_breach": "crm",
 }
 
 MAX_TASKS_PER_WAVE = 10
@@ -706,14 +705,29 @@ async def _handle_wave(wave_data: dict[str, Any], *, org_id: str = "default") ->
     source = wave_data.get("source", "unknown")
     created = 0
 
+    # Apply the cap before filtering. Never turn an unknown event into research.
+    if not isinstance(events, list):
+        _wave_logger.warning("Skipping wave without an event list")
+        return
+    routed: list[tuple[dict[str, Any], str]] = []
+    for event in events[:MAX_TASKS_PER_WAVE]:
+        event_type = event.get("type") if isinstance(event, dict) else None
+        graph_type = _EVENT_TYPE_TO_GRAPH.get(event_type) if isinstance(event_type, str) else None
+        # Waves lack a reviewed CRM assignment, including for SLA breaches.
+        if graph_type is None or graph_type == "crm":
+            _wave_logger.warning("Skipping wave event without a supported graph mapping")
+            continue
+        routed.append((event, graph_type))
+    if not routed:
+        return
+
     # _handle_wave INSERTs new SwarmTask rows on behalf of the wave's
     # tenant. tenant_session(org_id) ensures the INSERT passes RLS
     # Phase 1.5 strict-mode policy (which requires
     # ``app.current_org_id == swarm_tasks.org_id``).
     async with tenant_session(org_id=org_id) as session:
-        for event in events[:MAX_TASKS_PER_WAVE]:
-            event_type = event.get("type", "")
-            graph_type = _EVENT_TYPE_TO_GRAPH.get(event_type, "research")
+        for event, graph_type in routed:
+            event_type = event["type"]
             payload = event.get("payload", {})
 
             task = SwarmTask(

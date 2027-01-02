@@ -93,6 +93,7 @@ async def fire_and_forget_request(
     timeout: float = 5.0,
     max_retries: int = 3,
     base_delay: float = 0.5,
+    expected_status: int | None = None,
 ) -> bool:
     """Make an HTTP request with retries and circuit breaker.
 
@@ -117,6 +118,8 @@ async def fire_and_forget_request(
                             resp.status_code,
                             resp.text[:200],
                         )
+                    if expected_status is not None:
+                        return resp.status_code == expected_status
                     return resp.status_code < 400
                 # 5xx -> retry
                 logger.warning(

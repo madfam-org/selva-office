@@ -3,7 +3,7 @@
 Covers:
 - HMAC signature verification
 - CRM event → internal event mapping
-- Playbook matching and auto-dispatch flow
+- Playbook matching and unavailable automatic CRM dispatch
 - Unknown event types are acknowledged but ignored
 - Invalid JSON handling
 - Signature verification failure
@@ -220,122 +220,91 @@ class TestCRMWebhookValidation:
 
 
 class TestCRMAutoDispatch:
-    """Verify auto-dispatch creates a task when a matching playbook exists."""
+    """An enabled playbook cannot supply a verified email assignment."""
 
-    async def test_dispatch_on_matching_playbook(
-        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    @pytest.mark.parametrize(
+        ("event", "trigger"),
+        [
+            ("lead.hot", "crm:hot_lead"),
+            ("lead.created", "crm:lead_created"),
+            ("opportunity.created", "crm:opportunity_created"),
+        ],
+    )
+    @pytest.mark.parametrize("include_hints", [False, True])
+    async def test_automatic_email_never_starts_a_task(
+        self,
+        client: httpx.AsyncClient,
+        signed_crm_event: SignEvent,
+        event: str,
+        trigger: str,
+        include_hints: bool,
     ) -> None:
-        """lead.hot event with a matching 'Lead Response' playbook dispatches a task."""
-        mock_playbook = {
-            "id": "pb-test-001",
-            "name": "Lead Response",
-            "trigger_event": "crm:hot_lead",
-            "allowed_actions": ["api_call", "email_send"],
-            "token_budget": 50,
-            "financial_cap_cents": 0,
-            "require_approval": False,
+        playbook = {
+            "id": "fixture",
+            "name": "Fixture",
+            "trigger_event": trigger,
             "enabled": True,
-            "org_id": "test",
-            "created_at": "2026-01-01T00:00:00Z",
+            "require_approval": False,
+            "allowed_actions": ["email_send"],
         }
-
-        mock_redis_pool = MagicMock()
-        mock_redis_pool.execute_with_retry = AsyncMock()
+        payload = _make_crm_event(event)
+        payload["event_id"] = "fixture-event"
+        if include_hints:
+            hints = {"recipient": "review@example.invalid", "assigned_agent_ids": ["fixture"]}
+            payload.update(hints)
+            payload["data"] = {**hints, "contact_email": hints["recipient"]}
 
         with (
+            patch("nexus_api.routers.playbooks._playbooks", {"fixture": playbook}),
+            patch("nexus_api.routers.crm_webhooks._idempotency_key") as key,
             patch(
-                "nexus_api.routers.playbooks._playbooks",
-                {"pb-test-001": mock_playbook},
-            ),
-            patch(
-                "nexus_api.routers.crm_webhooks.get_redis_pool",
-                return_value=mock_redis_pool,
-            ),
+                "nexus_api.routers.crm_webhooks.tenant_session", side_effect=AssertionError
+            ) as session,
+            patch("nexus_api.routers.crm_webhooks.get_redis_pool") as redis,
         ):
-            payload = _make_crm_event(
-                "lead.hot",
-                {
-                    "contact_name": "Juan Garcia",
-                    "contact_email": "juan@example.com",
-                },
-            )
-            resp = await client.post(
-                "/api/v1/gateway/phynd-crm",
-                **signed_crm_event(payload),
-            )
-            assert resp.status_code == 200
-            data = resp.json()
-            assert data["status"] == "dispatched"
-            assert data["playbook"] == "Lead Response"
-            assert data["graph_type"] == "crm"
-            assert "task_id" in data
+            request = signed_crm_event(payload)
+            request["headers"]["Idempotency-Key"] = "fixture-key"
+            for _ in range(2):
+                response = await client.post("/api/v1/gateway/phynd-crm", **request)
+                assert response.status_code == 422
+                assert response.json() == {
+                    "detail": "Webhook email is unavailable. Verify recipient and agent separately."
+                }
+            key.assert_not_called()
+            session.assert_not_called()
+            redis.assert_not_called()
 
-            # Verify Redis XADD was called
-            mock_redis_pool.execute_with_retry.assert_awaited_once()
-            call_args = mock_redis_pool.execute_with_retry.call_args
-            assert call_args[0][0] == "xadd"
-            assert call_args[0][1] == "selva:task-stream"
-
-    async def test_dispatch_includes_crm_data_in_task(
-        self, client: httpx.AsyncClient, signed_crm_event: SignEvent
+    @pytest.mark.parametrize(("enabled", "approval"), [(False, False), (True, True)])
+    async def test_ineligible_match_remains_a_noop(
+        self,
+        client: httpx.AsyncClient,
+        signed_crm_event: SignEvent,
+        enabled: bool,
+        approval: bool,
     ) -> None:
-        """The dispatched task message includes CRM event data for the agent."""
-        mock_playbook = {
-            "id": "pb-test-002",
-            "name": "Lead Response",
+        playbook = {
             "trigger_event": "crm:hot_lead",
-            "allowed_actions": ["api_call"],
-            "token_budget": 50,
-            "financial_cap_cents": 0,
-            "require_approval": False,
-            "enabled": True,
-            "org_id": "test",
-            "created_at": "2026-01-01T00:00:00Z",
+            "enabled": enabled,
+            "require_approval": approval,
         }
-
-        captured_messages: list[dict] = []
-
-        async def capture_xadd(*args: object, **kwargs: object) -> None:
-            if len(args) >= 3 and isinstance(args[2], dict):
-                captured_messages.append(json.loads(args[2]["data"]))
-
-        mock_redis_pool = MagicMock()
-        mock_redis_pool.execute_with_retry = AsyncMock(side_effect=capture_xadd)
-
         with (
+            patch("nexus_api.routers.playbooks._playbooks", {"fixture": playbook}),
             patch(
-                "nexus_api.routers.playbooks._playbooks",
-                {"pb-test-002": mock_playbook},
-            ),
-            patch(
-                "nexus_api.routers.crm_webhooks.get_redis_pool",
-                return_value=mock_redis_pool,
-            ),
+                "nexus_api.routers.crm_webhooks.tenant_session", side_effect=AssertionError
+            ) as session,
         ):
-            payload = _make_crm_event(
-                "lead.hot",
-                {
-                    "contact_name": "Maria",
-                    "contact_email": "maria@test.com",
-                    "company": "Acme Corp",
-                },
-            )
-            resp = await client.post(
+            response = await client.post(
                 "/api/v1/gateway/phynd-crm",
-                **signed_crm_event(payload),
+                **signed_crm_event(_make_crm_event("lead.hot")),
             )
-            assert resp.status_code == 200
+            assert response.status_code == 200
+            assert response.json() == {"status": "ok", "event": "lead.hot", "no_playbook": True}
+            session.assert_not_called()
 
-            assert len(captured_messages) == 1
-            msg = captured_messages[0]
-            assert msg["graph_type"] == "crm"
-            assert msg["playbook_id"] == "pb-test-002"
-            assert msg["payload"]["crm_data"]["contact_name"] == "Maria"
-
-    async def test_graph_type_mapping(
+    async def test_unsupported_graph_never_opens_dispatch_session(
         self, client: httpx.AsyncClient, signed_crm_event: SignEvent
     ) -> None:
-        """Different CRM events map to the correct graph types."""
+        """An enabled support playbook still needs a real worker graph."""
         mock_playbook = {
             "id": "pb-support-001",
             "name": "Support",
@@ -357,6 +326,7 @@ class TestCRMAutoDispatch:
                 "nexus_api.routers.playbooks._playbooks",
                 {"pb-support-001": mock_playbook},
             ),
+            patch("nexus_api.routers.crm_webhooks.tenant_session") as session,
             patch(
                 "nexus_api.routers.crm_webhooks.get_redis_pool",
                 return_value=mock_redis_pool,
@@ -367,5 +337,7 @@ class TestCRMAutoDispatch:
                 "/api/v1/gateway/phynd-crm",
                 **signed_crm_event(payload),
             )
-            assert resp.status_code == 200
-            assert resp.json()["graph_type"] == "support"
+            assert resp.status_code == 422
+            assert "graph_type" in resp.json()["detail"]
+            session.assert_not_called()
+            mock_redis_pool.execute_with_retry.assert_not_awaited()

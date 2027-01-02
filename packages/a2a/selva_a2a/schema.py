@@ -51,7 +51,7 @@ class TaskRequest(BaseModel):
     """Inbound task request from an external agent."""
 
     description: str = Field(..., min_length=1, max_length=4000)
-    graph_type: str = "coding"
+    graph_type: str = Field(..., min_length=1, pattern=r"\S")
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

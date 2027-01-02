@@ -113,6 +113,26 @@ def _stub_signal_handler(loop: asyncio.AbstractEventLoop):
 # ===========================================================================
 
 
+REPORT = {
+    "research_evidence": {"search": "web", "synthesis": "llm", "report": "llm"},
+    "executive_summary": "Summary",
+    "detailed_findings": "Findings",
+    "sources": [{"url": "https://example.invalid/item", "title": "Item"}],
+    "source_count": 1,
+}
+CODE = {
+    "coding": {
+        "test_source": "pytest",
+        "test_exit": 0,
+        "tests_passed": True,
+        "approved": True,
+        "commit_exit": 0,
+        "push_exit": 0,
+        "pushed": True,
+    }
+}
+
+
 class TestProcessTaskStatusMapping:
     """Verify that graph_status → api_status maps correctly for every branch."""
 
@@ -121,7 +141,7 @@ class TestProcessTaskStatusMapping:
         """status=completed → api_status=completed → task.completed event."""
         from selva_workers.__main__ import process_task
 
-        cms = _patch_io(graph_result={"status": "completed", "result": {"ok": True}})
+        cms = _patch_io(graph_result={"status": "completed", "result": REPORT})
         (mock_status, _, mock_emit, _, _, mock_handler_cls) = _enter_all(cms)
         try:
             mock_handler_cls.return_value = AsyncMock()
@@ -137,19 +157,60 @@ class TestProcessTaskStatusMapping:
         assert emit_kwargs["event_type"] == "task.completed"
 
     @pytest.mark.asyncio
-    async def test_pushed_path_also_completes(self) -> None:
-        """graph_status=pushed → api_status=completed (alias)."""
+    async def test_pushed_path_also_completes(self, tmp_path) -> None:
+        """graph_status=pushed → api_status=completed after verified tests and push."""
         from selva_workers.__main__ import process_task
 
-        cms = _patch_io(graph_result={"status": "pushed", "result": {}})
+        cms = _patch_io(graph_result={"status": "pushed", "result": CODE})
         (mock_status, _, _, _, _, mock_handler_cls) = _enter_all(cms)
         try:
             mock_handler_cls.return_value = AsyncMock()
-            await process_task(_task(graph_type="research"))
+            await process_task(_task(graph_type="coding", payload={"repo_path": str(tmp_path)}))
         finally:
             _exit_all(cms)
 
         assert mock_status.await_args_list[-1][0][2] == "completed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("graph", "outcome"),
+        [
+            ("research", {"status": "completed"}),
+            ("research", {"status": "completed", "result": {"executive_summary": "Fallback"}}),
+            ("research", {"status": "pushed", "result": REPORT}),
+            ("research", {"status": "completed", "result": dict(REPORT, simulated=True)}),
+            ("research", {"result": REPORT}),
+            ("coding", {"status": "pushed"}),
+            ("coding", {"status": "reviewed", "result": CODE}),
+            ("coding", {"status": "completed", "result": CODE}),
+            (
+                "coding",
+                {"status": "pushed", "result": {"coding": dict(CODE["coding"], approved=1)}},
+            ),
+            (
+                "coding",
+                {"status": "pushed", "result": {"coding": dict(CODE["coding"], push_exit=False)}},
+            ),
+            (
+                "coding",
+                {"status": "pushed", "result": {"coding": dict(CODE["coding"], test_exit=1)}},
+            ),
+            ("coding", {"result": CODE}),
+        ],
+    )
+    async def test_missing_or_conflicting_receipt_fails(self, graph, outcome, tmp_path):
+        from selva_workers.__main__ import process_task
+
+        cms = _patch_io(graph_result=outcome.copy())
+        update, _, emit, _, run, handler = _enter_all(cms)
+        try:
+            handler.return_value = AsyncMock()
+            await process_task(_task(graph, payload={"repo_path": str(tmp_path)}))
+        finally:
+            _exit_all(cms)
+        run.assert_awaited_once()
+        assert update.await_args_list[-1].args[2] == "failed"
+        assert emit.await_args_list[-1].kwargs["event_type"] == "task.failed"
 
     @pytest.mark.asyncio
     async def test_binds_coupler_user_jwt_from_task_envelope(self) -> None:
@@ -290,9 +351,8 @@ class TestProcessTaskFailurePaths:
 
 class TestProcessTaskGraphSelection:
     @pytest.mark.asyncio
-    async def test_unknown_graph_type_logs_and_returns(self) -> None:
-        """An unknown graph_type → log error and return without status update."""
-        from selva_workers.__main__ import process_task
+    async def test_unknown_graph_type_refuses_delivery(self) -> None:
+        from selva_workers.__main__ import UnroutableTaskError, process_task
 
         with (
             patch(
@@ -306,15 +366,15 @@ class TestProcessTaskGraphSelection:
                 new_callable=AsyncMock,
                 return_value=[],
             ),
+            pytest.raises(UnroutableTaskError),
         ):
             await process_task(_task(graph_type="this-graph-does-not-exist"))
 
         mock_status.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_custom_workflow_missing_yaml_returns_early(self) -> None:
-        """custom graph_type without workflow_yaml → log error + return."""
-        from selva_workers.__main__ import process_task
+    async def test_custom_workflow_missing_yaml_refuses_delivery(self) -> None:
+        from selva_workers.__main__ import UnroutableTaskError, process_task
 
         with (
             patch(
@@ -328,6 +388,7 @@ class TestProcessTaskGraphSelection:
                 new_callable=AsyncMock,
                 return_value=[],
             ),
+            pytest.raises(UnroutableTaskError),
         ):
             await process_task(_task(graph_type="custom", task_id="custom-no-yaml"))
 
@@ -453,7 +514,7 @@ class TestProcessTaskSkillPromptError:
         from selva_workers.__main__ import process_task
 
         cms = _patch_io(
-            graph_result={"status": "completed"},
+            graph_result={"status": "completed", "result": REPORT},
             fetch_skills=["skill-x"],
         )
         (mock_status, _, _, _, _, mock_handler_cls) = _enter_all(cms)
@@ -1039,10 +1100,8 @@ class TestMainEntryPoint:
 
 class TestCustomWorkflowCompileError:
     @pytest.mark.asyncio
-    async def test_compile_failure_returns_early(self) -> None:
-        """If WorkflowSerializer.from_yaml raises, process_task returns
-        without dispatching status updates."""
-        from selva_workers.__main__ import process_task
+    async def test_compile_failure_refuses_delivery(self) -> None:
+        from selva_workers.__main__ import UnroutableTaskError, process_task
 
         with (
             patch(
@@ -1060,6 +1119,7 @@ class TestCustomWorkflowCompileError:
                 "selva_workflows.WorkflowSerializer.from_yaml",
                 side_effect=ValueError("bad yaml"),
             ),
+            pytest.raises(UnroutableTaskError),
         ):
             await process_task(
                 _task(
@@ -1069,7 +1129,6 @@ class TestCustomWorkflowCompileError:
                 )
             )
 
-        # No status updates because the function returned before issuing any.
         mock_status.assert_not_called()
 
 
@@ -1299,3 +1358,107 @@ class TestMainConsumerLoop:
         # Backoff sleep was awaited at least once with the initial 1.0s delay.
         assert sleep_calls, "sleep() should have been called for backoff"
         assert sleep_calls[0] == 1.0
+
+
+class TestVerifiedParents:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["project", "puppeteer"])
+    async def test_uncertain_start_does_not_write_or_execute(self, kind, monkeypatch):
+        from selva_workers import __main__ as worker
+
+        monkeypatch.setenv("PUPPETEER_DISPATCH_SUBTASKS", "true")
+        task = _task(kind, payload={"org_id": "other", "children_claimed": True})
+        task.pop("org_id")
+        ctx = _patch_io()
+        update, publish, emit, fetch, run, _ = _enter_all(ctx)
+        try:
+            with patch.object(worker, "claim_parent", new=AsyncMock(return_value=False)) as start:
+                with pytest.raises(worker.UnroutableTaskError):
+                    await worker.process_task(task)
+            start.assert_awaited_once_with(task["task_id"], None, kind)
+            for m in (update, publish, emit, fetch, run):
+                m.assert_not_awaited()
+        finally:
+            _exit_all(ctx)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["project", "puppeteer"])
+    @pytest.mark.parametrize(
+        "outcome", [{"status": "completed"}, {"status": "pushed"}, {"result": {}}]
+    )
+    async def test_confirmed_start_still_needs_child_proof(self, kind, outcome, monkeypatch):
+        from selva_workers import __main__ as worker
+
+        monkeypatch.setenv("PUPPETEER_DISPATCH_SUBTASKS", "true")
+        task = _task(kind, payload={"org_id": "other", "child_deadline": -1})
+        ctx = _patch_io(graph_result=outcome)
+        update, _, _, _, run, handler = _enter_all(ctx)
+        handler.return_value = AsyncMock()
+        try:
+            with (
+                patch.object(worker, "claim_parent", new=AsyncMock(return_value=True)) as start,
+                patch.object(worker, "finish_parent", new=AsyncMock()) as finish,
+            ):
+                await worker.process_task(task)
+            start.assert_awaited_once_with(task["task_id"], task["org_id"], kind)
+            state = run.await_args.args[1]
+            assert state["children_claimed"] is True
+            assert state["org_id"] == task["org_id"] and state["child_deadline"] > 0
+            update.assert_not_awaited()
+            assert [c.args[3] for c in finish.await_args_list] == ["failed"]
+        finally:
+            _exit_all(ctx)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("confirmed", [True, False])
+    @pytest.mark.parametrize("outcome", ["completed", "failed"])
+    async def test_cancelled_parent_cannot_announce_an_outcome(self, confirmed, outcome):
+        from selva_workers import __main__ as worker
+
+        result = {"summary": "Fixture", "completed_count": 1, "child_task_ids": ["slot"]}
+        ctx = _patch_io(graph_result={"status": outcome, "result": result})
+        update, _, emit, _, _, handler = _enter_all(ctx)
+        handler.return_value = AsyncMock()
+        stop = None if confirmed else worker.ChildUnconfirmedError()
+        try:
+            with (
+                patch.object(worker, "claim_parent", new=AsyncMock(return_value=True)),
+                patch.object(worker, "confirmed_ids", return_value=["slot"]),
+                patch.object(
+                    worker, "finish_parent", new=AsyncMock(side_effect=stop), create=True
+                ) as finish,
+            ):
+                if confirmed:
+                    await worker.process_task(_task("project"))
+                else:
+                    with pytest.raises(worker.ChildUnconfirmedError):
+                        await worker.process_task(_task("project"))
+            assert finish.await_count == 1
+            assert finish.await_args.args[3] == outcome
+            update.assert_not_awaited()
+            events = [c.kwargs["event_type"] for c in emit.await_args_list]
+            assert events == (
+                ["task.started", "task." + outcome] if confirmed else ["task.started"]
+            )
+        finally:
+            _exit_all(ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["start", "finish"])
+async def test_rejected_standalone_transition_stops_processing(stage):
+    from selva_workers import __main__ as worker
+
+    ctx = _patch_io(graph_result={"status": "failed"})
+    update, _, emit, _, run, handler = _enter_all(ctx)
+    handler.return_value = AsyncMock()
+    update.side_effect = [False] if stage == "start" else [True, False]
+    try:
+        with pytest.raises(worker.ChildUnconfirmedError):
+            await worker.process_task(_task("research"))
+        assert run.await_count == int(stage == "finish")
+        assert [c.kwargs["event_type"] for c in emit.await_args_list] == (
+            ["task.started"] if stage == "finish" else []
+        )
+    finally:
+        _exit_all(ctx)
